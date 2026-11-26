@@ -49,6 +49,7 @@ export function AdminUserDetailClient({ userId }: { userId: string }) {
   const [adminTotpCode, setAdminTotpCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
+  const [membershipHint, setMembershipHint] = useState<string | null>(null);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [myRole, setMyRole] = useState("");
 
@@ -68,11 +69,20 @@ export function AdminUserDetailClient({ userId }: { userId: string }) {
       .catch(() => setCurrentUserId(null));
   }, []);
 
+  function validateConfirmation(showHint: (message: string) => void) {
+    const missing = !reason.trim() ? { id: "user-action-reason", message: "请填写操作原因" }
+      : !adminPassword ? { id: "user-action-password", message: "请输入你的管理员密码" }
+      : adminTotpCode.length !== 6 ? { id: "user-action-totp", message: "请输入 6 位动态验证码" }
+      : null;
+    if (!missing) return true;
+    showHint(missing.message);
+    document.getElementById(missing.id)?.focus();
+    return false;
+  }
+
   async function submit(action: "update" | "suspend" | "reactivate" | "close" | "revoke-sessions" | "send-reset-link" | "reset-admin-mfa") {
-    if (!reason.trim() || !adminPassword || adminTotpCode.length !== 6) {
-      setHint("请填写操作原因、你的管理员密码和动态验证码");
-      return;
-    }
+    setMembershipHint(null);
+    if (!validateConfirmation(setHint)) return;
     if (action === "suspend" && !window.confirm("停用后该用户将立即退出所有设备。确定继续？")) return;
     if (action === "close" && !window.confirm("关闭后账号将无法登录，订单与审计记录仍会保留。确定继续？")) return;
     if (action === "reset-admin-mfa" && !window.confirm("重置后该管理员须重新绑定验证器，所有设备将退出。确定继续？")) return;
@@ -99,16 +109,28 @@ export function AdminUserDetailClient({ userId }: { userId: string }) {
   }
 
   async function submitMembership(kind: "membership" | "credits") {
-    if (!reason.trim() || !adminPassword || adminTotpCode.length !== 6) { setHint("请填写操作原因、你的管理员密码和动态验证码"); return; }
+    setHint(null);
+    if (kind === "membership" && membership.action === "set" && !membership.expiresOn) {
+      setMembershipHint("请选择到期日期");
+      document.getElementById("user-membership-expiry")?.focus();
+      return;
+    }
+    if (!validateConfirmation(setMembershipHint)) return;
+    setMembershipHint(null);
     const description = kind === "credits" ? `调整 ${membership.delta} 积分` : membership.action === "revoke" ? "撤销 Pro" : membership.action === "extend" ? `延长 Pro ${membership.days} 天` : `设置 Pro 到期日为 ${membership.expiresOn}`;
     if (!window.confirm(`确认${description}？此操作将写入审计记录。`)) return;
-    setBusy(true); setHint(null);
+    setBusy(true);
     try {
       const response = await fetch(`/api/admin/users/${encodeURIComponent(userId)}/membership`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, ...membership, reason, adminPassword, adminTotpCode }) });
       const payload = await response.json() as { error?: string };
       if (!response.ok) throw new Error(payload.error ?? "操作失败");
-      setReason(""); setAdminPassword(""); setAdminTotpCode(""); await load(); setHint(`${description}已完成`);
-    } catch (error) { setHint(error instanceof Error ? error.message : "操作失败"); }
+      setReason(""); setAdminPassword(""); setAdminTotpCode("");
+      const message = `${description}已完成`;
+      await load().then(
+        () => setMembershipHint(message),
+        () => setMembershipHint(`${message}。用户详情刷新失败，请重新加载页面查看结果。`),
+      );
+    } catch (error) { setMembershipHint(error instanceof Error ? error.message : "操作失败"); }
     finally { setBusy(false); }
   }
 
@@ -149,38 +171,39 @@ export function AdminUserDetailClient({ userId }: { userId: string }) {
 
           {(myRole === "admin" || myRole === "admin_membership") ? <section className="rounded-lg border border-fs-border p-4">
             <h2 className="font-semibold text-fs-text">会员权益与积分</h2>
-            <p className="mt-1 text-xs text-fs-muted">手工权益与付费订单分开记账；到期日按北京时间当天 23:59:59 计算。操作原因、密码与动态码填写在下方。</p>
+            <p className="mt-1 text-xs text-fs-muted">手工权益与付费订单分开记账。到期日按北京时间当天 23:59:59 计算。</p>
             <div className="mt-3 grid gap-3 sm:grid-cols-3">
               <label className="text-sm text-fs-secondary">Pro 操作<select className={inputClass} value={membership.action} onChange={(event) => setMembership((value) => ({ ...value, action: event.target.value as "set" | "extend" | "revoke" }))}><option value="set">设置到期日</option><option value="extend">延长天数</option><option value="revoke">撤销 Pro</option></select></label>
-              {membership.action === "set" ? <label className="text-sm text-fs-secondary">到期日期<input type="date" className={inputClass} value={membership.expiresOn} onChange={(event) => setMembership((value) => ({ ...value, expiresOn: event.target.value }))} /></label> : null}
+              {membership.action === "set" ? <label className="min-w-0 text-sm text-fs-secondary">到期日期<input id="user-membership-expiry" type="date" required className={inputClass} value={membership.expiresOn} onChange={(event) => setMembership((value) => ({ ...value, expiresOn: event.target.value }))} /></label> : null}
               {membership.action === "extend" ? <label className="text-sm text-fs-secondary">延长天数<input type="number" min={1} max={365} className={inputClass} value={membership.days} onChange={(event) => setMembership((value) => ({ ...value, days: Number(event.target.value) }))} /></label> : null}
               <label className="text-sm text-fs-secondary">积分增减<input type="number" min={-10000} max={10000} className={inputClass} value={membership.delta} onChange={(event) => setMembership((value) => ({ ...value, delta: Number(event.target.value) }))} /></label>
             </div>
+            <fieldset className="mt-4 min-w-0">
+              <legend className="text-sm font-semibold text-fs-text">操作确认（必填）</legend>
+              <p className="mt-1 text-xs text-fs-muted">操作原因会记入审计记录。</p>
+              <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                <label className="text-sm text-fs-secondary sm:col-span-2">操作原因<textarea id="user-action-reason" className={inputClass} rows={2} value={reason} required maxLength={500} onChange={(event) => setReason(event.target.value)} /></label>
+                <label className="text-sm text-fs-secondary">你的管理员密码<input id="user-action-password" className={inputClass} type="password" autoComplete="current-password" value={adminPassword} required onChange={(event) => setAdminPassword(event.target.value)} /></label>
+                <label className="text-sm text-fs-secondary">你的动态验证码<input id="user-action-totp" className={inputClass} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={adminTotpCode} required onChange={(event) => setAdminTotpCode(event.target.value.replace(/\D/g, ""))} /></label>
+              </div>
+            </fieldset>
             <div className="mt-3 flex flex-wrap gap-2"><button disabled={busy} onClick={() => void submitMembership("membership")} className="rounded-md bg-fs-accent px-3 py-2 text-sm text-white disabled:opacity-50">确认 Pro 操作</button><button disabled={busy} onClick={() => void submitMembership("credits")} className="rounded-md border border-fs-border px-3 py-2 text-sm text-fs-secondary disabled:opacity-50">确认积分调整</button></div>
-          </section> : null}
-
-          {(myRole === "admin" || myRole === "admin_membership") ? <section className="rounded-lg border border-fs-border p-4">
-            <h2 className="font-semibold text-fs-text">操作确认</h2>
-            <p className="mt-1 text-xs text-fs-muted">以下操作需填写原因，并用你的管理员密码及验证器动态码确认。操作会记入审计记录。</p>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <label className="text-sm text-fs-secondary sm:col-span-2">原因<input className={inputClass} value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)} /></label>
-              <label className="text-sm text-fs-secondary">你的管理员密码<input className={inputClass} type="password" autoComplete="current-password" value={adminPassword} onChange={(event) => setAdminPassword(event.target.value)} /></label>
-              <label className="text-sm text-fs-secondary">你的动态验证码<input className={inputClass} inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={adminTotpCode} onChange={(event) => setAdminTotpCode(event.target.value.replace(/\D/g, ""))} /></label>
-            </div>
-            <div className="mt-4 flex flex-wrap gap-2">
-              {myRole === "admin" ? <button disabled={busy} onClick={() => void submit("update")} className="rounded-md bg-fs-accent px-3 py-2 text-sm text-white disabled:opacity-50">保存资料</button> : null}
-              {myRole === "admin" ? <>
-              <button disabled={busy} onClick={() => void submit("revoke-sessions")} className="rounded-md border border-fs-border px-3 py-2 text-sm text-fs-secondary disabled:opacity-50">退出所有设备</button>
-              <button disabled={busy} onClick={() => void submit("send-reset-link")} className="rounded-md border border-fs-border px-3 py-2 text-sm text-fs-secondary disabled:opacity-50">发送密码重置链接</button>
-              {detail.user.role.startsWith("admin") && detail.user.adminMfaEnabled && currentUserId !== userId ? <button disabled={busy} onClick={() => void submit("reset-admin-mfa")} className="rounded-md border border-fs-border px-3 py-2 text-sm text-fs-secondary disabled:opacity-50">重置双重验证</button> : null}
-              {detail.user.status === "active" && currentUserId !== userId ? (
-                <button disabled={busy} onClick={() => void submit("suspend")} className="rounded-md border border-red-300 px-3 py-2 text-sm text-red-700 disabled:opacity-50">停用账号</button>
-              ) : detail.user.status === "suspended" ? (
-                <button disabled={busy} onClick={() => void submit("reactivate")} className="rounded-md border border-fs-border px-3 py-2 text-sm text-fs-secondary disabled:opacity-50">恢复账号</button>
-              ) : null}
-              {currentUserId !== userId ? <button disabled={busy} onClick={() => void submit("close")} className="rounded-md border border-red-300 px-3 py-2 text-sm text-red-700 disabled:opacity-50">关闭账号</button> : null}
-              </> : null}
-            </div>
+            <p role="status" className="mt-2 text-sm text-fs-secondary empty:mt-0">{membershipHint}</p>
+            {myRole === "admin" ? <div className="mt-4 border-t border-fs-border pt-4">
+              <h3 className="text-sm font-semibold text-fs-text">资料与账号操作</h3>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button disabled={busy} onClick={() => void submit("update")} className="rounded-md bg-fs-accent px-3 py-2 text-sm text-white disabled:opacity-50">保存资料</button>
+                <button disabled={busy} onClick={() => void submit("revoke-sessions")} className="rounded-md border border-fs-border px-3 py-2 text-sm text-fs-secondary disabled:opacity-50">退出所有设备</button>
+                <button disabled={busy} onClick={() => void submit("send-reset-link")} className="rounded-md border border-fs-border px-3 py-2 text-sm text-fs-secondary disabled:opacity-50">发送密码重置链接</button>
+                {detail.user.role.startsWith("admin") && detail.user.adminMfaEnabled && currentUserId !== userId ? <button disabled={busy} onClick={() => void submit("reset-admin-mfa")} className="rounded-md border border-fs-border px-3 py-2 text-sm text-fs-secondary disabled:opacity-50">重置双重验证</button> : null}
+                {detail.user.status === "active" && currentUserId !== userId ? (
+                  <button disabled={busy} onClick={() => void submit("suspend")} className="rounded-md border border-red-300 px-3 py-2 text-sm text-red-700 disabled:opacity-50">停用账号</button>
+                ) : detail.user.status === "suspended" ? (
+                  <button disabled={busy} onClick={() => void submit("reactivate")} className="rounded-md border border-fs-border px-3 py-2 text-sm text-fs-secondary disabled:opacity-50">恢复账号</button>
+                ) : null}
+                {currentUserId !== userId ? <button disabled={busy} onClick={() => void submit("close")} className="rounded-md border border-red-300 px-3 py-2 text-sm text-red-700 disabled:opacity-50">关闭账号</button> : null}
+              </div>
+            </div> : null}
           </section> : null}
           </>}
 
