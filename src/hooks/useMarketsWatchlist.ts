@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { orderWatchlistStocks, validateWatchlistStockOrder, normalizeWatchlistTabOrder, applyWatchlistGroupChange, parseWatchlistGroupId, parseWatchlistGroupName, parseWatchlistItem, type WatchlistData, type WatchlistGroupChange, type WatchlistStock } from "@/lib/data/marketWatchlist";
+import { mergeWatchlistBackup, orderWatchlistStocks, validateWatchlistStockOrder, normalizeWatchlistTabOrder, applyWatchlistGroupChange, parseWatchlistGroupId, parseWatchlistGroupName, parseWatchlistItem, type WatchlistBackup, type WatchlistData, type WatchlistGroupChange, type WatchlistStock } from "@/lib/data/marketWatchlist";
 import { randomUUID } from "@/lib/randomId";
 
 const STORAGE_KEY = "finance-site:markets-watchlist:v2";
@@ -115,5 +115,9 @@ export function useMarketsWatchlist() {
     return mutate("PATCH", { action: "reorderStocks", order }, () => ({ ...state, stocks: orderWatchlistStocks(state.stocks, validateWatchlistStockOrder(state.stocks, order)) }));
   }
 
-  return { ...state, ready, saving, error, userId, reload, change, changeGroup, reorderStocks };
+  function importBackup(backup: WatchlistBackup) {
+    return mutate("PATCH", { action: "importBackup", backup }, () => mergeWatchlistBackup(state, backup, randomUUID).next);
+  }
+
+  return { ...state, ready, saving, error, userId, reload, change, changeGroup, reorderStocks, importBackup };
 }

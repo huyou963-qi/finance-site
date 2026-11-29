@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserByRequest } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { validateWatchlistStockOrder, validateWatchlistTabOrder, parseWatchlistGroupId, parseWatchlistGroupName, parseWatchlistItem, parseWatchlistSymbol } from "@/lib/data/marketWatchlist";
-import { listMarketWatchlist } from "@/lib/data/marketWatchlistStore";
+import { parseWatchlistBackup, WATCHLIST_BACKUP_MAX_BYTES, validateWatchlistStockOrder, validateWatchlistTabOrder, parseWatchlistGroupId, parseWatchlistGroupName, parseWatchlistItem, parseWatchlistSymbol } from "@/lib/data/marketWatchlist";
+import { importMarketWatchlist, listMarketWatchlist } from "@/lib/data/marketWatchlistStore";
 import { requireSameOrigin, sameOriginErrorResponse } from "@/lib/http/sameOrigin";
 
 const headers = { "Cache-Control": "private, no-store" };
@@ -71,10 +71,23 @@ export async function PATCH(req: NextRequest) {
     requireSameOrigin(req);
     const user = await getUserByRequest(req);
     if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401, headers });
-    const body = await req.json().catch(() => null) as { userId?: unknown; action?: unknown; groupId?: unknown; name?: unknown; symbol?: unknown; order?: unknown } | null;
+    const body = await req.json().catch(() => null) as { userId?: unknown; action?: unknown; groupId?: unknown; name?: unknown; symbol?: unknown; order?: unknown; backup?: unknown } | null;
     if (!body || typeof body !== "object") return NextResponse.json({ error: "请求格式不正确" }, { status: 400, headers });
     if (body.userId !== user.id) return NextResponse.json({ error: "登录账号已变化，请重新加载自选股" }, { status: 409, headers });
     const action = body.action;
+    if (action === "importBackup") {
+      let backup;
+      try {
+        if (new TextEncoder().encode(JSON.stringify(body.backup)).length > WATCHLIST_BACKUP_MAX_BYTES) {
+          return NextResponse.json({ error: "自选股备份文件超过 5 MB" }, { status: 413, headers });
+        }
+        backup = parseWatchlistBackup(body.backup);
+      } catch (error) {
+        return NextResponse.json({ error: error instanceof Error ? error.message : "自选股备份格式不正确" }, { status: 400, headers });
+      }
+      await importMarketWatchlist(user.id, backup);
+      return NextResponse.json({ userId: user.id, ...await listMarketWatchlist(user.id) }, { headers });
+    }
     if (action === "reorderStocks") {
       try {
         await prisma.$transaction(async (tx) => {
