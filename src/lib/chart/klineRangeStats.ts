@@ -83,7 +83,7 @@ export type KlineRangeStatsResult = {
   upBars: number;
   downBars: number;
   flatBars: number;
-  totalVolume: number;
+  totalVolume: number | null;
 };
 
 function formatStatTime(t: CandlestickData["time"], intervalRaw: string): string {
@@ -167,7 +167,7 @@ export function computeKlineRangeStats(
   let upBars = 0;
   let downBars = 0;
   let flatBars = 0;
-  let totalVolume = 0;
+  let totalVolume: number | null = volSlice.length === slice.length ? 0 : null;
 
   for (let k = 0; k < slice.length; k++) {
     const c = slice[k];
@@ -176,7 +176,7 @@ export function computeKlineRangeStats(
     if (c.close > c.open) upBars++;
     else if (c.close < c.open) downBars++;
     else flatBars++;
-    totalVolume += volSlice[k] ?? 0;
+    if (totalVolume !== null) totalVolume = Number.isFinite(volSlice[k]) ? totalVolume + volSlice[k]! : null;
   }
 
   const firstOpen = slice[0].open;

@@ -143,10 +143,12 @@ export function rsi(candles: CandlestickData[], period = 14): LineData[] {
   }
   avgGain /= period;
   avgLoss /= period;
-  let rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
+  const valueFor = (gain: number, loss: number) => loss === 0
+    ? (gain === 0 ? 50 : 100)
+    : 100 - 100 / (1 + gain / loss);
   out.push({
     time: candles[period].time as TimeT,
-    value: 100 - 100 / (1 + rs),
+    value: valueFor(avgGain, avgLoss),
   });
   for (let i = period + 1; i < closes.length; i++) {
     const ch = closes[i] - closes[i - 1];
@@ -154,10 +156,9 @@ export function rsi(candles: CandlestickData[], period = 14): LineData[] {
     const loss = ch < 0 ? -ch : 0;
     avgGain = (avgGain * (period - 1) + gain) / period;
     avgLoss = (avgLoss * (period - 1) + loss) / period;
-    rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
     out.push({
       time: candles[i].time as TimeT,
-      value: 100 - 100 / (1 + rs),
+      value: valueFor(avgGain, avgLoss),
     });
   }
   return out;

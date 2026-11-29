@@ -39,7 +39,7 @@ export type KlinePayload = {
   symbol: string;
   interval: string;
   candles: CandlestickData[];
-  /** 与 candles 等长；缺失时前端可用价差估算柱高 */
+  /** 与 candles 等长；缺失时不绘制成交量 */
   volumes?: number[];
   /** False means volume is unavailable; never substitute a synthetic volume. */
   volumeAvailable?: boolean;

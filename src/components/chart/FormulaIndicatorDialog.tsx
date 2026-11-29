@@ -7,7 +7,6 @@ import { randomUUID } from "@/lib/randomId";
 import { compileIndicatorFormula, MAX_FORMULA_LENGTH, type FormulaDiagnostic } from "@/lib/chart/indicatorFormula";
 import {
   DEFAULT_FORMULA_SOURCE,
-  FORMULA_PRESETS,
   MAX_FORMULA_NAME,
   MAX_FORMULAS,
   evaluateOnCandles,
@@ -15,13 +14,17 @@ import {
   type FormulaIndicatorId,
   type SavedFormula,
 } from "@/lib/chart/formulaIndicators";
+import type { SubPaneContent, SubPaneIndicator } from "@/lib/chart/subPaneIndicators";
 
 type Props = {
   formulas: SavedFormula[];
+  indicators: SubPaneIndicator[];
+  allowCustom: boolean;
+  slot: number;
   selected: string;
   candles: CandlestickData[];
   volumes: readonly number[] | undefined;
-  onApply: (id: FormulaIndicatorId) => void;
+  onApply: (id: SubPaneContent) => void;
   onSave: (formula: SavedFormula) => boolean;
   onRemove: (id: FormulaIndicatorId) => boolean;
   onClose: () => void;
@@ -32,6 +35,7 @@ const GROUPS = [
   { id: "trend", label: "趋势与波动" },
   { id: "momentum", label: "动量与振荡" },
   { id: "volume", label: "量能" },
+  { id: "valuation", label: "估值" },
 ] as const;
 
 const DIAGNOSTICS = {
@@ -50,12 +54,13 @@ const primary = "rounded bg-indigo-900 px-3 py-2 text-sm text-white hover:bg-ind
 const input = "w-full rounded border border-fs-border bg-white px-3 py-2 text-sm text-fs-text";
 
 export function FormulaIndicatorDialog({
-  formulas, selected, candles, volumes, onApply, onSave, onRemove, onClose,
+  formulas, indicators, allowCustom, slot, selected, candles, volumes, onApply, onSave, onRemove, onClose,
 }: Props) {
   const tr = useTr();
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const [tab, setTab] = useState<"presets" | "custom">(selected.startsWith("formula:custom-") ? "custom" : "presets");
+  const [tab, setTab] = useState<"presets" | "custom">(allowCustom && selected.startsWith("formula:custom-") ? "custom" : "presets");
+  const [query, setQuery] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<FormulaDiagnostic | null>(null);
   const [message, setMessage] = useState("");
@@ -114,6 +119,12 @@ export function FormulaIndicatorDialog({
     if (!onSave({ id, name, source: draft.source.trim() })) setMessage(tr("浏览器无法保存公式"));
   }
 
+  const visibleIndicators = indicators.filter(item => {
+    const term = query.trim().toLowerCase();
+    return [item.name, tr(item.name), tr(item.summary)].some(value => value.toLowerCase().includes(term));
+  });
+  const visibleFormulas = formulas.filter(item => item.name.toLowerCase().includes(query.trim().toLowerCase()));
+
   return (
     <dialog
       ref={dialog}
@@ -123,7 +134,7 @@ export function FormulaIndicatorDialog({
       onKeyDown={(event) => event.stopPropagation()}
     >
       <div className="sticky top-0 z-10 flex items-center justify-between border-b border-fs-border bg-white px-4 py-3">
-        <h2 id={titleId} className="text-base font-semibold">{draft ? tr("编辑指标公式") : tr("副图指标库")}</h2>
+        <h2 id={titleId} className="text-base font-semibold">{draft ? tr("编辑指标公式") : tr("副图 {slot} · 指标库", { slot })}</h2>
         <button className={btn} type="button" onClick={onClose}>{tr("关闭")}</button>
       </div>
 
@@ -177,40 +188,67 @@ export function FormulaIndicatorDialog({
         </form>
       ) : (
         <div className="space-y-3 p-4">
-          <div className="flex flex-wrap gap-2">
-            <button className={tab === "presets" ? primary : btn} aria-pressed={tab === "presets"} type="button" onClick={() => { setTab("presets"); setConfirmRemove(null); setMessage(""); }}>{tr("内置指标")}</button>
-            <button className={tab === "custom" ? primary : btn} aria-pressed={tab === "custom"} type="button" onClick={() => setTab("custom")}>{tr("我的公式")}</button>
-            <button className={`${btn} ml-auto`} disabled={formulas.length >= MAX_FORMULAS} type="button" onClick={() => {
-              setTab("custom");
-              changeDraft({ name: "", source: DEFAULT_FORMULA_SOURCE });
-            }}>{tr("新建公式")}</button>
-          </div>
+          {allowCustom ? (
+            <div className="flex flex-wrap gap-2">
+              <button className={tab === "presets" ? primary : btn} aria-pressed={tab === "presets"} type="button" onClick={() => { setTab("presets"); setConfirmRemove(null); setMessage(""); }}>{tr("内置指标")}</button>
+              <button className={tab === "custom" ? primary : btn} aria-pressed={tab === "custom"} type="button" onClick={() => setTab("custom")}>{tr("我的公式")}</button>
+              <button className={`${btn} ml-auto`} disabled={formulas.length >= MAX_FORMULAS} type="button" onClick={() => {
+                setTab("custom");
+                changeDraft({ name: "", source: DEFAULT_FORMULA_SOURCE });
+              }}>{tr("新建公式")}</button>
+            </div>
+          ) : null}
+          <input type="search" className={input} aria-label={tr("搜索指标")} placeholder={tr("搜索指标")} value={query} onChange={event => setQuery(event.target.value)} />
 
-          {tab === "presets" ? GROUPS.map(group => (
-            <section key={group.id} className="space-y-1">
-              <h3 className="text-sm font-medium text-fs-secondary">{tr(group.label)}</h3>
-              {FORMULA_PRESETS.filter(item => item.category === group.id).map(item => (
-                <div key={item.id} className="flex flex-wrap items-center gap-2 border-b border-fs-border py-2">
-                  <div className="min-w-[10rem] flex-1">
-                    <div className="text-sm font-medium">{item.name}</div>
-                    <div className="text-xs text-fs-secondary">{tr(item.summary)}</div>
-                    {item.needsVolume && !volumes ? <div className="text-xs text-fs-muted">{tr("当前标的缺少成交量")}</div> : null}
-                  </div>
-                  <button className={btn} disabled={formulas.length >= MAX_FORMULAS} type="button" onClick={() => {
-                    setTab("custom");
-                    changeDraft({ name: item.name, source: item.source });
-                  }}>{tr("复制公式")}</button>
-                  <button className={btn} disabled={item.needsVolume && !volumes} aria-pressed={selected === item.id} type="button" onClick={() => onApply(item.id)}>{tr("应用")}</button>
-                </div>
-              ))}
-            </section>
-          )) : (
+          {(!allowCustom || tab === "presets") && !query.trim() ? (
+            <div className="lg:hidden">
+              <h3 className="mb-1 text-sm font-medium text-fs-secondary">{tr("常用指标")}</h3>
+              <div className="flex flex-wrap gap-2">
+                {indicators.filter(item => item.quick && !item.unavailable).map(item => (
+                  <button key={item.id} type="button" className={`${btn} min-h-11`} onClick={() => onApply(item.id)}>
+                    {tr(item.name)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {!allowCustom || tab === "presets" ? (
+            visibleIndicators.length ? GROUPS.map(group => {
+              const items = visibleIndicators.filter(item => item.category === group.id);
+              if (!items.length) return null;
+              return (
+                <section key={group.id} className="space-y-1">
+                  <h3 className="text-sm font-medium text-fs-secondary">{tr(group.label)}</h3>
+                  {items.map(item => (
+                    <div key={item.id} className="flex flex-wrap items-center gap-2 border-b border-fs-border py-2">
+                      <div className="min-w-[9rem] flex-1">
+                        <div className="text-sm font-medium">{tr(item.name)}</div>
+                        <div className="text-xs text-fs-secondary">{tr(item.summary)}</div>
+                        {item.unavailable ? <div className="text-xs text-fs-muted">{item.unavailable}</div> : null}
+                      </div>
+                      {item.source && allowCustom ? (
+                        <button className={btn} disabled={formulas.length >= MAX_FORMULAS} type="button" onClick={() => {
+                          setTab("custom");
+                          changeDraft({ name: item.name, source: item.source! });
+                        }}>{tr("复制公式")}</button>
+                      ) : null}
+                      <button className={btn} disabled={Boolean(item.unavailable)} type="button" onClick={() => onApply(item.id)}>
+                        {selected === item.id ? tr("显示指标") : tr("应用")}
+                      </button>
+                    </div>
+                  ))}
+                </section>
+              );
+            }) : <p className="text-sm text-fs-muted">{tr("未找到匹配指标")}</p>
+          ) : (
             <>
               <p className="text-xs text-fs-secondary">{tr("公式保存在当前浏览器。")}</p>
               {formulas.length >= MAX_FORMULAS ? <p className="text-sm">{tr("自定义公式库已满")}</p> : null}
               {!formulas.length ? <p className="text-sm text-fs-muted">{tr("还没有自定义公式")}</p> : null}
               {message ? <p role="alert" className="text-sm text-rose-700">{message}</p> : null}
-              {formulas.map(item => (
+              {formulas.length > 0 && !visibleFormulas.length ? <p className="text-sm text-fs-muted">{tr("未找到匹配指标")}</p> : null}
+              {visibleFormulas.map(item => (
                 <div key={item.id} className="flex flex-wrap items-center gap-2 border-b border-fs-border py-2">
                   <strong className="min-w-[8rem] flex-1 break-all text-sm">{item.name}</strong>
                   {confirmRemove === item.id ? (

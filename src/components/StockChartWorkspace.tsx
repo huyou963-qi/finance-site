@@ -22,6 +22,7 @@ import {
   type LineData,
   type IChartApi,
   type IPriceLine,
+  type PriceFormat,
   type ISeriesApi,
   type SeriesMarker,
   type Time,
@@ -29,6 +30,7 @@ import {
 } from "lightweight-charts";
 import { ChartTimeRangeBrush } from "@/components/chart/ChartTimeRangeBrush";
 import { ChartEventMarkersToolbar } from "@/components/chart/ChartEventMarkersToolbar";
+import { SubPaneIndicatorSettings } from "@/components/chart/SubPaneIndicatorSettings";
 import { FormulaIndicatorDialog } from "@/components/chart/FormulaIndicatorDialog";
 import { compileIndicatorFormula, type IndicatorProgram } from "@/lib/chart/indicatorFormula";
 import {
@@ -41,7 +43,19 @@ import {
   saveFormulas,
   type FormulaIndicatorId,
   type SavedFormula,
+  type FormulaPreset,
 } from "@/lib/chart/formulaIndicators";
+import {
+  CLASSIC_INDICATORS,
+  loadPresetSettings,
+  presetParameters,
+  presetSource,
+  savePresetSettings,
+  type PresetSettings,
+  type SubPaneContent,
+  type SubPaneIndicator,
+} from "@/lib/chart/subPaneIndicators";
+import { classifyChartSymbol } from "@/lib/data/chartSymbolProfile";
 import { ChartLayersPanel } from "@/components/chart/ChartLayersPanel";
 import { drawingPointAtPixel, drawingDragPixel, pauseDrawingNavigation } from "@/lib/chart/drawingPointer";
 import { useMarketDrawings } from "@/hooks/useMarketDrawings";
@@ -235,10 +249,7 @@ export type StockChartWorkspaceProps = {
    */
   eventViewFilters?: EventViewFilterState;
   onEventViewFiltersChange?: (prefs: EventViewFilterState) => void;
-  /**
-   * 事件筛选器展开时：仅将两副图设为「隐藏」（保存并在关闭后恢复可见性），
-   * 不取消副图控件；仍可出现「显示副图」堆叠条与工具条上的「显示」。
-   */
+  /** 事件筛选器展开时暂时收起副图。用户仍可通过恢复入口显式展开。 */
   forceHideSubPanes?: boolean;
   /** 外部请求定位到某根 K 线时间（Unix 秒）；版本递增时应用 */
   seekToTimeSec?: number | null;
@@ -246,10 +257,9 @@ export type StockChartWorkspaceProps = {
 };
 
 /** 单个副图：成交量或振荡指标之一 */
-type SubPaneContent = "volume" | "kdj" | "macd" | "rsi" | "ttmpe" | FormulaIndicatorId;
 type SubPaneState = { visible: boolean; content: SubPaneContent };
 type SubPaneSlot = 1 | 2;
-type SubPaneHandles = { content: SubPaneContent; program?: IndicatorProgram; series: SubPaneSeriesApi[] };
+type SubPaneHandles = { content: SubPaneContent; program?: IndicatorProgram; unsupported: boolean; series: SubPaneSeriesApi[] };
 const FORMULA_PANE_PREFS_KEY = "market-formula-pane-selection-v1";
 const DEFAULT_SUB_PANES: Record<SubPaneSlot, SubPaneState> = {
   1: { visible: false, content: "volume" },
@@ -257,14 +267,18 @@ const DEFAULT_SUB_PANES: Record<SubPaneSlot, SubPaneState> = {
 };
 const emptySubPanes = (): Record<SubPaneSlot, SubPaneHandles | undefined> => ({ 1: undefined, 2: undefined });
 
-function readPanePreference(slot: SubPaneSlot, formulas: SavedFormula[]): SubPaneState {
+function panePreferenceKey(slot: SubPaneSlot, preview: boolean): string {
+  return preview ? FORMULA_PANE_PREFS_KEY + slot : `market-indicator-pane-selection-v1-${slot}`;
+}
+
+function readPanePreference(slot: SubPaneSlot, formulas: SavedFormula[], preview: boolean): SubPaneState {
   try {
-    const raw = localStorage.getItem(FORMULA_PANE_PREFS_KEY + slot);
+    const raw = localStorage.getItem(panePreferenceKey(slot, preview));
     if (raw) {
       const { content, visible } = JSON.parse(raw) as Partial<SubPaneState>;
       if (typeof visible === "boolean" && content && (
-        ["volume", "kdj", "macd", "rsi", "ttmpe"].includes(content) ||
-        FORMULA_PRESETS.some(item => item.id === content) || formulas.some(item => item.id === content)
+        CLASSIC_INDICATORS.some(item => item.id === content) ||
+        (preview && (FORMULA_PRESETS.some(item => item.id === content) || formulas.some(item => item.id === content)))
       )) return { content, visible };
     }
   } catch {
@@ -278,19 +292,15 @@ type SubPaneIndicatorParams = Pick<IndicatorSettings, "kdj" | "macd" | "rsi">;
 
 export type PersistedDrawing = MarketDrawing;
 
-function syntheticVolumes(candles: CandlestickData[]): number[] {
-  return candles.map(
-    (c) => Math.abs(c.close - c.open) * 1_000_000 + Math.random() * 1e3,
-  );
-}
+const EMPTY_VOLUMES: number[] = [];
 
 type SubPaneScaleKey = "a" | "b";
 
 /** 副图顶栏高度（px）；scaleMargins 同步预留，避免压在成交量柱/指标线上 */
-const SUB_PANE_TOOLBAR_PX = 26;
+const SUB_PANE_TOOLBAR_PX = 46;
 
-/** 双副图均隐藏时，图表下方为两行指标条预留的高度（时间轴留在图表内） */
-const HIDDEN_SUB_TOOLBAR_STACK_PX = SUB_PANE_TOOLBAR_PX * 2;
+/** 收起的副图共用时间轴下方的一行恢复入口。 */
+const COLLAPSED_SUB_PANE_BAR_PX = 46;
 
 const KLINE_CHART_TEXT_COLOR = KLINE.text;
 
@@ -323,108 +333,36 @@ function applySubPaneToolbarScaleMargins(
   subPane2: { visible: boolean; content: SubPaneContent },
 ): void {
   const panes = chart.panes();
-  const v1 = subPane1.visible;
-  const v2 = subPane2.visible;
-  if (!v1 && !v2) return;
-
-  const toolbarFrac = (paneIdx: number, rowMul = 1) =>
-    Math.min(
-      0.82,
-      (toolbarPx * rowMul) / Math.max(panes[paneIdx]?.getHeight() ?? 100, 8),
-    );
-
-  const applyOscRight = (paneIdx: number, baseTop: number, rowMul = 1) => {
-    const t = Math.max(baseTop, toolbarFrac(paneIdx, rowMul));
-    chart.priceScale("right", paneIdx).applyOptions({
-      scaleMargins: { top: t, bottom: 0 },
-    });
-  };
-
-  if (!v1 || !v2) {
-    const idx = 1;
-    /** 仅一块副图 pane 时顶栏叠两行（隐藏槽位仍占位），预留双倍顶边 */
-    const tf = toolbarFrac(idx, 2);
-    if (v1) {
-      const c = subPane1.content;
-      if (c === "volume") {
-        chart.priceScale("vol_a", idx).applyOptions({
-          scaleMargins: { top: tf, bottom: 0 },
-        });
-      } else if (c === "macd") {
-        const t = Math.max(0.3, tf);
-        chart.priceScale("macd_a", idx).applyOptions({
-          scaleMargins: { top: t, bottom: 0 },
-        });
-        chart.priceScale("right", idx).applyOptions({
-          scaleMargins: { top: t, bottom: 0 },
-        });
-      } else {
-        applyOscRight(idx, 0.12, 2);
-      }
-    } else if (v2) {
-      const c = subPane2.content;
-      if (c === "volume") {
-        chart.priceScale("vol_b", idx).applyOptions({
-          scaleMargins: { top: tf, bottom: 0 },
-        });
-      } else if (c === "macd") {
-        const t = Math.max(0.3, tf);
-        chart.priceScale("macd_b", idx).applyOptions({
-          scaleMargins: { top: t, bottom: 0 },
-        });
-        chart.priceScale("right", idx).applyOptions({
-          scaleMargins: { top: t, bottom: 0 },
-        });
-      } else {
-        applyOscRight(idx, 0.12, 2);
-      }
-    }
-    return;
-  }
-
-  if (v1) {
-    const idx = 1;
-    const tf = toolbarFrac(idx);
-    const c = subPane1.content;
-    if (c === "volume") {
-      chart.priceScale("vol_a", idx).applyOptions({
-        scaleMargins: { top: tf, bottom: 0 },
-      });
-    } else if (c === "macd") {
-      const t = Math.max(0.3, tf);
-      chart.priceScale("macd_a", idx).applyOptions({
-        scaleMargins: { top: t, bottom: 0 },
-      });
-      chart.priceScale("right", idx).applyOptions({
-        scaleMargins: { top: t, bottom: 0 },
-      });
-    } else {
-      applyOscRight(idx, 0.12);
-    }
-  }
-  if (v2) {
-    const idx = 2;
-    const tf = toolbarFrac(idx);
-    const c = subPane2.content;
-    if (c === "volume") {
-      chart.priceScale("vol_b", idx).applyOptions({
-        scaleMargins: { top: tf, bottom: 0 },
-      });
-    } else if (c === "macd") {
-      const t = Math.max(0.3, tf);
-      chart.priceScale("macd_b", idx).applyOptions({
-        scaleMargins: { top: t, bottom: 0 },
-      });
-      chart.priceScale("right", idx).applyOptions({
-        scaleMargins: { top: t, bottom: 0 },
-      });
-    } else {
-      applyOscRight(idx, 0.12);
+  let index = 1;
+  for (const [slot, pane] of [["a", subPane1], ["b", subPane2]] as const) {
+    if (!pane.visible) continue;
+    const paneIndex = index++;
+    const height = panes[paneIndex]?.getHeight();
+    if (!height) continue;
+    const top = Math.max(pane.content === "macd" ? 0.3 : 0.12, Math.min(0.82, toolbarPx / height));
+    const scales = pane.content === "volume" ? [`vol_${slot}`]
+      : pane.content === "macd" ? [`macd_${slot}`, "right"] : ["right"];
+    for (const scale of scales) {
+      chart.priceScale(scale, paneIndex).applyOptions({ scaleMargins: { top, bottom: 0 } });
     }
   }
 }
 
 type SubPaneSeriesApi = ISeriesApi<"Line" | "Histogram", Time>;
+
+function indicatorPriceFormat(format: FormulaPreset["format"]): PriceFormat | undefined {
+  if (format === "percent") return { type: "percent", precision: 2, minMove: 0.01 };
+  if (format === "volume") return { type: "volume", precision: 0, minMove: 1 };
+  if (format === "multiple") return { type: "custom", minMove: 0.01, formatter: value => `${value.toFixed(2)}×` };
+}
+
+function subPaneVolumeData(candles: CandlestickData[], volumes: number[], colors: KlineCandleColors) {
+  return candles.map((candle, i) => {
+    const value = volumes[i];
+    if (!Number.isFinite(value)) return { time: candle.time };
+    return { time: candle.time, value, color: candle.close >= candle.open ? colors.volumeUp : colors.volumeDown };
+  });
+}
 
 function appendSubPaneSeries(
   chart: IChartApi,
@@ -438,15 +376,20 @@ function appendSubPaneSeries(
   candleColors: KlineCandleColors,
   program: IndicatorProgram | undefined,
   actualVolumes: readonly number[] | undefined,
+  preset: FormulaPreset | undefined,
+  unsupported: boolean,
 ): SubPaneSeriesApi[] {
   if (!candles.length) return [];
+  if (unsupported && content !== "volume" && content !== "macd") return [chart.addSeries(LineSeries, { priceLineVisible: false }, paneIndex)];
   if (program) {
     const points = formulaOutputData(program, candles, actualVolumes, candleColors);
+    const priceFormat = indicatorPriceFormat(preset?.format);
     return program.outputs.map((output, i) => {
       const options = {
         color: formulaOutputColor(output, i),
-        title: output.name,
+        title: i === 0 && preset?.id === "formula:atrp" ? preset.name : output.name,
         priceLineVisible: false,
+        ...(priceFormat ? { priceFormat } : {}),
       };
       const series = output.plot === "line"
         ? chart.addSeries(LineSeries, { ...options, lineWidth: 1 }, paneIndex)
@@ -456,16 +399,11 @@ function appendSubPaneSeries(
     });
   }
   if (content === "volume") {
-    const histData = candles.map((c, i) => ({
-      time: c.time,
-      value: volumes[i] ?? 0,
-      color:
-        c.close >= c.open ? candleColors.volumeUp : candleColors.volumeDown,
-    }));
     const sid = `vol_${scaleKey}`;
     const vol = chart.addSeries(
       HistogramSeries,
       {
+        title: "成交量",
         priceFormat: { type: "volume" },
         priceScaleId: sid,
       },
@@ -474,24 +412,24 @@ function appendSubPaneSeries(
     chart.priceScale(sid, paneIndex).applyOptions({
       scaleMargins: { top: 0.14, bottom: 0 },
     });
-    vol.setData(histData);
+    vol.setData(subPaneVolumeData(candles, volumes, candleColors));
     return [vol];
   }
   if (content === "kdj") {
     const { k, d, j } = kdj(candles, params.kdj.n, params.kdj.m1, params.kdj.m2);
     const ks = chart.addSeries(
       LineSeries,
-      { color: "#fbbf24", lineWidth: 1 },
+      { title: "K", color: "#fbbf24", lineWidth: 1 },
       paneIndex,
     );
     const ds = chart.addSeries(
       LineSeries,
-      { color: "#60a5fa", lineWidth: 1 },
+      { title: "D", color: "#60a5fa", lineWidth: 1 },
       paneIndex,
     );
     const js = chart.addSeries(
       LineSeries,
-      { color: "#f472b6", lineWidth: 1 },
+      { title: "J", color: "#f472b6", lineWidth: 1 },
       paneIndex,
     );
     ks.setData(k);
@@ -501,7 +439,7 @@ function appendSubPaneSeries(
   }
   if (content === "macd") {
     const { dif, dea, hist } = macd(
-      candles,
+      unsupported ? [] : candles,
       params.macd.fast,
       params.macd.slow,
       params.macd.signal,
@@ -509,17 +447,17 @@ function appendSubPaneSeries(
     const sid = `macd_${scaleKey}`;
     const difs = chart.addSeries(
       LineSeries,
-      { color: "#fbbf24", lineWidth: 1 },
+      { title: "DIF", color: "#fbbf24", lineWidth: 1 },
       paneIndex,
     );
     const deas = chart.addSeries(
       LineSeries,
-      { color: "#60a5fa", lineWidth: 1 },
+      { title: "DEA", color: "#60a5fa", lineWidth: 1 },
       paneIndex,
     );
     const hi = chart.addSeries(
       HistogramSeries,
-      { priceScaleId: sid },
+      { title: "MACD", color: candleColors.volumeUp, priceScaleId: sid },
       paneIndex,
     );
     chart.priceScale(sid, paneIndex).applyOptions({
@@ -534,7 +472,7 @@ function appendSubPaneSeries(
     const r = rsi(candles, params.rsi.period);
     const rs = chart.addSeries(
       LineSeries,
-      { color: "#a78bfa", lineWidth: 1 },
+      { title: "RSI", color: "#a78bfa", lineWidth: 1 },
       paneIndex,
     );
     rs.setData(r);
@@ -544,6 +482,8 @@ function appendSubPaneSeries(
     const rs = chart.addSeries(
       LineSeries,
       {
+        title: "TTM PE",
+        priceFormat: indicatorPriceFormat("multiple"),
         color: "#22d3ee",
         lineWidth: 1,
         priceLineVisible: false,
@@ -569,7 +509,7 @@ function updateSubPaneSeriesData(
   program: IndicatorProgram | undefined,
   actualVolumes: readonly number[] | undefined,
 ): void {
-  if (!handles || handles.content !== content || handles.program !== program || !candles.length) return;
+  if (!handles || handles.unsupported || handles.content !== content || handles.program !== program || !candles.length) return;
   const apis = handles.series;
   if (program) {
     const points = formulaOutputData(program, candles, actualVolumes, candleColors);
@@ -577,13 +517,7 @@ function updateSubPaneSeriesData(
     return;
   }
   if (content === "volume" && apis[0]) {
-    const histData = candles.map((c, i) => ({
-      time: c.time,
-      value: volumes[i] ?? 0,
-      color:
-        c.close >= c.open ? candleColors.volumeUp : candleColors.volumeDown,
-    }));
-    apis[0].setData(histData);
+    apis[0].setData(subPaneVolumeData(candles, volumes, candleColors));
     return;
   }
   if (content === "kdj" && apis.length >= 3) {
@@ -621,7 +555,8 @@ type CrosshairOhlcv = {
   high: number;
   low: number;
   close: number;
-  volume: number;
+  volume: number | null;
+  time: Time;
   /** 相对图宽的横坐标，用于决定浮窗靠左/靠右避让光标 */
   cursorX: number;
   /** 叠加层在该时间点的值 */
@@ -952,6 +887,7 @@ export function StockChartWorkspace({
   const selectedEventIdRef = useRef(selectedEventId);
   selectedEventIdRef.current = selectedEventId;
   const chartAreaRef = useRef<HTMLDivElement>(null);
+  const chartViewRef = useRef<{ key: string; range: ReturnType<ReturnType<IChartApi["timeScale"]>["getVisibleRange"]> } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const recessionBandsRef = useRef(recessionBands);
   recessionBandsRef.current = recessionBands;
@@ -1039,12 +975,14 @@ export function StockChartWorkspace({
   const [indicators, setIndicators] = useState<IndicatorSettings>(
     DEFAULT_INDICATOR_SETTINGS,
   );
+  const [indicatorSettingsHydrated, setIndicatorSettingsHydrated] = useState(false);
   useEffect(() => {
     setIndicators(loadIndicatorSettings());
+    setIndicatorSettingsHydrated(true);
   }, []);
   useEffect(() => {
-    saveIndicatorSettings(indicators);
-  }, [indicators]);
+    if (indicatorSettingsHydrated) saveIndicatorSettings(indicators);
+  }, [indicatorSettingsHydrated, indicators]);
   const indicatorsRef = useRef(indicators);
   indicatorsRef.current = indicators;
   /** 主图叠加结构性签名：开关 + MA 周期列表变化需重建图（增删序列条数） */
@@ -1084,75 +1022,82 @@ export function StockChartWorkspace({
     }));
   }, [maPeriodsInput]);
   /** 两个副图可独立选成交量/指标、可单独关闭 */
-  const [subPane1, setSubPane1] = useState<SubPaneState>(DEFAULT_SUB_PANES[1]);
-  const [subPane2, setSubPane2] = useState<SubPaneState>(DEFAULT_SUB_PANES[2]);
+  const [panePreference1, setPanePreference1] = useState<SubPaneState>(DEFAULT_SUB_PANES[1]);
+  const [panePreference2, setPanePreference2] = useState<SubPaneState>(DEFAULT_SUB_PANES[2]);
+  const [paneShownWhileEventsOpen, setPaneShownWhileEventsOpen] = useState<Partial<Record<SubPaneSlot, boolean>>>({});
   const [savedFormulas, setSavedFormulas] = useState<SavedFormula[]>([]);
+  const [presetSettings, setPresetSettings] = useState<PresetSettings>({});
   const [formulaDialogSlot, setFormulaDialogSlot] = useState<SubPaneSlot | null>(null);
+  const [paneSettingsSlot, setPaneSettingsSlot] = useState<SubPaneSlot | null>(null);
+
   useEffect(() => {
-    if (!formulaIndicatorsPreview) return;
-    const formulas = loadSavedFormulas();
+    const formulas = formulaIndicatorsPreview ? loadSavedFormulas() : [];
     setSavedFormulas(formulas);
-    setSubPane1(readPanePreference(1, formulas));
-    setSubPane2(readPanePreference(2, formulas));
+    if (formulaIndicatorsPreview) setPresetSettings(loadPresetSettings());
+    setPanePreference1(readPanePreference(1, formulas, formulaIndicatorsPreview));
+    setPanePreference2(readPanePreference(2, formulas, formulaIndicatorsPreview));
   }, [formulaIndicatorsPreview]);
 
+  useEffect(() => {
+    if (!forceHideSubPanes) setPaneShownWhileEventsOpen({});
+  }, [forceHideSubPanes]);
+
+  const subPane1 = useMemo<SubPaneState>(() => ({
+    content: panePreference1.content,
+    visible: forceHideSubPanes ? Boolean(paneShownWhileEventsOpen[1]) : panePreference1.visible,
+  }), [panePreference1, forceHideSubPanes, paneShownWhileEventsOpen]);
+  const subPane2 = useMemo<SubPaneState>(() => ({
+    content: panePreference2.content,
+    visible: forceHideSubPanes ? Boolean(paneShownWhileEventsOpen[2]) : panePreference2.visible,
+  }), [panePreference2, forceHideSubPanes, paneShownWhileEventsOpen]);
+
   function changeSubPane(slot: SubPaneSlot, pane: SubPaneState) {
-    (slot === 1 ? setSubPane1 : setSubPane2)(pane);
-    if (formulaIndicatorsPreview) {
-      try { localStorage.setItem(FORMULA_PANE_PREFS_KEY + slot, JSON.stringify(pane)); }
-      catch { /* preferences unavailable */ }
-    }
+    (slot === 1 ? setPanePreference1 : setPanePreference2)(pane);
+    if (forceHideSubPanes) setPaneShownWhileEventsOpen(prev => ({ ...prev, [slot]: pane.visible }));
+    try { localStorage.setItem(panePreferenceKey(slot, formulaIndicatorsPreview), JSON.stringify(pane)); }
+    catch { /* preferences unavailable */ }
   }
 
-  const activeFormula = (content: SubPaneContent) => isFormulaIndicator(content)
-    ? savedFormulas.find(item => item.id === content) ?? FORMULA_PRESETS.find(item => item.id === content)
-    : undefined;
-  const formula1 = activeFormula(subPane1.content);
-  const formula2 = activeFormula(subPane2.content);
-  const program1 = useMemo(() => {
-    if (!formula1 || !formulaIndicatorsPreview || payload?.observationOnly) return undefined;
-    const result = compileIndicatorFormula(formula1.source);
-    return result.ok ? result.program : undefined;
-  }, [formula1, formulaIndicatorsPreview, payload?.observationOnly]);
-  const program2 = useMemo(() => {
-    if (!formula2 || !formulaIndicatorsPreview || payload?.observationOnly) return undefined;
-    const result = compileIndicatorFormula(formula2.source);
-    return result.ok ? result.program : undefined;
-  }, [formula2, formulaIndicatorsPreview, payload?.observationOnly]);
   const actualVolumes = formulaVolumes(payload);
+  const observationOnly = Boolean(payload?.observationOnly);
+  const supportsValuation = source === "yahoo" && !observationOnly && classifyChartSymbol(symbol).kind === "equity";
+  const allowFormulas = formulaIndicatorsPreview && !observationOnly;
+  const getPreset = (content: SubPaneContent) => FORMULA_PRESETS.find(item => item.id === content);
+  const preset1 = getPreset(subPane1.content);
+  const preset2 = getPreset(subPane2.content);
+  const formula1 = preset1 ?? savedFormulas.find(item => item.id === subPane1.content);
+  const formula2 = preset2 ?? savedFormulas.find(item => item.id === subPane2.content);
+  const source1 = formula1 && (preset1 ? presetSource(preset1, presetSettings[preset1.id]) : formula1.source);
+  const source2 = formula2 && (preset2 ? presetSource(preset2, presetSettings[preset2.id]) : formula2.source);
+  const program1 = useMemo(() => {
+    if (!source1 || !allowFormulas) return undefined;
+    const result = compileIndicatorFormula(source1);
+    return result.ok ? result.program : undefined;
+  }, [source1, allowFormulas]);
+  const program2 = useMemo(() => {
+    if (!source2 || !allowFormulas) return undefined;
+    const result = compileIndicatorFormula(source2);
+    return result.ok ? result.program : undefined;
+  }, [source2, allowFormulas]);
 
-  const savedSubVisibilityRef = useRef<{ v1: boolean; v2: boolean } | null>(
-    null,
-  );
-
-  useEffect(() => {
-    if (forceHideSubPanes) {
-      if (!savedSubVisibilityRef.current) {
-        savedSubVisibilityRef.current = {
-          v1: subPane1.visible,
-          v2: subPane2.visible,
-        };
-      }
-      setSubPane1((s) => (s.visible ? { ...s, visible: false } : s));
-      setSubPane2((s) => (s.visible ? { ...s, visible: false } : s));
-      return;
-    }
-    const saved = savedSubVisibilityRef.current;
-    if (saved) {
-      savedSubVisibilityRef.current = null;
-      setSubPane1((s) => ({ ...s, visible: saved.v1 }));
-      setSubPane2((s) => ({ ...s, visible: saved.v2 }));
-    }
-    // 仅响应 forceHide 开关；可见性快照取自进入时的 state
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [forceHideSubPanes]);
+  function indicatorUnavailable(id: SubPaneContent): string | undefined {
+    if (id === "ttmpe") return supportsValuation ? undefined : tx("仅适用于有估值数据的美股");
+    if (observationOnly) return tx("当前标的没有 K 线数据");
+    if ((id === "volume" || getPreset(id)?.needsVolume) && !actualVolumes) return tx("当前标的缺少成交量");
+    return undefined;
+  }
+  const unavailable1 = indicatorUnavailable(subPane1.content);
+  const unavailable2 = indicatorUnavailable(subPane2.content);
+  // 成交量和公式继续接收真实数据补齐，切换可用性不需要重建其它系列。
+  const unsupported1 = observationOnly || (subPane1.content === "ttmpe" && !supportsValuation);
+  const unsupported2 = observationOnly || (subPane2.content === "ttmpe" && !supportsValuation);
+  const collapsedPaneBar = !subPane1.visible || !subPane2.visible;
 
   const [ttmEpsTimeline, setTtmEpsTimeline] = useState<TtmEpsPoint[]>([]);
   const [quarterlyPe, setQuarterlyPe] = useState<QuarterlyPePoint[]>([]);
   /** SEC chart-fundamentals 日线 TTM PE（优先于 FMP） */
   const [secTtmPeDaily, setSecTtmPeDaily] = useState<LineData[]>([]);
   const [ttmPeError, setTtmPeError] = useState<string | null>(null);
-  const [ttmPeSource, setTtmPeSource] = useState<"sec" | "fmp" | null>(null);
   const drawingApi = useMarketDrawings(source, symbol, interval, priceAdjustment);
   const { drawings, setDrawings } = drawingApi;
   const drawingApiRef = useRef(drawingApi);
@@ -1177,6 +1122,7 @@ export function StockChartWorkspace({
   overlaySizeRef.current = overlaySize;
   /** 供底部时间范围条绑定同一 chart 实例（ref 变化不会触发 render） */
   const [chartApi, setChartApi] = useState<IChartApi | null>(null);
+  const [, refreshIndicatorValues] = useState(0);
   const [crosshairOhlcv, setCrosshairOhlcv] = useState<CrosshairOhlcv | null>(
     null,
   );
@@ -1372,16 +1318,8 @@ export function StockChartWorkspace({
   const derivedLayersRef = useRef(layersApi.derived);
   derivedLayersRef.current = layersApi.derived;
 
-  const needsTtmPe = source !== "eastmoney" && !payload?.observationOnly &&
-    (subPane1.content === "ttmpe" || subPane2.content === "ttmpe");
-
-  useEffect(() => {
-    const unavailable = (content: SubPaneContent) => (content === "volume" && payload?.volumeAvailable === false)
-      || (content === "ttmpe" && (source === "eastmoney" || payload?.observationOnly === true))
-      || (isFormulaIndicator(content) && payload?.observationOnly === true);
-    setSubPane1(prev => unavailable(prev.content) ? { ...prev, content: "macd" } : prev);
-    setSubPane2(prev => unavailable(prev.content) ? { ...prev, content: "rsi" } : prev);
-  }, [payload?.volumeAvailable, payload?.observationOnly, source]);
+  const needsTtmPe = supportsValuation &&
+    ((subPane1.visible && subPane1.content === "ttmpe") || (subPane2.visible && subPane2.content === "ttmpe"));
 
   useEffect(() => {
     if (!symbol.trim() || !needsTtmPe) {
@@ -1389,7 +1327,6 @@ export function StockChartWorkspace({
       setQuarterlyPe([]);
       setSecTtmPeDaily([]);
       setTtmPeError(null);
-      setTtmPeSource(null);
       return;
     }
     let cancelled = false;
@@ -1415,7 +1352,6 @@ export function StockChartWorkspace({
           );
           setTtmEpsTimeline([]);
           setQuarterlyPe([]);
-          setTtmPeSource("sec");
           return;
         }
       } catch {
@@ -1436,13 +1372,11 @@ export function StockChartWorkspace({
         setSecTtmPeDaily([]);
         setTtmEpsTimeline(j.ttmTimeline ?? []);
         setQuarterlyPe(j.quarterlyPe ?? []);
-        setTtmPeSource("fmp");
       } catch (e) {
         if (cancelled) return;
         setSecTtmPeDaily([]);
         setTtmEpsTimeline([]);
         setQuarterlyPe([]);
-        setTtmPeSource(null);
         setTtmPeError(
           e instanceof Error ? e.message : tx("TTM PE 数据加载失败"),
         );
@@ -1465,14 +1399,7 @@ export function StockChartWorkspace({
   const ttmPeLineRef = useRef(ttmPeLine);
   ttmPeLineRef.current = ttmPeLine;
 
-  const volumes = useMemo(() => {
-    const c = payload?.candles ?? [];
-    if (payload?.volumeAvailable === false) return c.map(() => 0);
-    if (payload?.volumes && payload.volumes.length === c.length) {
-      return payload.volumes;
-    }
-    return c.length ? syntheticVolumes(c) : [];
-  }, [payload?.candles, payload?.volumes, payload?.volumeAvailable]);
+  const volumes = actualVolumes ?? EMPTY_VOLUMES;
 
   /** 当前屏幕可见 K 线区间内的最高/最低（随缩放平移更新） */
   const visibleExtremaOverlay = useMemo((): VisibleExtremaOverlay | null => {
@@ -1703,6 +1630,8 @@ export function StockChartWorkspace({
       updateSubPaneSeriesData(h.subPaneSeries[2], subPane2.content, candles, volumes, ttmPeLine, subParams, candleColors, program2, actualVolumes);
     }
 
+    if (subPane1.visible || subPane2.visible) refreshIndicatorValues(version => version + 1);
+
     // Layer 数据增量刷新（结构未变时不重建 chart）
     const layerHandles = h.layerSeries;
     for (const d of derivedLayersRef.current) {
@@ -1794,75 +1723,25 @@ export function StockChartWorkspace({
     let slot1Geom: { top: number; height: number } | null = null;
     let slot2Geom: { top: number; height: number } | null = null;
 
-    /** 双副图均隐藏：图表高度已扣除底部两行条带，指标条贴容器底，时间轴仍在图表内 */
-    if (!subPane1.visible && !subPane2.visible) {
-      const areaH = ar.height;
-      slot1Geom = {
-        top: Math.max(0, areaH - HIDDEN_SUB_TOOLBAR_STACK_PX),
-        height: SUB_PANE_TOOLBAR_PX,
-      };
-      slot2Geom = {
-        top: Math.max(0, areaH - SUB_PANE_TOOLBAR_PX),
-        height: SUB_PANE_TOOLBAR_PX,
-      };
-      writeToolbarTopCssVars(area, slot1Geom, slot2Geom);
-      setSplitterY(null);
-      setSubPaneToolbarGeom({ slot1: slot1Geom, slot2: slot2Geom });
-      return;
-    }
-
-    /** 与分界条一致：用上一窗格底边作为下一窗格顶边，避免 r2.top 比 r1.bottom 晚一帧导致副图2 顶栏滞后 */
-    const sep01Px = r0.bottom - ar.top;
-
-    if (!subPane1.visible || !subPane2.visible) {
-      setSplitterY({ sep01: sep01Px });
-      const p1 = panes[1];
-      const hel1 = p1?.getHTMLElement();
-      if (hel1) {
-        const r1 = hel1.getBoundingClientRect();
-        const h1 = p1.getHeight();
-        const hPx = h1 || r1.height;
-        const p1Top = r1.top - ar.top;
-        /** 只有一块副图 pane：两行顶栏垂直叠放，隐藏的槽仍保留按钮（「隐藏」→「显示」） */
-        slot1Geom = { top: p1Top, height: hPx };
-        slot2Geom = {
-          top: p1Top + SUB_PANE_TOOLBAR_PX,
-          height: hPx,
-        };
-      }
-      writeToolbarTopCssVars(area, slot1Geom, slot2Geom);
-      setSubPaneToolbarGeom({ slot1: slot1Geom, slot2: slot2Geom });
-      applySubPaneToolbarScaleMargins(chart, SUB_PANE_TOOLBAR_PX, subPane1, subPane2);
-      return;
-    }
-
-    const p1el = panes[1]?.getHTMLElement();
-    if (!p1el) {
+    const firstVisiblePane = panes[1];
+    const firstElement = firstVisiblePane?.getHTMLElement();
+    if ((!subPane1.visible && !subPane2.visible) || !firstElement) {
       writeToolbarTopCssVars(area, null, null);
+      setSplitterY(null);
+      setSubPaneToolbarGeom({ slot1: null, slot2: null });
       return;
     }
-    const r1 = p1el.getBoundingClientRect();
-    const p1Top = r1.top - ar.top;
-    const h1Px = panes[1]!.getHeight();
-    /**
-     * 副图1 底边 = 顶边 + 库返回高度。拖「主图↔副图1」分界时 DOM 的 r1.bottom 常比 stretch 晚一帧，
-     * 若用 r1.bottom 算 sep12，会出现「另一条线」对应的副图2 顶栏不同步；getHeight() 与 setStretchFactor 一致。
-     */
-    const sep12Px = p1Top + h1Px;
-    setSplitterY({
-      sep01: sep01Px,
-      sep12: sep12Px,
-    });
-    slot1Geom = { top: p1Top, height: h1Px || r1.height };
-    if (panes[2]) {
-      const h2 = panes[2].getHeight();
-      const r2 = panes[2].getHTMLElement()?.getBoundingClientRect();
-      slot2Geom = {
-        top: sep12Px,
-        height: h2 || (r2?.height ?? 0),
-      };
-    }
+    const firstRect = firstElement.getBoundingClientRect();
+    const firstTop = firstRect.top - ar.top;
+    const firstHeight = firstVisiblePane.getHeight() || firstRect.height;
+    const first = { top: firstTop, height: firstHeight };
+    const secondTop = firstTop + firstHeight;
+    const bothVisible = subPane1.visible && subPane2.visible;
+    if (subPane1.visible) slot1Geom = first;
+    if (subPane2.visible) slot2Geom = bothVisible ? { top: secondTop, height: panes[2]?.getHeight() ?? 0 } : first;
+
     writeToolbarTopCssVars(area, slot1Geom, slot2Geom);
+    setSplitterY({ sep01: r0.bottom - ar.top, sep12: bothVisible ? secondTop : undefined });
     setSubPaneToolbarGeom({ slot1: slot1Geom, slot2: slot2Geom });
     applySubPaneToolbarScaleMargins(chart, SUB_PANE_TOOLBAR_PX, subPane1, subPane2);
   }, [subPane1, subPane2]);
@@ -2267,9 +2146,8 @@ export function StockChartWorkspace({
     const el = wrapRef.current;
     const box = chartAreaRef.current;
     const cw = Math.max(100, box?.clientWidth ?? el.clientWidth);
-    const bothSubsHidden = !subPane1.visible && !subPane2.visible;
-    const bottomReserve = bothSubsHidden ? HIDDEN_SUB_TOOLBAR_STACK_PX : 0;
-    const ch = Math.max(400, (box?.clientHeight ?? 520) - bottomReserve);
+    const bottomReserve = collapsedPaneBar ? COLLAPSED_SUB_PANE_BAR_PX : 0;
+    const ch = Math.max(180, (box?.clientHeight ?? 520) - bottomReserve);
     el.replaceChildren();
     const chart = createChart(el, {
       layout: {
@@ -2454,16 +2332,16 @@ export function StockChartWorkspace({
 
     let subPaneIdx = 1;
     const initialActualVolumes = formulaVolumes(payloadRef.current);
-    const addSubPane = (slot: SubPaneSlot, visible: boolean, content: SubPaneContent, program?: IndicatorProgram) => {
+    const addSubPane = (slot: SubPaneSlot, visible: boolean, content: SubPaneContent, unsupported: boolean, program?: IndicatorProgram, preset?: FormulaPreset) => {
       if (!visible) return;
       const series = appendSubPaneSeries(
         chart, initialCandles, initialVolumes, subPaneIdx++, content, slot === 1 ? "a" : "b",
-        ttmPeLineRef.current, subParams, initColors, program, initialActualVolumes,
+        ttmPeLineRef.current, subParams, initColors, program, initialActualVolumes, preset, unsupported,
       );
-      nativeHandlesRef.current.subPaneSeries[slot] = { content, program, series };
+      nativeHandlesRef.current.subPaneSeries[slot] = { content, program, unsupported, series };
     };
-    addSubPane(1, subPane1.visible, subPane1.content, program1);
-    addSubPane(2, subPane2.visible, subPane2.content, program2);
+    addSubPane(1, subPane1.visible, subPane1.content, unsupported1, program1, preset1);
+    addSubPane(2, subPane2.visible, subPane2.content, unsupported2, program2, preset2);
 
     // 多资产 / 基本面 Layer（结构变才重建；数据走独立 setData effect）
     nativeHandlesRef.current.layerSeries = [];
@@ -2509,17 +2387,21 @@ export function StockChartWorkspace({
       }
     }
 
-    chart.timeScale().fitContent();
+    const viewKey = `${source}:${symbol}:${interval}:${priceAdjustment}`;
+    const previousView = chartViewRef.current;
+    if (previousView?.key === viewKey && previousView.range) {
+      chart.timeScale().setVisibleRange(previousView.range);
+    } else {
+      chart.timeScale().fitContent();
+    }
 
     const ro = new ResizeObserver(() => {
       const area = chartAreaRef.current;
       const cr = chartRef.current;
       if (!area || !cr) return;
       const w = area.clientWidth;
-      const bothHidden =
-        !subPane1.visible && !subPane2.visible;
-      const reserve = bothHidden ? HIDDEN_SUB_TOOLBAR_STACK_PX : 0;
-      const h = Math.max(400, area.clientHeight - reserve);
+      const reserve = collapsedPaneBar ? COLLAPSED_SUB_PANE_BAR_PX : 0;
+      const h = Math.max(180, area.clientHeight - reserve);
       cr.resize(w, h);
       setOverlaySize({ w, h });
       schedulePaneLayoutMetrics();
@@ -2652,8 +2534,9 @@ export function StockChartWorkspace({
       }
       const idx = cList.findIndex((c) => c.time === t);
       const vol =
-        idx >= 0 ? (volumesRef.current[idx] ?? 0) : 0;
+        idx >= 0 ? (volumesRef.current[idx] ?? null) : null;
       setCrosshairOhlcv({
+        time: t,
         timeLabel: formatBarTimeLabel(t, intervalRef.current, sourceRefForLog.current === "eastmoney" ? 8 * 3600 : 0),
         open: bar.open,
         high: bar.high,
@@ -2797,6 +2680,7 @@ export function StockChartWorkspace({
     queueMicrotask(() => schedulePrefetchOlderBars());
 
     return () => {
+      chartViewRef.current = { key: viewKey, range: chart.timeScale().getVisibleRange() };
       editingCleanup.current?.();
       if (prefetchOlderTimer != null) window.clearTimeout(prefetchOlderTimer);
       if (paneLayoutFrameRef.current != null) {
@@ -2828,7 +2712,7 @@ export function StockChartWorkspace({
         layerSeries: [],
       };
       };
-  }, [loading, symbol, source, overlayStructKey, layersStructKey, subParams, program1, program2, subPane1.visible, subPane1.content, subPane2.visible, subPane2.content, interval, schedulePaneLayoutMetrics, forceHideSubPanes, payload?.pricePrecision, payload?.observationOnly, tx]);
+  }, [loading, symbol, source, overlayStructKey, layersStructKey, subParams, program1, program2, preset1, preset2, unsupported1, unsupported2, collapsedPaneBar, subPane1.visible, subPane1.content, subPane2.visible, subPane2.content, interval, priceAdjustment, schedulePaneLayoutMetrics, payload?.pricePrecision, payload?.observationOnly, tx]);
 
   /** 可见区间内拉取事件标记并打到主图蜡烛上 */
   const privateEventMarkers = useMemo(
@@ -3079,10 +2963,11 @@ export function StockChartWorkspace({
           chart.setCrosshairPosition(bar.close, bar.time as Time, candle);
           const t = bar.time;
           const idx = cList.findIndex((c) => c.time === t);
-          const vol = idx >= 0 ? (volumesRef.current[idx] ?? 0) : 0;
+          const vol = idx >= 0 ? (volumesRef.current[idx] ?? null) : null;
           const cx =
             chart.timeScale().timeToCoordinate(bar.time as Time) ?? 80;
           setCrosshairOhlcv({
+            time: bar.time,
             timeLabel: formatBarTimeLabel(t, intervalRef.current, sourceRefForLog.current === "eastmoney" ? 8 * 3600 : 0),
             open: bar.open,
             high: bar.high,
@@ -3292,14 +3177,6 @@ export function StockChartWorkspace({
     };
   }, []);
 
-  const subModeTabs: { id: SubPaneContent; label: string }[] = [
-    { id: "volume", label: tx("成交量") },
-    { id: "kdj", label: "KDJ" },
-    { id: "macd", label: "MACD" },
-    { id: "rsi", label: "RSI" },
-    { id: "ttmpe", label: "TTM PE" },
-  ].filter(tab => !(tab.id === "volume" && payload?.volumeAvailable === false) && !(tab.id === "ttmpe" && (source === "eastmoney" || payload?.observationOnly))) as { id: SubPaneContent; label: string }[];
-
   if (!symbol.trim()) {
     return (
       <div
@@ -3349,52 +3226,107 @@ export function StockChartWorkspace({
     );
   }
 
-  const libraryAvailable = formulaIndicatorsPreview && !payload.observationOnly;
-  function renderSubPaneControls(slot: SubPaneSlot, pane: SubPaneState, formula: SavedFormula | undefined) {
-    const libraryLabel = slot === 1 ? tx("副图 1 指标库") : tx("副图 2 指标库");
+  const libraryIndicators: SubPaneIndicator[] = [...CLASSIC_INDICATORS.map(item => ({
+    ...item, unavailable: indicatorUnavailable(item.id),
+  })), ...(allowFormulas ? FORMULA_PRESETS.map(item => ({
+    ...item, source: presetSource(item, presetSettings[item.id]), unavailable: indicatorUnavailable(item.id),
+  })) : [])];
+  const slotPanes = { 1: subPane1, 2: subPane2 };
+  const slotUnavailable = { 1: unavailable1, 2: unavailable2 };
+
+  function indicatorName(content: SubPaneContent): string {
+    const classic = CLASSIC_INDICATORS.find(item => item.id === content);
+    return classic ? tx(classic.name) : getPreset(content)?.name ?? savedFormulas.find(item => item.id === content)?.name ?? tx("指标");
+  }
+
+  function indicatorParameters(content: SubPaneContent) {
+    const preset = getPreset(content);
+    if (preset) return presetParameters(preset, presetSettings[preset.id]);
+    if (content !== "kdj" && content !== "macd" && content !== "rsi") return [];
+    const item = CLASSIC_INDICATORS.find(item => item.id === content);
+    const values: Readonly<Record<string, number>> = indicators[content];
+    return item && "parameters" in item ? item.parameters.map(parameter => ({
+      ...parameter, value: values[parameter.key] ?? parameter.initial,
+    })) : [];
+  }
+
+  function savePaneParameters(content: SubPaneContent, values: Record<string, number>): boolean {
+    if (content === "macd" && values.fast >= values.slow) return false;
+    if (content === "kdj" || content === "macd" || content === "rsi") {
+      patchIndicators({ [content]: { ...indicators[content], ...values } });
+    } else {
+      const settings = { ...presetSettings, [content]: values };
+      setPresetSettings(settings);
+      savePresetSettings(settings);
+    }
+    return true;
+  }
+
+  function renderSubPaneControls(slot: SubPaneSlot) {
+    const pane = slotPanes[slot];
+    const label = indicatorName(pane.content);
+    const parameters = indicatorParameters(pane.content);
+    const title = parameters.length ? `${label}(${parameters.map(parameter => parameter.value).join(", ")})` : label;
+    const handles = nativeHandlesRef.current.subPaneSeries[slot];
+    const crosshairTime = crosshairOhlcv?.time ?? candles.at(-1)?.time;
+    const pointIndex = crosshairTime == null ? null : chartRef.current?.timeScale().timeToIndex(crosshairTime);
+    const message = slotUnavailable[slot] ?? (pane.content === "ttmpe" && ttmPeError ? tx("当前行情无有效值") : undefined);
+    const actionClass = "min-h-11 shrink-0 rounded px-2 text-xs font-medium text-fs-secondary hover:bg-fs-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-fs-accent";
     return (
       <>
-        {libraryAvailable ? (
-          <button
-            type="button"
-            aria-label={libraryLabel}
-            title={formula?.name ?? libraryLabel}
-            onClick={() => setFormulaDialogSlot(slot)}
-            className={`max-w-[36%] shrink-0 truncate rounded px-1.5 py-0.5 text-[10px] font-medium leading-none ${formula ? "bg-indigo-950/90 text-indigo-100" : "bg-fs-accent-soft text-fs-accent-text"}`}
-          >{formula?.name ?? tx("指标库")}</button>
-        ) : null}
-        <div className="flex min-w-0 items-center gap-1 overflow-x-auto whitespace-nowrap [scrollbar-width:none]">
-          {subModeTabs.map((item) => (
+        <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 lg:flex-row lg:items-center lg:justify-start lg:gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 lg:max-w-[55%] lg:shrink-0">
+            <span className="shrink-0 text-[11px] text-fs-muted">{tx("副图 {slot}", { slot })}</span>
+            <strong className="min-w-0 truncate text-xs text-fs-text" title={title}>{title}</strong>
+          </div>
+          <div className="min-w-0 overflow-x-auto whitespace-nowrap text-xs tabular-nums [scrollbar-width:none] lg:flex-1" role="group" tabIndex={0} aria-label={tx("指标读数")}>
+            {message ? <span className="text-fs-muted">{message}</span> : (
+              handles?.content === pane.content && handles.series.map((series, index) => {
+                const options = series.options();
+                if (!options.title) return null;
+                const point = pointIndex == null ? null : series.dataByIndex(pointIndex);
+                const value = point && "value" in point && typeof point.value === "number" && Number.isFinite(point.value)
+                  ? series.priceFormatter().format(point.value)
+                  : "—";
+                const color = point && "color" in point && typeof point.color === "string" ? point.color : options.color;
+                const seriesLabel = tx(options.title);
+                return (
+                  <span className="mr-2 inline-block whitespace-nowrap text-fs-secondary" key={index}>
+                    <span className="mr-1 inline-block size-1.5 rounded-full align-middle" style={{ background: color }} />
+                    {seriesLabel} {value}
+                  </span>
+                );
+              })
+            )}
+          </div>
+        </div>
+        <div className="hidden shrink-0 items-center gap-0.5 lg:flex" aria-label={tx("常用指标")}>
+          {CLASSIC_INDICATORS.filter(item => item.quick).map(item => (
             <button
               key={item.id}
               type="button"
               aria-pressed={pane.content === item.id}
-              onClick={() => changeSubPane(slot, { ...pane, content: item.id })}
-              className={`shrink-0 rounded px-2 py-0.5 text-[10px] leading-none ${pane.content === item.id ? "bg-indigo-950/90 text-indigo-100" : "bg-fs-elevated text-fs-muted hover:bg-fs-border"}`}
-            >{item.label}</button>
+              disabled={Boolean(indicatorUnavailable(item.id))}
+              onClick={() => changeSubPane(slot, { content: item.id, visible: true })}
+              className={`${actionClass} disabled:opacity-40 ${pane.content === item.id ? "bg-fs-accent-soft text-fs-accent-text" : ""}`}
+            >{tx(item.name)}</button>
           ))}
         </div>
-        <button
-          type="button"
-          title={pane.visible ? tx("隐藏此副图") : tx("显示此副图")}
-          onClick={() => changeSubPane(slot, { ...pane, visible: !pane.visible })}
-          className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] leading-none ${pane.visible ? "border border-fs-border text-fs-muted hover:bg-fs-elevated" : "bg-fs-accent-soft text-fs-accent-text"}`}
-        >{pane.visible ? tx("隐藏") : tx("显示")}</button>
-        {pane.content === "ttmpe" && ttmPeError ? (
-          <span className="min-w-0 truncate text-[10px] text-amber-300/90" title={ttmPeError}>{ttmPeError}</span>
+        <button type="button" aria-label={tx("副图 {slot} · 指标库", { slot })} className={`${actionClass} text-fs-accent-text`} onClick={() => setFormulaDialogSlot(slot)}>
+          {tx("指标库")}
+        </button>
+        {parameters.length ? (
+          <button type="button" aria-label={tx("副图 {slot} · 设置", { slot })} className={actionClass} onClick={() => setPaneSettingsSlot(slot)}>{tx("设置")}</button>
         ) : null}
-        {pane.content === "ttmpe" && !ttmPeError && ttmPeSource ? (
-          <span className="shrink-0 text-[10px] text-fs-muted" title={tx("TTM PE 数据源")}>{ttmPeSource === "sec" ? "SEC" : "FMP"}</span>
-        ) : null}
-        {!actualVolumes && FORMULA_PRESETS.some(item => item.id === pane.content && item.needsVolume) ? (
-          <span className="min-w-0 truncate text-[10px] text-fs-muted" title={tx("当前标的缺少成交量")}>{tx("当前标的缺少成交量")}</span>
-        ) : null}
+        <button type="button" aria-label={tx("收起副图 {slot}", { slot })} className={actionClass} onClick={() => changeSubPane(slot, { ...pane, visible: false })}>
+          {tx("收起")}
+        </button>
       </>
     );
   }
 
-  function applyFormula(id: FormulaIndicatorId) {
-    if (formulaDialogSlot == null) return;
+  function applyIndicator(id: SubPaneContent) {
+    if (formulaDialogSlot == null || indicatorUnavailable(id)) return;
     changeSubPane(formulaDialogSlot, { content: id, visible: true });
     setFormulaDialogSlot(null);
   }
@@ -3405,7 +3337,7 @@ export function StockChartWorkspace({
       : [...savedFormulas, formula];
     if (!saveFormulas(items)) return false;
     setSavedFormulas(items);
-    applyFormula(formula.id);
+    applyIndicator(formula.id);
     return true;
   }
 
@@ -3413,8 +3345,8 @@ export function StockChartWorkspace({
     const items = savedFormulas.filter(item => item.id !== id);
     if (!saveFormulas(items)) return false;
     setSavedFormulas(items);
-    if (subPane1.content === id) changeSubPane(1, { ...subPane1, content: "macd" });
-    if (subPane2.content === id) changeSubPane(2, { ...subPane2, content: "rsi" });
+    if (subPane1.content === id) changeSubPane(1, { ...panePreference1, content: "macd" });
+    if (subPane2.content === id) changeSubPane(2, { ...panePreference2, content: "rsi" });
     return true;
   }
 
@@ -3533,85 +3465,16 @@ export function StockChartWorkspace({
               />
             </div>
 
-            <div className="mb-1 mt-2 border-t border-fs-border pt-2 text-[11px] font-medium text-fs-secondary">{tx("副图参数")}</div>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 py-0.5">
-              <span className="w-9 shrink-0 text-[11px] text-fs-text">KDJ</span>
-              <IndicatorNumField
-                label="N"
-                value={indicators.kdj.n}
-                min={1}
-                max={250}
-                onCommit={(n) =>
-                  patchIndicators({ kdj: { ...indicators.kdj, n } })
-                }
-              />
-              <IndicatorNumField
-                label="M1"
-                value={indicators.kdj.m1}
-                min={1}
-                max={50}
-                onCommit={(n) =>
-                  patchIndicators({ kdj: { ...indicators.kdj, m1: n } })
-                }
-              />
-              <IndicatorNumField
-                label="M2"
-                value={indicators.kdj.m2}
-                min={1}
-                max={50}
-                onCommit={(n) =>
-                  patchIndicators({ kdj: { ...indicators.kdj, m2: n } })
-                }
-              />
-            </div>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 py-0.5">
-              <span className="w-9 shrink-0 text-[11px] text-fs-text">MACD</span>
-              <IndicatorNumField
-                label={tx("快")}
-                value={indicators.macd.fast}
-                min={1}
-                max={200}
-                onCommit={(n) =>
-                  patchIndicators({ macd: { ...indicators.macd, fast: n } })
-                }
-              />
-              <IndicatorNumField
-                label={tx("慢")}
-                value={indicators.macd.slow}
-                min={2}
-                max={400}
-                onCommit={(n) =>
-                  patchIndicators({ macd: { ...indicators.macd, slow: n } })
-                }
-              />
-              <IndicatorNumField
-                label={tx("信号")}
-                value={indicators.macd.signal}
-                min={1}
-                max={100}
-                onCommit={(n) =>
-                  patchIndicators({
-                    macd: { ...indicators.macd, signal: n },
-                  })
-                }
-              />
-            </div>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 py-0.5">
-              <span className="w-9 shrink-0 text-[11px] text-fs-text">RSI</span>
-              <IndicatorNumField
-                label={tx("周期")}
-                value={indicators.rsi.period}
-                min={2}
-                max={250}
-                onCommit={(n) => patchIndicators({ rsi: { period: n } })}
-              />
-            </div>
-
             <div className="mt-2 flex justify-end border-t border-fs-border pt-2">
               <button
                 type="button"
                 onClick={() =>
-                  setIndicators({ ...DEFAULT_INDICATOR_SETTINGS })
+                  patchIndicators({
+                    maOn: DEFAULT_INDICATOR_SETTINGS.maOn,
+                    maPeriods: DEFAULT_INDICATOR_SETTINGS.maPeriods,
+                    bollOn: DEFAULT_INDICATOR_SETTINGS.bollOn,
+                    boll: DEFAULT_INDICATOR_SETTINGS.boll,
+                  })
                 }
                 className="rounded px-2 py-0.5 text-[11px] text-fs-muted hover:bg-fs-elevated hover:text-fs-text"
               >{tx("恢复默认")}</button>
@@ -3708,50 +3571,76 @@ export function StockChartWorkspace({
             ))}
           </div>
         ) : null}
-        {libraryAvailable && formulaDialogSlot != null ? (
+        {formulaDialogSlot != null ? (
           <FormulaIndicatorDialog
-            selected={(formulaDialogSlot === 1 ? subPane1 : subPane2).content}
-            formulas={savedFormulas}
+            slot={formulaDialogSlot}
+            selected={slotPanes[formulaDialogSlot].content}
+            formulas={allowFormulas ? savedFormulas : []}
+            indicators={libraryIndicators}
+            allowCustom={allowFormulas}
             candles={candles}
             volumes={actualVolumes}
-            onApply={applyFormula}
+            onApply={applyIndicator}
             onSave={storeFormula}
             onRemove={removeFormula}
             onClose={() => setFormulaDialogSlot(null)}
           />
         ) : null}
-        {subPaneToolbarGeom.slot1 ? (
-          <div
-            className={`pointer-events-auto absolute left-0 right-0 z-[25] flex items-center gap-1 border-b border-fs-border bg-white/95 px-2 backdrop-blur-[2px] ${subPane1.visible ? "" : "opacity-90"}`}
-            style={{
-              top: "var(--kline-sp1-top, 0px)",
-              height: SUB_PANE_TOOLBAR_PX,
-            }}
-          >
-            {renderSubPaneControls(1, subPane1, formula1)}
-          </div>
+        {paneSettingsSlot != null ? (
+          <SubPaneIndicatorSettings
+            name={indicatorName(slotPanes[paneSettingsSlot].content)}
+            parameters={indicatorParameters(slotPanes[paneSettingsSlot].content)}
+            onSave={values => savePaneParameters(slotPanes[paneSettingsSlot].content, values)}
+            onClose={() => setPaneSettingsSlot(null)}
+          />
         ) : null}
-        {subPaneToolbarGeom.slot2 ? (
-          <div
-            className={`pointer-events-auto absolute left-0 right-0 z-[26] flex flex-col overflow-hidden border-b border-fs-border bg-white/95 backdrop-blur-[2px] ${subPane2.visible ? "" : "opacity-90"}`}
-            style={{
-              top: "var(--kline-sp2-top, 0px)",
-              height: SUB_PANE_TOOLBAR_PX,
-            }}
-          >
-            {splitterY?.sep12 != null ? (
-              <div
-                role="separator"
-                aria-orientation="horizontal"
-                title={tx("上下拖动：调节副图1与副图2高度（仅顶部窄条）")}
-                className="relative z-[30] shrink-0 cursor-ns-resize touch-none border-b border-amber-500/45 bg-gradient-to-b from-amber-500/20 to-transparent hover:from-amber-500/35"
-                style={{ height: 7 }}
-                onPointerDown={attachPaneSplitterDrag("12")}
-              />
-            ) : null}
-            <div className="flex min-h-0 flex-1 items-center gap-1 px-2 py-px">
-              {renderSubPaneControls(2, subPane2, formula2)}
+        {([1, 2] as const).map(slot => {
+          const geometry = slot === 1 ? subPaneToolbarGeom.slot1 : subPaneToolbarGeom.slot2;
+          if (!slotPanes[slot].visible || !geometry) return null;
+          return (
+            <div
+              key={slot}
+              className="pointer-events-auto absolute inset-x-0 z-[25] flex items-center gap-1 border-b border-fs-border bg-white/95 px-2 backdrop-blur-[2px]"
+              style={{ top: `var(--kline-sp${slot}-top, 0px)`, height: SUB_PANE_TOOLBAR_PX }}
+            >
+              {slot === 2 && splitterY?.sep12 != null ? (
+                <div
+                  role="separator"
+                  aria-orientation="horizontal"
+                  title={tx("上下拖动：调节副图1与副图2高度（仅顶部窄条）")}
+                  className="absolute inset-x-0 -top-1 z-[30] h-2 cursor-ns-resize touch-none border-t border-amber-500/45 hover:bg-amber-500/25"
+                  onPointerDown={attachPaneSplitterDrag("12")}
+                />
+              ) : null}
+              {renderSubPaneControls(slot)}
             </div>
+          );
+        })}
+        {collapsedPaneBar ? (
+          <div
+            className="absolute inset-x-0 bottom-0 z-[25] flex items-center gap-1 overflow-hidden border-t border-fs-border bg-white px-2"
+            style={{ height: COLLAPSED_SUB_PANE_BAR_PX }}
+          >
+            {([1, 2] as const).filter(slot => !slotPanes[slot].visible).map(slot => {
+              const pane = slotPanes[slot];
+              const label = indicatorName(pane.content);
+              return (
+                <div key={slot} className="flex min-w-0 max-w-full items-center gap-0.5">
+                  <button
+                    type="button"
+                    className="min-h-11 min-w-0 truncate rounded px-2 text-xs text-fs-secondary hover:bg-fs-elevated"
+                    title={tx("展开副图 {slot} · {name}", { slot, name: label })}
+                    onClick={() => changeSubPane(slot, { ...pane, visible: true })}
+                  >{tx("展开副图 {slot} · {name}", { slot, name: label })}</button>
+                  <button
+                    type="button"
+                    className="min-h-11 shrink-0 rounded px-2 text-xs font-medium text-fs-accent-text hover:bg-fs-accent-soft"
+                    aria-label={tx("副图 {slot} · 指标库", { slot })}
+                    onClick={() => setFormulaDialogSlot(slot)}
+                  >{tx("指标库")}</button>
+                </div>
+              );
+            })}
           </div>
         ) : null}
         <div
@@ -3842,7 +3731,7 @@ export function StockChartWorkspace({
                   </span>
                   {payload?.volumeAvailable !== false ? <>
                     <span className="text-fs-muted">{tx("成交量")}</span>
-                    <span className="text-right font-mono text-fs-secondary">{fmtVolumeZh(ch.volume, locale)}</span>
+                    <span className="text-right font-mono text-fs-secondary">{ch.volume == null || !Number.isFinite(ch.volume) ? "—" : fmtVolumeZh(ch.volume, locale)}</span>
                   </> : null}
                   {ch.layers?.map((ly) => (
                     <span key={ly.label} className="contents">

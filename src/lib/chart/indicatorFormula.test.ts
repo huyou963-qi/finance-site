@@ -4,6 +4,8 @@ import type { CandlestickData, UTCTimestamp } from "lightweight-charts";
 import { compileIndicatorFormula, evaluateIndicatorFormula } from "./indicatorFormula";
 import { FORMULA_PRESETS, evaluateOnCandles, formulaOutputData, formulaVolumes } from "./formulaIndicators";
 import { colorsForKlineMode } from "./klineColorScheme";
+import { presetSource, presetParameters } from "./subPaneIndicators";
+import { rsi } from "./technicalIndicators";
 
 function compile(source: string) {
   const result = compileIndicatorFormula(source);
@@ -96,4 +98,23 @@ test("volume formulas never receive synthesized volume and whitespace stays alig
   const [volume, lag] = formulaOutputData(program, candles, undefined, colorsForKlineMode("red-up"));
   assert.ok(volume!.every(point => !("value" in point)));
   assert.deepEqual(lag!.slice(0, 2), [{ time: candles[0]!.time }, { time: candles[1]!.time, value: 10 }]);
+});
+
+test("indicator library parameters update a preset without creating a custom formula", () => {
+  const atr = FORMULA_PRESETS.find(preset => preset.id === "formula:atrp")!;
+  assert.equal(presetSource(atr, undefined), atr.source);
+  const adjusted = presetSource(atr, { N: 2 });
+  const values = evaluateOnCandles(compile(adjusted), candles, undefined).get("ATRP")!;
+  assert.ok(Number.isNaN(values[0]));
+  assert.ok(Number.isFinite(values[1]));
+  assert.equal(presetParameters(atr, { N: 2 })[0]?.value, 2);
+});
+
+test("RSI reaches 100 with only gains, 0 with only losses, and is neutral on flat prices", () => {
+  for (const [step, expected] of [[1, 100], [-1, 0], [0, 50]]) {
+    const priceBars = candles.map((bar, i) => ({ ...bar, close: 100 + i * step! }));
+    const values = rsi(priceBars, 14);
+    assert.equal(values[0]?.value, expected);
+    assert.equal(values.at(-1)?.value, expected);
+  }
 });
