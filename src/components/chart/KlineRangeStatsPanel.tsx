@@ -171,7 +171,7 @@ export function KlineRangeStatsPanel({
         <Cell label={tr("平盘")} value={tr("{flatBars} 根", { flatBars: stats.flatBars })} valueClass="text-fs-muted" />
         <Cell
           label={tr("成交量合计")}
-          value={fmtVolZh(stats.totalVolume, locale)}
+          value={stats.totalVolume == null ? "—" : fmtVolZh(stats.totalVolume, locale)}
           valueClass="text-fs-secondary"
         />
       </div>

@@ -99,3 +99,13 @@ test("unoverlaid chart keeps selection bounds and empty data produces no selecti
   assert.equal(rangeBarIndexAtPixel(chart, [], 20), null);
   assert.equal(computeRangeOverlayPx(chart, [], 0, 1), null);
 });
+
+test("range statistics distinguish missing volume from actual zero volume", () => {
+  const bars = [
+    { time: 1704067200 as UTCTimestamp, open: 10, high: 12, low: 9, close: 11 },
+    { time: 1704153600 as UTCTimestamp, open: 11, high: 13, low: 10, close: 12 },
+  ];
+  assert.equal(computeKlineRangeStats(bars, [], 0, 1, "1d")?.totalVolume, null);
+  assert.equal(computeKlineRangeStats(bars, [0, 0], 0, 1, "1d")?.totalVolume, 0);
+  assert.equal(computeKlineRangeStats(bars, [100, NaN], 0, 1, "1d")?.totalVolume, null);
+});
