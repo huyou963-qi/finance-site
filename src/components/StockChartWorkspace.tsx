@@ -48,8 +48,9 @@ import { useMarketDrawings } from "@/hooks/useMarketDrawings";
 import { MarketDrawingToolbar } from "@/components/chart/MarketDrawingToolbar";
 import { createDrawing, pointCount, updateDrawingPoint, type DrawingTool, type MarketDrawing } from "@/lib/chart/marketDrawings";
 import { useChartLayers } from "@/hooks/useChartLayers";
+import { useVisibleFeatures } from "@/hooks/useVisibleFeatures";
+import { MARKET_ADVANCED_OVERLAYS_FEATURE_ID } from "@/lib/access/featureCatalog";
 import {
-  layerNeedsLeftScale,
   resolvePriceScaleId,
   type AxisBinding,
 } from "@/lib/chart/chartLayers";
@@ -322,7 +323,9 @@ function applySubPaneToolbarScaleMargins(
   subPane2: { visible: boolean; content: SubPaneContent },
 ): void {
   const panes = chart.panes();
-  if (panes.length <= 1) return;
+  const v1 = subPane1.visible;
+  const v2 = subPane2.visible;
+  if (!v1 && !v2) return;
 
   const toolbarFrac = (paneIdx: number, rowMul = 1) =>
     Math.min(
@@ -337,10 +340,7 @@ function applySubPaneToolbarScaleMargins(
     });
   };
 
-  const v1 = subPane1.visible;
-  const v2 = subPane2.visible;
-
-  if (panes.length === 2) {
+  if (!v1 || !v2) {
     const idx = 1;
     /** 仅一块副图 pane 时顶栏叠两行（隐藏槽位仍占位），预留双倍顶边 */
     const tf = toolbarFrac(idx, 2);
@@ -1357,7 +1357,10 @@ export function StockChartWorkspace({
   const candles = useMemo(() => payload?.candles ?? [], [payload?.candles]);
 
   const [visibleFromSec, setVisibleFromSec] = useState<number | null>(null);
+  const overlayFeatures = useVisibleFeatures();
+  const allowAdvancedLayers = overlayFeatures.can(MARKET_ADVANCED_OVERLAYS_FEATURE_ID) && !overlayFeatures.locked(MARKET_ADVANCED_OVERLAYS_FEATURE_ID);
   const layersApi = useChartLayers({
+    allowAdvanced: allowAdvancedLayers,
     primarySymbol: symbol,
     interval,
     priceAdjustment,
@@ -1368,8 +1371,6 @@ export function StockChartWorkspace({
   const layersStructKey = layersApi.structKey;
   const derivedLayersRef = useRef(layersApi.derived);
   derivedLayersRef.current = layersApi.derived;
-  const layersPrefsRef = useRef(layersApi.prefs);
-  layersPrefsRef.current = layersApi.prefs;
 
   const needsTtmPe = source !== "eastmoney" && !payload?.observationOnly &&
     (subPane1.content === "ttmpe" || subPane2.content === "ttmpe");
@@ -1708,7 +1709,7 @@ export function StockChartWorkspace({
       const handle = layerHandles.find((x) => x.id === d.layerId);
       if (!handle) continue;
       try {
-        handle.api.setData(d.points);
+        handle.api.setData(d.renderPoints ?? d.points);
       } catch {
         /* series may be detached mid-rebuild */
       }
@@ -1752,7 +1753,7 @@ export function StockChartWorkspace({
       const handle = handles.find((x) => x.id === d.layerId);
       if (!handle) continue;
       try {
-        handle.api.setData(d.points);
+        handle.api.setData(d.renderPoints ?? d.points);
         // 样式随 layerStructKey 重建时设置；这里只更新数据，避免在共用
         // 时间轴重新编号期间触发旧点的样式重算（LWC: Value is null）。
       } catch {
@@ -1794,7 +1795,7 @@ export function StockChartWorkspace({
     let slot2Geom: { top: number; height: number } | null = null;
 
     /** 双副图均隐藏：图表高度已扣除底部两行条带，指标条贴容器底，时间轴仍在图表内 */
-    if (panes.length === 1) {
+    if (!subPane1.visible && !subPane2.visible) {
       const areaH = ar.height;
       slot1Geom = {
         top: Math.max(0, areaH - HIDDEN_SUB_TOOLBAR_STACK_PX),
@@ -1813,7 +1814,7 @@ export function StockChartWorkspace({
     /** 与分界条一致：用上一窗格底边作为下一窗格顶边，避免 r2.top 比 r1.bottom 晚一帧导致副图2 顶栏滞后 */
     const sep01Px = r0.bottom - ar.top;
 
-    if (panes.length === 2) {
+    if (!subPane1.visible || !subPane2.visible) {
       setSplitterY({ sep01: sep01Px });
       const p1 = panes[1];
       const hel1 = p1?.getHTMLElement();
@@ -2020,7 +2021,8 @@ export function StockChartWorkspace({
       const startY = e.clientY;
       const h0 = p[0]!.getHeight();
       const h1 = p[1]!.getHeight();
-      const h2 = p.length >= 3 ? p[2]!.getHeight() : 0;
+      const remainingHeights = p.slice(2).map(pane => pane.getHeight());
+      const h2 = remainingHeights[0] ?? 0;
 
       const onMove = (ev: PointerEvent) => {
         const dy = ev.clientY - startY;
@@ -2037,9 +2039,7 @@ export function StockChartWorkspace({
           }
           p[0]!.setStretchFactor(n0);
           p[1]!.setStretchFactor(n1);
-          if (p.length >= 3) {
-            p[2]!.setStretchFactor(h2);
-          }
+          p.slice(2).forEach((pane, i) => pane.setStretchFactor(remainingHeights[i]!));
         } else {
           let n1 = h1 + dy;
           let n2 = h2 - dy;
@@ -2054,6 +2054,7 @@ export function StockChartWorkspace({
           p[0]!.setStretchFactor(h0);
           p[1]!.setStretchFactor(n1);
           p[2]!.setStretchFactor(n2);
+          p.slice(3).forEach((pane, i) => pane.setStretchFactor(remainingHeights[i + 1]!));
         }
         schedulePaneLayoutMetrics();
         // 拖分界后再双 rAF 量一次，与 lightweight-charts pane 布局提交对齐
@@ -2313,7 +2314,7 @@ export function StockChartWorkspace({
         textColor: KLINE_CHART_TEXT_COLOR,
       },
       leftPriceScale: {
-        visible: layerNeedsLeftScale(layersPrefsRef.current.layers),
+        visible: derivedLayersRef.current.some(layer => layer.axis.mode === "left"),
         borderColor: KLINE.border,
         textColor: KLINE_CHART_TEXT_COLOR,
       },
@@ -2467,8 +2468,14 @@ export function StockChartWorkspace({
     // 多资产 / 基本面 Layer（结构变才重建；数据走独立 setData effect）
     nativeHandlesRef.current.layerSeries = [];
     const derivedSnapshot = derivedLayersRef.current;
+    let layerPaneIndex = nSub + 1;
+    const layerPaneCount = derivedSnapshot.filter(layer => layer.axis.mode === "subpane").length;
+    for (let i = 0; i < layerPaneCount; i++) {
+      const pane = chart.addPane();
+      pane.setStretchFactor(layerPaneCount > 2 ? 15 : 22);
+    }
     for (const d of derivedSnapshot) {
-      const place = resolveLayerPlacement(
+      const place = d.axis.mode === "subpane" ? { paneIndex: layerPaneIndex++, priceScaleId: "right" } : resolveLayerPlacement(
         d.axis,
         subPane1.visible,
         subPane2.visible,
@@ -2480,14 +2487,16 @@ export function StockChartWorkspace({
           lineWidth: d.lineWidth,
           priceLineVisible: false,
           lastValueVisible: true,
-          title: d.label,
+          title: d.unit ? `${d.label} · ${tx(d.unit)}` : d.label,
+          ...(d.fixedRange ? { autoscaleInfoProvider: () => ({ priceRange: d.fixedRange! }) } : {}),
+          ...(d.unit === "%" ? { priceFormat: { type: "percent" as const } } : {}),
           priceScaleId: place.priceScaleId,
           lineType:
             d.style === "step" ? LineType.WithSteps : LineType.Simple,
         },
         place.paneIndex,
       );
-      if (d.points.length) s.setData(d.points);
+      if (d.points.length) s.setData(d.renderPoints ?? d.points);
       nativeHandlesRef.current.layerSeries.push({ id: d.layerId, api: s });
       if (place.priceScaleId !== "right" && place.priceScaleId !== "left") {
         try {
@@ -3437,7 +3446,7 @@ export function StockChartWorkspace({
           ))}
         </select>
       </label>
-      <ChartLayersPanel primarySymbol={symbol} layersApi={layersApi} inlinePanel={Boolean(settingsPortalEl)} />
+      <ChartLayersPanel primarySymbol={symbol} layersApi={layersApi} inlinePanel={Boolean(settingsPortalEl)} allowAdvanced={allowAdvancedLayers} />
       <div ref={overlayMenuRef} className={`relative flex ${settingsPortalEl ? "w-full flex-col items-start" : "items-center"}`}>
         <button
           type="button"
