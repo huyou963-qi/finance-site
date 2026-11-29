@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { SymbolSearchItem } from "@/lib/data/symbolSearchTypes";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { marketSymbolLabel } from "@/lib/data/marketInstruments";
 import { useMarketsWatchlist } from "@/hooks/useMarketsWatchlist";
-import { normalizeWatchlistTabOrder, type WatchlistGroup, type WatchlistGroupChange } from "@/lib/data/marketWatchlist";
+import { normalizeWatchlistTabOrder, parseWatchlistBackup, WATCHLIST_BACKUP_MAX_BYTES, type WatchlistBackup, type WatchlistGroup, type WatchlistGroupChange } from "@/lib/data/marketWatchlist";
 import { MarketDrawingOwnerContext } from "@/hooks/useMarketDrawings";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useMarketQuotes } from "@/hooks/useMarketQuotes";
@@ -24,7 +23,7 @@ function GroupEditor({ group, disabled, onChange }: { group: WatchlistGroup; dis
   return <div className="space-y-1">
     <form onSubmit={(event) => { event.preventDefault(); void onChange({ action: "renameGroup", groupId: group.id, name }); }} className="flex items-center gap-1">
       <input aria-label={tr("编辑组名 {name}", { name: group.name })} value={name} onChange={(event) => setName(event.target.value)} maxLength={30} disabled={disabled} className="min-w-0 flex-1 rounded border border-fs-border bg-fs-bg px-2 py-1 text-xs" />
-      <button disabled={disabled || name.trim() === group.name} className="min-h-8 px-1 text-xs text-fs-accent-text">{tr("保存")}</button>
+      <button disabled={disabled || !name.trim() || name.trim() === group.name} className="min-h-8 px-1 text-xs text-fs-accent-text">{tr("保存")}</button>
       <button type="button" disabled={disabled} onClick={() => setDeleting((value) => !value)} aria-label={tr("删除分组 {name}", { name: group.name })} className="min-h-8 px-1 text-xs text-fs-muted">{tr("删除")}</button>
     </form>
     {deleting ? <div className="rounded border border-fs-border p-2 text-xs"><p>{tr("删除后，组内股票移回未分组。")}</p><button disabled={disabled} onClick={() => void onChange({ action: "deleteGroup", groupId: group.id })} className="mr-3 min-h-8 text-fs-negative">{tr("确认删除分组")}</button><button onClick={() => setDeleting(false)} className="min-h-8 text-fs-muted">{tr("取消")}</button></div> : null}
@@ -59,7 +58,7 @@ export function MarketsWatchlist({ children, toolbar, symbol, name, canAddCurren
       setMobileTab(tab => tab === "details" ? "chart" : tab);
     }
   }, [hasRightPanel, isMobile, rightPanelOpenVersion]);
-  const { stocks, groups, tabOrder, ready, userId, saving, error: storageError, reload, change, changeGroup, reorderStocks } = useMarketsWatchlist();
+  const { stocks, groups, tabOrder, ready, userId, saving, error: storageError, reload, change, changeGroup, reorderStocks, importBackup } = useMarketsWatchlist();
   const [draftOrder, setDraftOrder] = useState<string[] | null>(null);
   const [draggingTab, setDraggingTab] = useState<string | null>(null);
   const orderedIds = normalizeWatchlistTabOrder(groups, draftOrder ?? tabOrder);
@@ -69,11 +68,27 @@ export function MarketsWatchlist({ children, toolbar, symbol, name, canAddCurren
   const [selectedGroup, setSelectedGroup] = useState("all");
   const [managing, setManaging] = useState(false);
   const [newGroupName, setNewGroupName] = useState("");
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [preview, setPreview] = useState<{ backup: WatchlistBackup; userId: string | null } | null>(null);
+  const [readingFile, setReadingFile] = useState(false);
+  const [fileError, setFileError] = useState("");
+  const [notice, setNotice] = useState("");
   const [movingStock, setMovingStock] = useState<string | null>(null);
   const [removingStock, setRemovingStock] = useState<string | null>(null);
   const activeGroup = selectedGroup === "all" || selectedGroup === "" || groups.some((group) => group.id === selectedGroup) ? selectedGroup : "all";
   const stockSort = useWatchlistStockSort(stocks, activeGroup, userId, ready, saving, reorderStocks);
   const visibleStocks = stockSort.visible;
+  const counts = new Map<string, number>();
+  for (const stock of stocks) {
+    const id = stock.groupId ?? "";
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  counts.set("all", stocks.length);
+  const currentPreview = preview?.userId === userId ? preview?.backup : null;
+  const existingSymbols = new Set(stocks.map((stock) => stock.symbol));
+  const existingGroups = new Set(groups.map((group) => group.name));
+  const newStocks = currentPreview?.stocks.filter((stock) => !existingSymbols.has(stock.symbol)).length ?? 0;
+  const newGroups = currentPreview?.groups.filter((group) => !existingGroups.has(group.name)).length ?? 0;
   const quotes = useMarketQuotes(visibleStocks.map(stock => stock.symbol).sort(), ready && panelOpen);
 
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -157,12 +172,60 @@ export function MarketsWatchlist({ children, toolbar, symbol, name, canAddCurren
     }
   }, [panelOpen, reload]);
 
-  function add(stock: SymbolSearchItem) {
-    if (!stocks.some((item) => item.symbol === stock.symbol)) void change(stock, false, activeGroup === "all" ? null : activeGroup || null);
+  async function addCurrent() {
+    if (!canAddCurrent || !symbol || existingSymbols.has(symbol)) return;
+    setNotice("");
+    if (await change({ symbol, name: name ?? symbol, exchange: "" }, false, activeGroup === "all" ? null : activeGroup || null)) {
+      setNotice(tr("已添加 {symbol}", { symbol: marketSymbolLabel(symbol) }));
+    }
+  }
+
+  function exportBackup() {
+    const backup: WatchlistBackup = { version: 1, groups, stocks, tabOrder: normalizeWatchlistTabOrder(groups, tabOrder) };
+    const file = new Blob([JSON.stringify(backup)], { type: "application/json" });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "gekkotech-watchlist.json";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function readBackup(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    setPreview(null);
+    setFileError("");
+    setNotice("");
+    if (file.size > WATCHLIST_BACKUP_MAX_BYTES) {
+      setFileError(tr("自选股备份文件超过 5 MB"));
+      return;
+    }
+    setReadingFile(true);
+    try {
+      const contents = JSON.parse(await file.text()) as unknown;
+      setPreview({ backup: parseWatchlistBackup(contents), userId });
+    } catch {
+      setFileError(tr("无法读取自选股备份，请选择从自选股导出的 JSON 文件。"));
+    } finally {
+      setReadingFile(false);
+    }
+  }
+
+  async function confirmImport() {
+    if (!currentPreview) return;
+    setNotice("");
+    if (await importBackup(currentPreview)) {
+      setPreview(null);
+      setTransferOpen(false);
+      setNotice(tr("自选股导入完成"));
+    }
   }
 
   function close() {
     setRemovingStock(null);
+    setMovingStock(null);
     if (isMobile) setMobileTab("chart");
     else setOpen(false);
     window.requestAnimationFrame(() => toggleRef.current?.focus());
@@ -193,58 +256,102 @@ export function MarketsWatchlist({ children, toolbar, symbol, name, canAddCurren
     document.addEventListener("mouseup", cleanup);
   }
 
-  const currentAdded = stocks.some((stock) => stock.symbol === symbol);
+  const currentAdded = existingSymbols.has(symbol);
+  const destination = tabNames.get(activeGroup === "all" ? "" : activeGroup) ?? tr("未分组");
 
   const panel = (
-    <aside id="markets-watchlist-panel" aria-label={tr("行情自选股")} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }} className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden bg-white" style={isMobile ? { flex: "1 1 auto", width: "100%" } : { width: sidebarWidth, maxWidth: 520 }}>
-          {isMobile ? <div className="flex shrink-0 justify-end px-3"><button ref={closeRef} type="button" onClick={close} className="min-h-11 rounded px-2 text-xs text-fs-accent-text">{tr("返回行情")}</button></div> : null}
-          <div data-watchlist-scroll className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-3 md:px-4 md:py-4">
-            <div className="flex items-start gap-1">
-              <nav ref={tabsRef} aria-label={tr("自选股分组")} className="flex min-w-0 flex-1 flex-wrap gap-1 pb-1">
-                {orderedIds.map((id) => <span key={id} data-watchlist-tab={id} className={`flex max-w-full shrink-0 items-center rounded-md border bg-white text-xs ${activeGroup === id ? "border-fs-accent/50 font-semibold text-fs-accent-text" : "border-fs-border text-fs-muted"} ${draggingTab === id ? "opacity-50 ring-1 ring-fs-accent" : ""}`}>
-                  <button type="button" aria-pressed={activeGroup === id} disabled={!ready || saving} onClick={() => { setSelectedGroup(id); setRemovingStock(null); }} onKeyDown={(event) => { if (event.altKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) { event.preventDefault(); shiftTab(id, event.key === "ArrowLeft" ? -1 : 1); } }} title={tabNames.get(id)} className="min-h-8 min-w-0 max-w-32 flex-1 truncate pl-2 pr-1">{tabNames.get(id)}</button>
-                  <button type="button" aria-label={tr("拖动 {v0} 分组排序", { v0: tabNames.get(id) })} disabled={!ready || saving} onPointerDown={(event) => startTabDrag(event, id)} onKeyDown={(event) => { if (["ArrowLeft", "ArrowRight"].includes(event.key)) { event.preventDefault(); shiftTab(id, event.key === "ArrowLeft" ? -1 : 1); } }} title={tr("拖动排序；方向键前移或后移")} className="min-h-8 w-4 cursor-grab touch-none select-none text-fs-muted active:cursor-grabbing">⋮</button>
-                </span>)}
-              </nav>
-              <button type="button" disabled={!ready || saving} aria-expanded={managing} onClick={() => setManaging((value) => !value)} className="min-h-8 shrink-0 rounded px-2 text-xs text-fs-accent-text">{managing ? tr("完成") : tr("管理分组")}</button>
-            </div>
-            {managing ? <section aria-label={tr("分组管理")} className="space-y-2 rounded-lg border border-fs-border bg-fs-elevated/40 p-2">
-              <div aria-label={tr("分组排序")} className="space-y-1">{orderedIds.map((id, index) => <div key={id} className="flex items-center gap-1 text-xs"><span className="min-w-0 flex-1 truncate">{tabNames.get(id)}</span><button type="button" aria-label={tr("前移 {v0}", { v0: tabNames.get(id) })} disabled={!ready || saving || index === 0} onClick={() => shiftTab(id, -1)} className="min-h-8 px-1 text-fs-accent-text disabled:text-fs-muted/50">{tr("前移")}</button><button type="button" aria-label={tr("后移 {v0}", { v0: tabNames.get(id) })} disabled={!ready || saving || index === orderedIds.length - 1} onClick={() => shiftTab(id, 1)} className="min-h-8 px-1 text-fs-accent-text disabled:text-fs-muted/50">{tr("后移")}</button></div>)}</div>
-              <form onSubmit={async (event) => { event.preventDefault(); if (await changeGroup({ action: "createGroup", name: newGroupName })) setNewGroupName(""); }} className="flex items-center gap-1">
-                <input aria-label={tr("新分组名称")} placeholder={tr("新分组名称")} maxLength={30} value={newGroupName} onChange={(event) => setNewGroupName(event.target.value)} disabled={!ready || saving} className="min-w-0 flex-1 rounded border border-fs-border bg-fs-bg px-2 py-1 text-xs" />
-                <button disabled={!ready || saving || !newGroupName.trim()} className="min-h-8 shrink-0 px-1 text-xs text-fs-accent-text">{tr("新增")}</button>
-              </form>
-              {groups.map((group) => <GroupEditor key={`${group.id}:${group.name}`} group={group} disabled={!ready || saving} onChange={changeGroup} />)}
-            </section> : null}
-            {canAddCurrent && symbol && !currentAdded && ready ? <button type="button" disabled={saving} onClick={() => add({ symbol, name: name ?? symbol, exchange: "" })} className="min-h-10 w-full rounded-lg border border-fs-border px-2 text-xs text-fs-accent-text hover:bg-fs-accent-soft disabled:text-fs-muted">{tr("☆ 添加当前标的")} {marketSymbolLabel(symbol)}</button> : null}
-            {!ready ? <p className="text-sm text-fs-muted">{tr("加载自选股…")}</p> : !visibleStocks.length ? <p className="rounded-lg border border-dashed border-fs-border p-3 text-xs leading-5 text-fs-muted">{stocks.length ? tr("此分组暂无股票，可在股票卡片中调整分组。") : tr("在行情页顶部选择标的后，点击添加当前标的。")}</p> : <ul className="space-y-1">
-              {visibleStocks.map((stock) => <li key={stock.symbol} data-watchlist-stock={stock.symbol} className={`flex flex-wrap items-center rounded-lg border ${symbol === stock.symbol ? "border-fs-accent/30 bg-fs-accent-soft" : "border-transparent bg-fs-elevated/50"} ${stockSort.dragging === stock.symbol ? "opacity-50 ring-1 ring-fs-accent" : ""}`}>
+    <aside id="markets-watchlist-panel" aria-label={tr("行情自选股")} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }} className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden bg-fs-bg" style={isMobile ? { flex: "1 1 auto", width: "100%" } : { width: sidebarWidth, maxWidth: 520 }}>
+      <header className="shrink-0 space-y-2.5 border-b border-fs-border bg-fs-bg px-2 pt-2 md:px-3 md:pt-3">
+        <div className="flex min-h-10 items-center justify-between gap-1">
+          <h2 className="min-w-0 break-words text-sm font-semibold text-fs-text">{tr("自选股")}</h2>
+          {isMobile ? <button ref={closeRef} type="button" onClick={close} className="min-h-11 shrink-0 rounded-md px-2 text-xs text-fs-accent-text">{tr("返回行情")}</button> : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button type="button" disabled={!ready || saving} aria-expanded={managing} onClick={() => { setManaging((value) => !value); setTransferOpen(false); }} className="min-h-9 rounded-md border border-fs-border px-2 text-xs text-fs-text hover:bg-fs-elevated disabled:opacity-50">{managing ? tr("完成") : tr("管理分组")}</button>
+          <button type="button" disabled={!ready || saving} aria-expanded={transferOpen} onClick={() => { setTransferOpen((value) => !value); setManaging(false); }} className="min-h-9 rounded-md border border-fs-border px-2 text-xs text-fs-text hover:bg-fs-elevated disabled:opacity-50">{tr("导入 / 导出")}</button>
+        </div>
+        <nav ref={tabsRef} aria-label={tr("自选股分组")} className={`flex min-w-0 gap-1.5 pb-2 ${managing ? "max-h-32 flex-wrap overflow-y-auto" : "overflow-x-auto"}`}>
+          {orderedIds.map((id) => <span key={id} data-watchlist-tab={id} className={`flex shrink-0 items-center rounded-lg text-xs ${activeGroup === id ? "bg-fs-accent-soft font-semibold text-fs-accent-text" : "bg-fs-elevated text-fs-muted"} ${draggingTab === id ? "opacity-50 ring-1 ring-fs-accent" : ""}`}>
+            <button type="button" aria-pressed={activeGroup === id} disabled={!ready || saving} onClick={() => { setSelectedGroup(id); setRemovingStock(null); setMovingStock(null); }} onKeyDown={(event) => { if (event.altKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) { event.preventDefault(); shiftTab(id, event.key === "ArrowLeft" ? -1 : 1); } }} title={tabNames.get(id)} className="flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 hover:text-fs-accent-text">
+              <span className="max-w-28 truncate">{tabNames.get(id)}</span><span className="text-[10px] tabular-nums">{counts.get(id) ?? 0}</span>
+            </button>
+            {managing ? <button type="button" aria-label={tr("拖动 {v0} 分组排序", { v0: tabNames.get(id) })} disabled={!ready || saving} onPointerDown={(event) => startTabDrag(event, id)} onKeyDown={(event) => { if (["ArrowLeft", "ArrowRight"].includes(event.key)) { event.preventDefault(); shiftTab(id, event.key === "ArrowLeft" ? -1 : 1); } }} title={tr("拖动排序；方向键前移或后移")} className="min-h-9 w-6 cursor-grab touch-none select-none text-fs-muted active:cursor-grabbing">⋮</button> : null}
+          </span>)}
+        </nav>
+      </header>
+      <div data-watchlist-scroll className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-2 py-2 md:px-3 md:py-3">
+        {transferOpen ? <section aria-label={tr("导入 / 导出")} className="space-y-2 rounded-lg border border-fs-border bg-fs-elevated/50 p-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <label className="inline-flex min-h-9 cursor-pointer items-center rounded-md border border-fs-border bg-fs-bg px-2 text-fs-accent-text focus-within:ring-2 focus-within:ring-fs-accent">
+              <input type="file" accept=".json,application/json" disabled={!ready || saving || readingFile} onChange={readBackup} className="sr-only" />
+              {tr("选择 JSON 文件")}
+            </label>
+            <button type="button" disabled={!ready || saving} onClick={exportBackup} className="min-h-9 rounded-md border border-fs-border bg-fs-bg px-2 text-fs-accent-text disabled:opacity-50">{tr("导出 JSON")}</button>
+          </div>
+          <p className="leading-5 text-fs-muted">{tr("导入会合并同名分组，并保留已有标的和归属。")}</p>
+          {fileError ? <p role="alert" className="text-fs-negative">{fileError}</p> : null}
+          {currentPreview && ready ? <div className="space-y-1 border-t border-fs-border pt-2">
+            <p>{tr("将新增 {stocks} 个标的、{groups} 个分组，跳过 {duplicates} 个已有标的。", { stocks: newStocks, groups: newGroups, duplicates: currentPreview.stocks.length - newStocks })}</p>
+            <button type="button" disabled={saving || (!newStocks && !newGroups)} onClick={() => void confirmImport()} className="min-h-9 rounded-md bg-fs-accent-soft px-2 font-semibold text-fs-accent-text disabled:opacity-50">{tr("确认导入")}</button>
+          </div> : null}
+        </section> : null}
+        {managing ? <section aria-label={tr("分组管理")} className="space-y-2 rounded-lg border border-fs-border bg-fs-elevated/50 p-2.5">
+          <form onSubmit={async (event) => { event.preventDefault(); if (await changeGroup({ action: "createGroup", name: newGroupName })) setNewGroupName(""); }} className="flex items-center gap-1.5">
+            <input aria-label={tr("新分组名称")} placeholder={tr("新分组名称")} maxLength={30} value={newGroupName} onChange={(event) => setNewGroupName(event.target.value)} disabled={!ready || saving} className="min-h-9 min-w-0 flex-1 rounded-md border border-fs-border bg-fs-bg px-2 text-xs" />
+            <button disabled={!ready || saving || !newGroupName.trim()} className="min-h-9 shrink-0 rounded-md bg-fs-accent-soft px-2 text-xs font-semibold text-fs-accent-text disabled:opacity-50">{tr("新增")}</button>
+          </form>
+          <ul aria-label={tr("分组排序")} className="divide-y divide-fs-border">
+            {orderedIds.map((id, index) => {
+              const group = groups.find((item) => item.id === id);
+              return <li key={id} className="py-1.5">
+                <div className="flex items-center gap-1 text-xs">
+                  <span className="min-w-0 flex-1 truncate font-medium" title={tabNames.get(id)}>{tabNames.get(id)}</span>
+                  <button type="button" aria-label={tr("前移 {v0}", { v0: tabNames.get(id) })} disabled={!ready || saving || index === 0} onClick={() => shiftTab(id, -1)} className="min-h-8 px-1 text-fs-accent-text disabled:opacity-40">{tr("前移")}</button>
+                  <button type="button" aria-label={tr("后移 {v0}", { v0: tabNames.get(id) })} disabled={!ready || saving || index === orderedIds.length - 1} onClick={() => shiftTab(id, 1)} className="min-h-8 px-1 text-fs-accent-text disabled:opacity-40">{tr("后移")}</button>
+                </div>
+                {group ? <GroupEditor key={group.name} group={group} disabled={!ready || saving} onChange={changeGroup} /> : null}
+              </li>;
+            })}
+          </ul>
+        </section> : null}
+        {ready && symbol ? <button type="button" disabled={saving || !canAddCurrent || currentAdded} onClick={() => void addCurrent()} className="flex min-h-10 w-full flex-wrap items-center justify-between gap-x-2 rounded-lg border border-fs-border bg-fs-elevated/50 px-2.5 py-1.5 text-left text-xs text-fs-accent-text hover:bg-fs-accent-soft disabled:text-fs-muted">
+          <span className="min-w-0 truncate font-semibold">{currentAdded ? tr("已在自选股") : tr("☆ 添加当前标的")} · {marketSymbolLabel(symbol)}</span>
+          {!currentAdded && canAddCurrent ? <span className="min-w-0 max-w-full truncate text-fs-muted">{destination}</span> : null}
+        </button> : null}
+            {!ready ? <p className="text-sm text-fs-muted">{tr("加载自选股…")}</p> : !visibleStocks.length ? <p className="rounded-lg border border-dashed border-fs-border p-3 text-xs leading-5 text-fs-muted">{stocks.length ? tr("此分组暂无股票，可在股票卡片中调整分组。") : tr("在行情页顶部选择标的后，点击添加当前标的。")}</p> : <ul className="divide-y divide-fs-border overflow-hidden rounded-xl border border-fs-border bg-fs-bg">
+              {visibleStocks.map((stock) => <li key={stock.symbol} data-watchlist-stock={stock.symbol} className={`flex flex-wrap items-center border-l-2 ${symbol === stock.symbol ? "border-l-fs-accent bg-fs-accent-soft" : "border-l-transparent hover:bg-fs-elevated/50"} ${stockSort.dragging === stock.symbol ? "opacity-50 ring-1 ring-inset ring-fs-accent" : ""}`}>
                 <button type="button" aria-label={tr("拖动 {symbol} 排序", { symbol: stock.symbol })} title={tr("拖动排序；方向键上移或下移")} disabled={!ready || saving || visibleStocks.length < 2} onPointerDown={event => stockSort.start(event, stock.symbol)} onKeyDown={event => { if (["ArrowUp", "ArrowDown"].includes(event.key)) { event.preventDefault(); stockSort.shift(stock.symbol, event.key === "ArrowUp" ? -1 : 1); } }} className="min-h-11 w-5 shrink-0 cursor-grab touch-none select-none text-xs text-fs-muted active:cursor-grabbing disabled:opacity-30">⋮⋮</button>
-                <button type="button" aria-label={tr("查看 {symbol} 行情", { symbol: stock.symbol })} aria-pressed={symbol === stock.symbol} onClick={() => { onSelect(stock.symbol, stock.name); if (isMobile) close(); }} className="min-w-0 flex-1 rounded px-2 py-1.5 text-left hover:text-fs-accent-text">
-                  <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
-                    <span className="min-w-0 truncate text-xs font-semibold leading-4" title={tr("行情源代码：{symbol}", { symbol: stock.symbol })}>{marketSymbolLabel(stock.symbol)}</span>
-                    <span className="shrink-0 font-mono text-xs tabular-nums text-fs-text" title={quotes[stock.symbol]?.time ? tr("行情时间：{v0} · {v1}", { v0: new Date(quotes[stock.symbol]!.time! * 1000).toLocaleString("zh-CN"), v1: quotes[stock.symbol]?.currency ?? "" }) : quotes[stock.symbol] ? tr("最新行情 · {v0}（供应商未提供时间）", { v0: quotes[stock.symbol]?.currency ?? "" }) : tr("行情暂不可用")}>
+                <button type="button" aria-label={tr("查看 {symbol} 行情", { symbol: stock.symbol })} aria-pressed={symbol === stock.symbol} onClick={() => { onSelect(stock.symbol, stock.name); if (isMobile) close(); }} className="min-h-12 min-w-0 flex-1 rounded px-1.5 py-1.5 text-left hover:text-fs-accent-text">
+                  <span className="flex items-center justify-between gap-1.5">
+                    <span className="min-w-0 truncate text-[13px] font-semibold leading-5" title={tr("行情源代码：{symbol}", { symbol: stock.symbol })}>{marketSymbolLabel(stock.symbol)}</span>
+                    <span className="shrink-0 text-xs font-medium tabular-nums text-fs-text" title={quotes[stock.symbol]?.time ? tr("行情时间：{v0} · {v1}", { v0: new Date(quotes[stock.symbol]!.time! * 1000).toLocaleString("zh-CN"), v1: quotes[stock.symbol]?.currency ?? "" }) : quotes[stock.symbol] ? tr("最新行情 · {v0}（供应商未提供时间）", { v0: quotes[stock.symbol]?.currency ?? "" }) : tr("行情暂不可用")}>
                       {quotes[stock.symbol]?.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 }) ?? "—"}
                     </span>
                   </span>
                   <span className="flex items-center justify-between gap-2">
-                    <span className="min-w-0 truncate text-[10px] leading-4 text-fs-muted" title={tr(stock.name)}>{tr(stock.name)}</span>
-                    <span className={`shrink-0 font-mono text-[10px] tabular-nums ${(quotes[stock.symbol]?.changePercent ?? 0) > 0 ? "text-fs-positive" : (quotes[stock.symbol]?.changePercent ?? 0) < 0 ? "text-fs-negative" : "text-fs-muted"}`} aria-label={tr("{symbol} 当天涨跌幅", { symbol: stock.symbol })}>
+                    <span className="min-w-0 truncate text-[11px] leading-4 text-fs-muted" title={tr(stock.name)}>{tr(stock.name)}</span>
+                    <span className={`shrink-0 text-[11px] tabular-nums ${(quotes[stock.symbol]?.changePercent ?? 0) > 0 ? "text-fs-positive" : (quotes[stock.symbol]?.changePercent ?? 0) < 0 ? "text-fs-negative" : "text-fs-muted"}`} aria-label={tr("{symbol} 当天涨跌幅", { symbol: stock.symbol })}>
                       {quotes[stock.symbol]?.changePercent != null ? `${quotes[stock.symbol]!.changePercent! > 0 ? "+" : ""}${quotes[stock.symbol]!.changePercent!.toFixed(2)}%` : "—"}
                     </span>
                   </span>
                 </button>
-                <div className="flex shrink-0 flex-col self-stretch justify-center border-l border-fs-border/50">
-                <button type="button" aria-label={tr("移除 {symbol}", { symbol: stock.symbol })} aria-expanded={removingStock === stock.symbol} disabled={!ready || saving} onClick={() => { setRemovingStock(stock.symbol); setMovingStock(null); }} className="h-6 w-8 rounded text-xs text-fs-muted  hover:bg-fs-elevated hover:text-fs-negative">×</button>
-                <button type="button" aria-label={tr("调整 {symbol} 分组", { symbol: stock.symbol })} aria-expanded={movingStock === stock.symbol} disabled={!ready || saving} onClick={() => setMovingStock((current) => current === stock.symbol ? null : stock.symbol)} className="h-6 w-8 rounded text-xs text-fs-muted hover:bg-fs-elevated">⋯</button>
-                </div>
-                {removingStock === stock.symbol ? <div role="group" aria-label={tr("确认移除 {symbol}", { symbol: stock.symbol })} className="order-last w-full border-t border-fs-border px-2 py-1.5 text-xs" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setRemovingStock(null); } }}><p>{tr("确认从自选股移除")} {stock.symbol}？</p><div className="flex gap-3"><button type="button" disabled={!ready || saving} onClick={async () => { if (await change(stock, true)) setRemovingStock(null); }} className="min-h-8 text-fs-negative">{tr("确认移除")}</button><button type="button" disabled={saving} onClick={() => setRemovingStock(null)} className="min-h-8 text-fs-muted">{tr("取消")}</button></div></div> : null}
-
-                {movingStock === stock.symbol ? <div className="w-full border-t border-fs-border p-1.5"><select aria-label={tr("{symbol} 所属分组", { symbol: stock.symbol })} disabled={!ready || saving} value={stock.groupId ?? ""} onChange={async (event) => { if (await changeGroup({ action: "moveStock", symbol: stock.symbol, groupId: event.target.value || null })) setMovingStock(null); }} className="min-h-8 w-full rounded border border-fs-border bg-fs-bg px-2 text-xs"><option value="">{tr("未分组")}</option>{groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></div> : null}
+                <button type="button" aria-label={tr("{symbol} 的自选操作", { symbol: stock.symbol })} aria-expanded={movingStock === stock.symbol || removingStock === stock.symbol} disabled={!ready || saving} onClick={() => { setRemovingStock(null); setMovingStock(movingStock === stock.symbol || removingStock === stock.symbol ? null : stock.symbol); }} className="mr-0.5 h-11 w-9 shrink-0 rounded-md text-base text-fs-muted hover:bg-fs-elevated hover:text-fs-text">⋯</button>
+                {movingStock === stock.symbol ? <div className="flex w-full flex-wrap items-center gap-1.5 border-t border-fs-border p-2" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setMovingStock(null); } }}>
+                  <select aria-label={tr("{symbol} 所属分组", { symbol: stock.symbol })} disabled={!ready || saving} value={stock.groupId ?? ""} onChange={async (event) => { if (await changeGroup({ action: "moveStock", symbol: stock.symbol, groupId: event.target.value || null })) setMovingStock(null); }} className="min-h-9 min-w-0 flex-1 rounded-md border border-fs-border bg-fs-bg px-2 text-xs"><option value="">{tr("未分组")}</option>{groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select>
+                  <button type="button" disabled={!ready || saving} onClick={() => { setMovingStock(null); setRemovingStock(stock.symbol); }} className="min-h-9 shrink-0 rounded-md px-1.5 text-xs text-fs-negative hover:bg-fs-elevated">{tr("移除自选")}</button>
+                </div> : null}
+                {removingStock === stock.symbol ? <div role="group" aria-label={tr("确认移除 {symbol}", { symbol: stock.symbol })} className="w-full border-t border-fs-border px-2 py-1.5 text-xs" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setRemovingStock(null); } }}>
+                  <p>{tr("确认从自选股移除")} {marketSymbolLabel(stock.symbol)}?</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" disabled={!ready || saving} onClick={async () => { setNotice(""); if (await change(stock, true)) { setRemovingStock(null); setNotice(tr("已移除 {symbol}", { symbol: marketSymbolLabel(stock.symbol) })); } }} className="min-h-9 rounded-md px-1.5 text-fs-negative hover:bg-fs-elevated">{tr("确认移除")}</button>
+                    <button type="button" disabled={saving} onClick={() => setRemovingStock(null)} className="min-h-9 rounded-md px-1.5 text-fs-muted hover:bg-fs-elevated">{tr("取消")}</button>
+                  </div>
+                </div> : null}
               </li>)}
             </ul>}
           </div>
-          {storageError ? <div role="status" className="shrink-0 border-t border-fs-border px-3 py-2 text-xs text-fs-negative">{storageError}<button type="button" disabled={saving} onClick={() => void reload()} className="ml-2 underline">{tr("重新加载")}</button></div> : null}
+          <div role="status" className={notice ? "shrink-0 border-t border-fs-border px-3 py-2 text-xs text-fs-accent-text" : "sr-only"}>{notice}</div>
+          {storageError ? <div role="status" className="shrink-0 border-t border-fs-border px-3 py-2 text-xs text-fs-negative">{tr(storageError)}<button type="button" disabled={saving} onClick={() => void reload()} className="ml-2 underline">{tr("重新加载")}</button></div> : null}
     </aside>
   );
 

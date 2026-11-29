@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { orderWatchlistStocks, validateWatchlistStockOrder, mergeVisibleStockOrder, normalizeWatchlistTabOrder, validateWatchlistTabOrder, applyWatchlistGroupChange, parseWatchlistGroupName, parseWatchlistItem, parseWatchlistSymbol, type WatchlistData } from "./marketWatchlist";
+import { mergeWatchlistBackup, parseWatchlistBackup, orderWatchlistStocks, validateWatchlistStockOrder, mergeVisibleStockOrder, normalizeWatchlistTabOrder, validateWatchlistTabOrder, applyWatchlistGroupChange, parseWatchlistGroupName, parseWatchlistItem, parseWatchlistSymbol, type WatchlistData } from "./marketWatchlist";
 
 test("股票排序保留名称和分组，新增股票追加，过期代码与重复偏好被忽略", () => {
   const stocks = ["AAPL", "MSFT", "NVDA"].map(symbol => ({ symbol, name: symbol, exchange: "NASDAQ", groupId: "g1" }));
@@ -66,4 +66,53 @@ test("条目校验限制字段类型及长度，并丢弃客户端提供的所�
   for (const item of [null, [], { symbol: "AAPL", name: "", exchange: "" }, { symbol: "AAPL", name: "A".repeat(201), exchange: "" }, { symbol: "AAPL", name: "Apple", exchange: "A".repeat(101) }, { symbol: "AAPL", name: 123, exchange: "" }]) {
     assert.throws(() => parseWatchlistItem(item));
   }
+});
+
+test("自选股备份恢复标的和标签顺序，并对标的代码去重", () => {
+  const backup = parseWatchlistBackup({
+    version: 1,
+    groups: [{ id: "tech", name: "科技" }],
+    tabOrder: ["tech", "", "all"],
+    stocks: [
+      { symbol: "msft", name: "Microsoft", exchange: "NASDAQ", groupId: "tech" },
+      { symbol: "MSFT", name: "Duplicate", exchange: "" },
+      { symbol: "^GSPC", name: "S&P 500", exchange: "" },
+    ],
+  });
+  const { next } = mergeWatchlistBackup({ stocks: [], groups: [] }, backup, () => "new-tech");
+  assert.deepEqual(next.tabOrder, ["new-tech", "", "all"]);
+  assert.deepEqual(next.stocks.map(({ symbol, groupId }) => [symbol, groupId]), [["MSFT", "new-tech"], ["^GSPC", null]]);
+  assert.deepEqual(parseWatchlistBackup({ ...next, version: 1 }).stocks, next.stocks);
+});
+
+test("合并自选股备份复用同名分组并保留已有标的归属", () => {
+  const state: WatchlistData = {
+    stocks: [{ symbol: "AAPL", name: "Apple", exchange: "NASDAQ", groupId: null }],
+    groups: [{ id: "local-tech", name: "科技" }],
+    tabOrder: ["all", "local-tech", ""],
+  };
+  const backup = parseWatchlistBackup({
+    version: 1,
+    groups: [{ id: "remote-tech", name: "科技" }, { id: "remote-finance", name: "金融" }],
+    tabOrder: ["remote-finance", "all", "remote-tech", ""],
+    stocks: [
+      { symbol: "AAPL", name: "Apple backup", exchange: "NASDAQ", groupId: "remote-tech" },
+      { symbol: "MSFT", name: "Microsoft", exchange: "NASDAQ", groupId: "remote-tech" },
+    ],
+  });
+  const result = mergeWatchlistBackup(state, backup, () => "new-finance");
+  assert.deepEqual(result.addedGroups, [{ id: "new-finance", name: "金融" }]);
+  assert.deepEqual(result.addedStocks.map(({ symbol, groupId }) => [symbol, groupId]), [["MSFT", "local-tech"]]);
+  assert.deepEqual(result.next.stocks[0], state.stocks[0]);
+  assert.deepEqual(result.next.tabOrder, ["all", "local-tech", "", "new-finance"]);
+  const retry = mergeWatchlistBackup(result.next, backup, () => { throw new Error("Unexpected new group"); });
+  assert.deepEqual(retry.addedStocks, []);
+  assert.deepEqual(retry.addedGroups, []);
+});
+
+test("自选股导入拒绝未知版本、悬空分组和无效标签顺序", () => {
+  const base = { version: 1, groups: [], tabOrder: ["all", ""], stocks: [] };
+  assert.throws(() => parseWatchlistBackup({ ...base, version: 2 }));
+  assert.throws(() => parseWatchlistBackup({ ...base, stocks: [{ symbol: "AAPL", name: "Apple", exchange: "", groupId: "missing" }] }));
+  assert.throws(() => parseWatchlistBackup({ ...base, tabOrder: ["all", "all"] }));
 });

@@ -94,3 +94,73 @@ export function parseWatchlistItem(value: unknown): SymbolSearchItem {
   }
   return { symbol, name: item.name.trim(), exchange: item.exchange.trim() };
 }
+
+export const WATCHLIST_BACKUP_MAX_BYTES = 5 * 1024 * 1024;
+
+export type WatchlistBackup = WatchlistData & { version: 1 };
+
+export function parseWatchlistBackup(value: unknown): WatchlistBackup {
+  if (!value || typeof value !== "object") throw new Error("自选股备份格式不正确");
+  const backup = value as Partial<Record<keyof WatchlistBackup, unknown>>;
+  if (backup.version !== 1 || !Array.isArray(backup.groups) || !Array.isArray(backup.stocks) || !Array.isArray(backup.tabOrder)) {
+    throw new Error("自选股备份格式不正确");
+  }
+
+  const groupIds = new Set<string>();
+  const groupNames = new Set<string>();
+  const groups = backup.groups.map((row: unknown) => {
+    if (!row || typeof row !== "object") throw new Error("自选股备份格式不正确");
+    const group = row as Partial<Record<keyof WatchlistGroup, unknown>>;
+    const id = parseWatchlistGroupId(group.id);
+    const name = parseWatchlistGroupName(group.name);
+    if (!id || id === "all" || groupIds.has(id) || groupNames.has(name)) throw new Error("自选股备份包含无效分组");
+    groupIds.add(id);
+    groupNames.add(name);
+    return { id, name };
+  });
+  const symbols = new Set<string>();
+  const stocks = backup.stocks.map((row: unknown) => {
+    const stock = parseWatchlistItem(row);
+    const groupId = parseWatchlistGroupId((row as WatchlistStock).groupId);
+    if (groupId && !groupIds.has(groupId)) throw new Error("自选股备份包含无效分组");
+    if (symbols.has(stock.symbol)) return null;
+    symbols.add(stock.symbol);
+    return { ...stock, groupId };
+  }).filter((stock) => stock !== null);
+  return { version: 1, groups, stocks, tabOrder: validateWatchlistTabOrder(groups, backup.tabOrder) };
+}
+
+export function mergeWatchlistBackup(state: WatchlistData, backup: WatchlistBackup, createId: () => string) {
+  const groupsByName = new Map(state.groups.map((group) => [group.name, group.id]));
+  const assignedIds = new Map<string, string>();
+  const addedGroups: WatchlistGroup[] = [];
+  const backupGroups = new Map(backup.groups.map((group) => [group.id, group]));
+  for (const id of normalizeWatchlistTabOrder(backup.groups, backup.tabOrder)) {
+    const group = backupGroups.get(id);
+    if (!group) continue;
+    const existingId = groupsByName.get(group.name);
+    if (existingId) {
+      assignedIds.set(id, existingId);
+    } else {
+      const newId = createId();
+      assignedIds.set(id, newId);
+      addedGroups.push({ id: newId, name: group.name });
+    }
+  }
+
+  const existingSymbols = new Set(state.stocks.map((stock) => stock.symbol));
+  const addedStocks = backup.stocks.filter((stock) => !existingSymbols.has(stock.symbol)).map((stock) => ({
+    ...stock,
+    groupId: stock.groupId ? assignedIds.get(stock.groupId) ?? null : null,
+  }));
+  const groups = [...state.groups, ...addedGroups];
+  const order = !state.stocks.length && !state.groups.length
+    ? normalizeWatchlistTabOrder(backup.groups, backup.tabOrder).map((id) => assignedIds.get(id) ?? id)
+    : state.tabOrder;
+  const next: WatchlistData = {
+    groups,
+    stocks: [...state.stocks, ...addedStocks],
+    tabOrder: normalizeWatchlistTabOrder(groups, order),
+  };
+  return { next, addedGroups, addedStocks };
+}
