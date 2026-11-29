@@ -98,6 +98,17 @@ export function MarketsWatchlist({ children, toolbar, symbol, name, canAddCurren
   useEffect(() => () => resizeCleanup.current?.(), []);
   useEffect(() => () => tabDragCleanup.current?.(), []);
 
+  useEffect(() => {
+    if (!panelOpen || managing) return;
+    const nav = tabsRef.current;
+    const activeTab = nav?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+    if (!nav || !activeTab) return;
+    const bounds = nav.getBoundingClientRect();
+    const tabBounds = activeTab.getBoundingClientRect();
+    if (tabBounds.left < bounds.left) nav.scrollLeft += tabBounds.left - bounds.left;
+    else if (tabBounds.right > bounds.right) nav.scrollLeft += tabBounds.right - bounds.right;
+  }, [activeGroup, managing, panelOpen, tabOrder]);
+
   async function saveOrder(order: string[]) {
     setDraftOrder(order);
     try { await changeGroup({ action: "reorderGroups", order }); }
@@ -320,7 +331,7 @@ export function MarketsWatchlist({ children, toolbar, symbol, name, canAddCurren
         </button> : null}
             {!ready ? <p className="text-sm text-fs-muted">{tr("加载自选股…")}</p> : !visibleStocks.length ? <p className="rounded-lg border border-dashed border-fs-border p-3 text-xs leading-5 text-fs-muted">{stocks.length ? tr("此分组暂无股票，可在股票卡片中调整分组。") : tr("在行情页顶部选择标的后，点击添加当前标的。")}</p> : <ul className="divide-y divide-fs-border overflow-hidden rounded-xl border border-fs-border bg-fs-bg">
               {visibleStocks.map((stock) => <li key={stock.symbol} data-watchlist-stock={stock.symbol} className={`flex flex-wrap items-center border-l-2 ${symbol === stock.symbol ? "border-l-fs-accent bg-fs-accent-soft" : "border-l-transparent hover:bg-fs-elevated/50"} ${stockSort.dragging === stock.symbol ? "opacity-50 ring-1 ring-inset ring-fs-accent" : ""}`}>
-                <button type="button" aria-label={tr("拖动 {symbol} 排序", { symbol: stock.symbol })} title={tr("拖动排序；方向键上移或下移")} disabled={!ready || saving || visibleStocks.length < 2} onPointerDown={event => stockSort.start(event, stock.symbol)} onKeyDown={event => { if (["ArrowUp", "ArrowDown"].includes(event.key)) { event.preventDefault(); stockSort.shift(stock.symbol, event.key === "ArrowUp" ? -1 : 1); } }} className="min-h-11 w-5 shrink-0 cursor-grab touch-none select-none text-xs text-fs-muted active:cursor-grabbing disabled:opacity-30">⋮⋮</button>
+                <button type="button" aria-label={tr("拖动 {symbol} 排序", { symbol: stock.symbol })} title={tr("拖动排序；方向键上移或下移")} disabled={!ready || saving || visibleStocks.length < 2} onPointerDown={event => stockSort.start(event, stock.symbol)} onKeyDown={event => { if (["ArrowUp", "ArrowDown"].includes(event.key)) { event.preventDefault(); stockSort.shift(stock.symbol, event.key === "ArrowUp" ? -1 : 1); } }} className="min-h-11 w-6 shrink-0 cursor-grab touch-none select-none text-xs text-fs-muted active:cursor-grabbing disabled:opacity-30">⋮⋮</button>
                 <button type="button" aria-label={tr("查看 {symbol} 行情", { symbol: stock.symbol })} aria-pressed={symbol === stock.symbol} onClick={() => { onSelect(stock.symbol, stock.name); if (isMobile) close(); }} className="min-h-12 min-w-0 flex-1 rounded px-1.5 py-1.5 text-left hover:text-fs-accent-text">
                   <span className="flex items-center justify-between gap-1.5">
                     <span className="min-w-0 truncate text-[13px] font-semibold leading-5" title={tr("行情源代码：{symbol}", { symbol: stock.symbol })}>{marketSymbolLabel(stock.symbol)}</span>
