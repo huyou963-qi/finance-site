@@ -65,7 +65,7 @@ export function reportsFromIssuerInstance(xml: string, cik: number, filing: Fili
       if (++count > 30_000) throw new Error("SEC instance exceeds fact limit");
     }
   }
-  return extractIssuerReports({cik,facts},{asOf:filing.filedAt,allowDomesticAnnual:true});
+  return extractIssuerReports({cik,facts},{asOf:filing.filedAt,allowDomesticAnnual:true,allowDomesticQuarterly:true});
 }
 
 export async function fetchOriginalIssuerReports(cik: number, filing: Filing) {

@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { disclosureDays } from "./dailyDisclosurePolicy";
 import { fetchSecDailyIndex } from "./secEdgar";
 import { fetchSecCompanyFacts } from "./secFundamentals";
-import { extractIssuerReports, FOREIGN_FORMS, isReportForm, type IssuerReport } from "./issuerFinancialReports";
+import { extractIssuerReports, ISSUER_DISCLOSURE_FORMS, isReportForm, type IssuerReport } from "./issuerFinancialReports";
 import { writeIssuerReports } from "./issuerFinancialReportStore";
 import { fetchOriginalIssuerReports } from "./issuerReportOriginal";
 
@@ -11,21 +11,22 @@ const day = 86_400_000;
 
 /** Runs under the shared disclosures advisory lock. Distinguishes transient fetch failures from untagged filings. */
 export async function syncIssuerFinancialReports(through?: string, days = 7) {
-  const registered = await prisma.$queryRaw<Array<{cik:bigint; domesticAnnual:boolean}>>`
-    SELECT cik, bool_or(form IN ('10-K','10-K/A')) AS "domesticAnnual"
+  const registered = await prisma.$queryRaw<Array<{cik:bigint; domesticAnnual:boolean; domesticQuarterly:boolean}>>`
+    SELECT cik, bool_or(form IN ('10-K','10-K/A')) AS "domesticAnnual",
+      bool_or(form IN ('10-K','10-K/A','10-Q','10-Q/A')) AS "domesticQuarterly"
     FROM mds.issuer_financial_report GROUP BY cik
   `;
   const summary = { issuers:registered.length, newVersions:0, updatedFilings:0, retried:0, unstructured:0, failed:0 };
   if (!registered.length) return summary;
-  const policy = new Map(registered.map(row => [row.cik.toString(),row.domesticAnnual]));
+  const policy = new Map(registered.map(row => [row.cik.toString(),row]));
   const deadline = Date.now() + 6 * 60_000;
   for (const date of disclosureDays(new Date(),days,through)) {
     if (Date.now() > deadline) break;
     if ([0,6].includes(asDate(date).getUTCDay())) continue;
     try {
-      const filings = (await fetchSecDailyIndex(date,FOREIGN_FORMS)).filter(row => {
-        const key = String(Number(row.cik));
-        return policy.has(key) && isReportForm(row.form,Boolean(policy.get(key)));
+      const filings = (await fetchSecDailyIndex(date,ISSUER_DISCLOSURE_FORMS)).filter(row => {
+        const issuer = policy.get(String(Number(row.cik)));
+        return issuer && isReportForm(row.form,issuer.domesticAnnual,issuer.domesticQuarterly);
       });
       if (filings.length) await prisma.issuerFinancialRefresh.createMany({skipDuplicates:true,data:filings.map(row => ({
         cik:BigInt(row.cik), accession:row.accession, form:row.form, filedAt:asDate(row.filedAt), nextAttemptAt:new Date(),
@@ -52,7 +53,8 @@ export async function syncIssuerFinancialReports(through?: string, days = 7) {
     try {
       const facts = await fetchSecCompanyFacts(cik.toString(),{timeoutMs:14_000});
       if (Number((facts as {cik?:number})?.cik) !== Number(cik)) throw new Error("Company Facts CIK mismatch");
-      available = extractIssuerReports(facts,{asOf,allowDomesticAnnual:policy.get(cik.toString())});
+      const issuer = policy.get(cik.toString());
+      available = extractIssuerReports(facts,{asOf,allowDomesticAnnual:issuer?.domesticAnnual,allowDomesticQuarterly:issuer?.domesticQuarterly});
     } catch (error) {
       downloadFailed = !(error instanceof Error && error.message === "SEC HTTP 404");
     }

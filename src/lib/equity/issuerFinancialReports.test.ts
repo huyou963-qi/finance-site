@@ -67,6 +67,42 @@ test("the foreign daily index uses its own forms without widening the domestic f
   assert.equal(parseSecDailyIndex(data,new Set(["20-F"]))[0].form,"20-F");
 });
 
+test("recovers quarterly cash flow from comparable year-to-date observations", () => {
+  const first = { form: "6-K", accn: "0001234567-26-000011", filed: "2026-05-20", start: "2026-01-01", end: "2026-03-31" };
+  const second = { form: "6-K", accn: "0001234567-26-000012", filed: "2026-08-20", start: "2026-04-01", end: "2026-06-30" };
+  const tree = {
+    Revenues: { units: { USD: [{ ...second, val: 110 }] } },
+    Assets: { units: { USD: [{ ...second, start: undefined, val: 700 }] } },
+    NetCashProvidedByUsedInOperatingActivities: { units: {
+      USD: [{ ...first, val: 30 }, { ...second, start: first.start, val: 92 }],
+    } },
+    PaymentsToAcquirePropertyPlantAndEquipment: { units: {
+      USD: [{ ...first, val: 10 }, { ...second, start: first.start, val: 35 }],
+    } },
+  };
+  const source = { cik: 1234567, facts: { "us-gaap": tree } };
+  const reports = extractIssuerReports(source, { asOf: "2026-08-21" });
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0]!.frequency, "Q");
+  assert.equal(reports[0]!.fields.ocf, 62);
+  assert.equal(reports[0]!.fields.capex, 25);
+  tree.NetCashProvidedByUsedInOperatingActivities.units.USD[0]!.filed = "2026-08-21";
+  assert.deepEqual(extractIssuerReports(source, { asOf: "2026-08-21" }), []);
+});
+
+test("registered domestic 10-Q issuers can use the same quarterly extractor", () => {
+  const quarter = { ...annual, form: "10-Q", start: "2026-01-01", end: "2026-03-31", filed: "2026-05-20" };
+  const source = { cik: 1234567, facts: { "us-gaap": {
+    Revenues: { units: { USD: [{ ...quarter, val: 110 }] } },
+    Assets: { units: { USD: [{ ...quarter, start: undefined, val: 700 }] } },
+    NetCashProvidedByUsedInOperatingActivities: { units: { USD: [{ ...quarter, val: 5 }] } },
+  } } };
+  assert.deepEqual(extractIssuerReports(source, { asOf: "2026-06-01" }), []);
+  const [report] = extractIssuerReports(source, { asOf: "2026-06-01", allowDomesticQuarterly: true });
+  assert.equal(report?.frequency, "Q");
+  assert.equal(report?.fields.ocf, 5);
+});
+
 test("income and cash-flow metrics use the same report period and preserve zeroes", () => {
   assert.deepEqual(
     deriveIssuerReportMetrics({ revenue: 100, grossProfit: 30, operatingIncome: -10, netIncome: 0, ocf: 36, capex: 9 }),

@@ -1837,6 +1837,7 @@
   "十亿股": "B shares",
   "财务申报报表": "Financial filings",
   "报告频率": "Reporting frequency",
+  "部分季度缺少可核验的单季现金流，相关科目保留空白。": "Some quarters lack verifiable standalone cash-flow figures. Those items are left blank.",
   "所选区间末期": "Last selected period",
   "同比比较同币种的上年同期，利润率显示百分点变化。": "YoY uses the same period and currency a year earlier. Margin changes are in percentage points.",
   "按已披露年报和交易日汇率换算。每份 ADS 对应 {shares} 股普通股。": "Uses published annual filings and trading-day FX. Each ADS represents {shares} ordinary shares.",
