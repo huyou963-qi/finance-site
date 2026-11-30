@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { secDocumentUrl } from "./secEdgar";
-import { deriveIssuerReportMetrics, type IssuerReport, type ReportFields, type ReportFrequency } from "./issuerFinancialReports";
+import { deriveIssuerReportMetrics, withVerifiedIssuerCapex, type IssuerReport, type ReportFields, type ReportFrequency } from "./issuerFinancialReports";
 
 export type DisplayIssuerReport = {
   start: string; end: string; filed: string; frequency: ReportFrequency; currency: string;
@@ -21,7 +21,7 @@ export async function writeIssuerReports(rows: IssuerReport[]) {
     INSERT INTO mds.issuer_financial_report AS existing
       (cik, frequency, period_start, period_end, accession, filed_at, form, currency, taxonomy, fields)
     SELECT cik, frequency, start::date, "end"::date, accession, filed::date, form, currency, taxonomy, fields
-    FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+    FROM jsonb_to_recordset(${JSON.stringify(rows.map(withVerifiedIssuerCapex))}::jsonb)
       AS report(cik bigint, frequency text, start text, "end" text, accession text, filed text, form text,
         currency text, taxonomy text, fields jsonb)
     ON CONFLICT (cik, frequency, period_start, period_end, accession) DO UPDATE SET
