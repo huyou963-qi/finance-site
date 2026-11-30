@@ -6,6 +6,7 @@ import { enrichIssuerReportFacts } from "./issuerStatementFacts";
 import { withStatementDerived } from "./fundamentalRatios";
 import type { OverviewQuarter } from "./overviewDimensions";
 import { readStatementLines } from "./statementTemplate";
+import { verifiedIssuerCapex } from "./issuerCapexEvidence";
 
 export const FOREIGN_FORMS = new Set(["20-F","20-F/A","40-F","40-F/A","6-K","6-K/A","10-K","10-K/A"]);
 
@@ -56,13 +57,14 @@ export function deriveIssuerReportMetrics(fields: ReportFields) {
 
 /** Adapt disclosed periods to the shared overview formulas, keeping missing headlines null. */
 export function issuerOverviewRow(
-  { start, end, fields }: Pick<IssuerReport, "start" | "end" | "fields">,
+  { start, end, fields, taxonomy }: Pick<IssuerReport, "start" | "end" | "fields" | "taxonomy">,
   metrics = deriveIssuerReportMetrics(fields),
 ): OverviewQuarter {
   return {
     period: end,
     fiscalDate: end,
     periodStart: start,
+    taxonomy,
     revenue: fields.revenue ?? null,
     netIncome: fields.netIncome ?? null,
     eps: fields.eps ?? null,
@@ -82,24 +84,12 @@ export function issuerOverviewRow(
   };
 }
 
-/**
- * Verified cash purchases on the consolidated cash-flow statement. These
- * mappings apply only to the specific accession, period and currency.
- */
-const verifiedCapex = [
-  // Purchases of land use rights, property and equipment, as filed.
-  // https://www.sec.gov/Archives/edgar/data/1577552/000119312526231755/baba-20260331.htm
-  { cik: 1577552, accession: "0001193125-26-231755", currency: "CNY", ocf: 76_213_000_000, capex: 126_063_000_000 },
-  // Cash additions to fixed assets plus cash additions to equipment leased to others.
-  // https://www.sec.gov/Archives/edgar/data/1094517/000119312526264811/R6.htm
-  { cik: 1094517, accession: "0001193125-26-264811", currency: "JPY", ocf: 5_472_920_000_000,
-    capex: 2_148_192_000_000 + 2_766_352_000_000 },
-] as const;
-
+/** Match the verified cash-flow line to its exact filing and reporting scope. */
 export function withVerifiedIssuerCapex(row: IssuerReport): IssuerReport {
-  if (row.fields.capex != null || row.frequency !== "FY" || row.start !== "2025-04-01" || row.end !== "2026-03-31") return row;
-  const proof = verifiedCapex.find(item => item.cik === row.cik && item.accession === row.accession
-    && item.currency === row.currency && item.ocf === row.fields.ocf);
+  if (row.fields.capex != null || row.frequency !== "FY" || row.form !== "20-F") return row;
+  const proof = verifiedIssuerCapex.find(item => item.cik === row.cik && item.accession === row.accession
+    && item.filed === row.filed && item.start === row.start && item.end === row.end
+    && item.taxonomy === row.taxonomy && item.currency === row.currency && item.ocf === row.fields.ocf);
   return proof ? { ...row, fields: { ...row.fields, capex: proof.capex } } : row;
 }
 

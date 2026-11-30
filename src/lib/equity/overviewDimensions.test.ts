@@ -100,6 +100,17 @@ test("issuer TTM drops overlapping quarter disclosures, and missing inventory st
   assert.equal(chart(annual.charts, "efficiency").series.some((s) => s.name === "现金转换周期"), false);
 });
 
+test("issuer cash-return and net-debt charts keep partial amounts distinct from explicit zeroes", () => {
+  const first = q(0, { period: "2023", fiscalDate: "2023-12-31", periodStart: "2023-01-01", taxonomy: "ifrs-full", cash: null, buybackPaid: null });
+  const last = q(0, { period: "2024", fiscalDate: "2024-12-31", periodStart: "2024-01-01", taxonomy: "ifrs-full", buybackPaid: 0 });
+  const rows = [first, last].map(row => ({ ...row, lines: { ...row.lines, currentDebt: 0 } }));
+  const { charts } = buildOverviewDimensions(rows, "general", "FY");
+  const cf = chart(charts, "cashflow");
+  assert.deepEqual(series(cf, "分红 + 回购"), [null, 3]);
+  assert.deepEqual(series(cf, "分红"), [3, null]);
+  assert.deepEqual(series(chart(charts, "balance"), "净负债 / EBITDA"), [null, 2]);
+});
+
 test("general profile produces six dimensions in order", () => {
   const { charts, periods } = buildOverviewDimensions(EIGHT, "general");
   assert.deepEqual(charts.map((c) => c.index), [1, 2, 3, 4, 5, 6]);

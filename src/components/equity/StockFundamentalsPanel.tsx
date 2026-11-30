@@ -26,6 +26,7 @@ import { buildOverviewDimensions, sliceOverviewDimensions } from "@/lib/equity/o
 import { useTr } from "@/i18n/TextProvider";
 import { IssuerStatements } from "./IssuerStatements";
 import type { DisplayIssuerReport } from "@/lib/equity/issuerFinancialReportStore";
+import type { IssuerValuationBasis } from "@/lib/equity/issuerValuationHistory";
 import { StockManagementGuidance } from "./StockManagementGuidance";
 import { OverviewChartGrid, OverviewPeriodRange } from "./OverviewChartGrid";
 
@@ -64,6 +65,7 @@ type RatioRow = RatioPoint & {
 
 type FundamentalsPayload = {
   issuerReports?: DisplayIssuerReport[];
+  issuerValuationBasis?: IssuerValuationBasis | null;
   quarters: StatementRow[];
   fiscalYears: StatementRow[];
   ratios: RatioRow[];
@@ -459,7 +461,8 @@ export function StockFundamentalsPanel({ symbol }: { symbol: string }) {
       ) : loading ? (
         <div className="flex h-32 items-center justify-center text-sm text-fs-muted">{tr("加载中…")}</div>
       ) : nativeReports ? (
-        <IssuerStatements key={symbol} reports={nativeReports} mode={activeTab === "overview" ? "overview" : "statements"} />
+        <IssuerStatements key={symbol} reports={nativeReports} mode={activeTab === "overview" ? "overview" : "statements"}
+          valuation={data?.issuerValuationBasis && data.valuationHistory ? { basis: data.issuerValuationBasis, history: data.valuationHistory } : undefined} />
       ) : !data || data.quarters.length === 0 ? (
         <div className="space-y-3 p-3">
           {tab !== "peers" ? <StockManagementGuidance key={symbol} symbol={symbol} compact={tab === "overview"} onDetails={() => setTab("statements")} /> : null}

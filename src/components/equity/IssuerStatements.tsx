@@ -5,30 +5,51 @@ import { useTr } from "@/i18n/TextProvider";
 import type { DisplayIssuerReport } from "@/lib/equity/issuerFinancialReportStore";
 import { issuerOverviewRow, type ReportFrequency } from "@/lib/equity/issuerFinancialReports";
 import { formatCompactMoney, formatPct } from "@/lib/equity/formatFundamentalsDisplay";
-import { buildOverviewDimensions, chooseOverviewProfile, sliceOverviewDimensions } from "@/lib/equity/overviewDimensions";
+import { buildOverviewDimensions, chooseOverviewProfile, findComparableIssuerPeriod, sliceOverviewDimensions } from "@/lib/equity/overviewDimensions";
 import { readStatementLines, STATEMENT_PROFILE_NAMES } from "@/lib/equity/statementTemplate";
 import { StockStatementsTable, type StatementPeriod } from "./StockStatementsTable";
 import { OverviewChartGrid, OverviewPeriodRange } from "./OverviewChartGrid";
+import type { IssuerValuationBasis } from "@/lib/equity/issuerValuationHistory";
+import type { ValuationHistory } from "@/lib/equity/valuationHistory";
 
 const frequencies: ReportFrequency[] = ["FY","H","Q"];
+type IssuerValuation = { basis: IssuerValuationBasis; history: ValuationHistory };
 
-export function IssuerStatements({ reports, mode = "statements" }: { reports: DisplayIssuerReport[]; mode?: "overview" | "statements" }) {
+export function IssuerStatements({ reports, mode = "statements", valuation }: {
+  reports: DisplayIssuerReport[];
+  mode?: "overview" | "statements";
+  valuation?: IssuerValuation;
+}) {
   const tr = useTr();
   const labels = { FY: tr("年度"), H: tr("半年"), Q: tr("季度") };
   const available = frequencies.filter(frequency => reports.some(report => report.frequency === frequency));
   const [selected, setSelected] = useState<ReportFrequency>("FY");
   const frequency = available.includes(selected) ? selected : available[0];
   const selectedReports = useMemo(() => reports.filter(report => report.frequency === frequency), [reports, frequency]);
-  const [overviewCurrency, setOverviewCurrency] = useState<string>();
-  const [overviewRanges, setOverviewRanges] = useState<Record<string, [number, number]>>({});
-  const rows: StatementPeriod[] = selectedReports.map(report => ({
+  const currencies = [...new Set(selectedReports.map(report => report.currency))];
+  const [selectedCurrency, setSelectedCurrency] = useState<string>();
+  const [ranges, setRanges] = useState<Record<string, [number, number]>>({});
+  const [valueMode, setValueMode] = useState<"value" | "yoy">("value");
+  const currency = selectedCurrency && currencies.includes(selectedCurrency) ? selectedCurrency : selectedReports.at(-1)?.currency;
+  const matched = useMemo(() => selectedReports.filter(report => report.currency === currency), [selectedReports, currency]);
+  const rows: StatementPeriod[] = useMemo(() => matched.map(report => ({
     ...report.fields, ...report.metrics, period: report.end, fiscalDate: report.end,
     lines: readStatementLines({ ...report.fields, netIncomeIncludingNci: report.fields.profitLoss }),
     source: { url: report.sourceUrl, form: report.form, currency: report.currency, filed: report.filed,
       start: report.start, taxonomy: report.taxonomy === "ifrs-full" ? "IFRS" : "US-GAAP" },
-  }));
+  })), [matched]);
+  const comparable = useMemo(() => {
+    const periods = matched.map(report => ({ fiscalDate: report.end, periodStart: report.start }));
+    return periods.map((_, i) => findComparableIssuerPeriod(periods, i));
+  }, [matched]);
 
-  if (!rows.length) return null;
+  if (!rows.length || !frequency || !currency) return null;
+  const last = matched.length - 1;
+  const startDate = new Date(matched[last]!.end);
+  startDate.setUTCFullYear(startDate.getUTCFullYear() - 5);
+  const defaultStart = matched.findIndex(report => Date.parse(report.end) > startDate.getTime());
+  const key = frequency + ":" + currency;
+  const [rangeStart, rangeEnd] = ranges[key] ?? [defaultStart, last];
   return (
     <section aria-label={mode === "overview" ? tr("概览") : tr("财务申报报表")} className="min-w-0 space-y-3 p-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -41,47 +62,63 @@ export function IssuerStatements({ reports, mode = "statements" }: { reports: Di
             </button>
           ))}
         </div>
+        <div className="flex items-center gap-1 text-xs text-fs-muted">
+          {tr("财报币种")}
+          {currencies.length > 1 ? (
+            <select aria-label={tr("财报币种")} className="rounded border border-fs-border bg-fs-bg px-1.5 py-1 text-fs-text"
+              value={currency} onChange={event => setSelectedCurrency(event.target.value)}>
+              {currencies.map(code => <option key={code}>{code}</option>)}
+            </select>
+          ) : <span className="text-fs-text">{currency}</span>}
+        </div>
+        <OverviewPeriodRange periods={rows.map(row => row.period)} rangeStart={rangeStart} rangeEnd={rangeEnd}
+          onChange={(start, end) => setRanges(previous => ({ ...previous, [key]: [start, end] }))} />
       </div>
       <p className="text-xs text-fs-muted">{tr("金额采用各期财报币种。点击期末日期可查看 SEC 原始申报。")}</p>
-      {mode === "overview" ? <IssuerOverview reports={selectedReports} frequency={frequency!}
-        selectedCurrency={overviewCurrency} onCurrencyChange={setOverviewCurrency}
-        ranges={overviewRanges} onRangeChange={(key, range) => setOverviewRanges(previous => ({ ...previous, [key]: range }))} /> : <>
-      <StockStatementsTable rows={rows} valueMode="value" yoyLag={1} visibleRange={[Math.max(0, rows.length - 24), rows.length - 1]} />
-      {rows.length > 24 ? <details className="text-xs text-fs-muted">
-        <summary className="cursor-pointer py-1">{tr("更早报告期")}</summary>
-        <StockStatementsTable rows={rows.slice(0,-24)} valueMode="value" yoyLag={1} />
-      </details> : null}
-      </>}
+      {mode === "overview" ? (
+        <IssuerOverview reports={matched} frequency={frequency} currency={currency} rangeStart={rangeStart} rangeEnd={rangeEnd}
+          valuation={frequency === "FY" && valuation?.basis.currency === currency ? valuation : undefined} />
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="flex items-center rounded border border-fs-border p-0.5">
+              {([["value", tr("数值")], ["yoy", tr("同比")]] as const).map(([mode, label]) => (
+                <button key={mode} type="button" aria-pressed={valueMode === mode} onClick={() => setValueMode(mode)}
+                  className={`min-h-8 rounded px-2 ${valueMode === mode ? "bg-fs-accent/20 text-fs-accent-text" : "text-fs-muted hover:text-fs-text"}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            {valueMode === "yoy" ? <span className="text-fs-muted">{tr("同比比较同币种的上年同期，利润率显示百分点变化。")}</span> : null}
+          </div>
+          <StockStatementsTable rows={rows} valueMode={valueMode} yoyLag={1} yoyPeriods={comparable} visibleRange={[rangeStart, rangeEnd]} />
+        </>
+      )}
     </section>
   );
 }
 
-function IssuerOverview({ reports, frequency, selectedCurrency, onCurrencyChange, ranges, onRangeChange }: {
+function IssuerOverview({ reports, frequency, currency, rangeStart, rangeEnd, valuation }: {
   reports: DisplayIssuerReport[];
   frequency: ReportFrequency;
-  selectedCurrency?: string;
-  onCurrencyChange: (currency: string) => void;
-  ranges: Record<string, [number, number]>;
-  onRangeChange: (key: string, range: [number, number]) => void;
+  currency: string;
+  rangeStart: number;
+  rangeEnd: number;
+  valuation?: IssuerValuation;
 }) {
   const tr = useTr();
-  const currencies = [...new Set(reports.map(report => report.currency))];
-  const currency = selectedCurrency && currencies.includes(selectedCurrency) ? selectedCurrency : reports.at(-1)!.currency;
-  const rows = useMemo(() => reports.filter(report => report.currency === currency).map(report => issuerOverviewRow(report, report.metrics)), [reports, currency]);
+  const rows = useMemo(() => reports.map(report => issuerOverviewRow(report, report.metrics)), [reports]);
   const profile = chooseOverviewProfile(rows);
-  const rangeKey = `${frequency}:${currency}`;
-  const latestIndex = rows.length - 1;
-  const latestEnd = rows[latestIndex]!.fiscalDate;
-  const startDate = new Date(latestEnd);
-  startDate.setUTCFullYear(startDate.getUTCFullYear() - 5);
-  const defaultStart = rows.findIndex(row => Date.parse(row.fiscalDate) > startDate.getTime());
-  const [rangeStart, rangeEnd] = ranges[rangeKey] ?? [defaultStart, latestIndex];
   const dimensions = useMemo(
     () => sliceOverviewDimensions(buildOverviewDimensions(rows, profile, frequency), rangeStart, rangeEnd),
     [rows, profile, frequency, rangeStart, rangeEnd],
   );
-  const latest = reports.at(-1)!;
-  const periods = reports.slice(-8).reverse();
+  const latest = reports[rangeEnd]!;
+  const periods = reports.slice(rangeStart, rangeEnd + 1).reverse();
+  const last = rangeEnd === reports.length - 1;
+  const from = Date.parse(reports[rangeStart]!.start) / 1000;
+  const until = last ? Infinity : Date.parse(latest.end) / 1000;
+  const valuationPoints = valuation?.history.points.filter(point => point.t >= from && point.t <= until);
   const items = [
     { name: tr("营业收入"), value: (r: DisplayIssuerReport) => r.fields.revenue, format: formatCompactMoney },
     { name: tr("归母净利润"), value: (r: DisplayIssuerReport) => r.fields.netIncome, format: formatCompactMoney },
@@ -97,7 +134,7 @@ function IssuerOverview({ reports, frequency, selectedCurrency, onCurrencyChange
   return (
     <>
       <div className="flex flex-wrap items-baseline gap-2 text-xs text-fs-muted">
-        <span>{tr("最新一期")}</span>
+        <span>{rangeEnd === reports.length - 1 ? tr("最新一期") : tr("所选区间末期")}</span>
         <a className="text-fs-accent-text underline" href={latest.sourceUrl} target="_blank" rel="noreferrer">{latest.end}</a>
         <span>{latest.currency} · {latest.form}</span>
       </div>
@@ -109,23 +146,11 @@ function IssuerOverview({ reports, frequency, selectedCurrency, onCurrencyChange
           </div>
         ))}
       </div>
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <div className="flex items-center gap-1 text-fs-muted">
-          {tr("财报币种")}
-          {currencies.length > 1 ? (
-            <select aria-label={tr("财报币种")} className="rounded border border-fs-border bg-fs-bg px-1.5 py-1 text-fs-text"
-              value={currency} onChange={event => onCurrencyChange(event.target.value)}>
-              {currencies.map(code => <option key={code}>{code}</option>)}
-            </select>
-          ) : <span className="text-fs-text">{currency}</span>}
-        </div>
-        <OverviewPeriodRange periods={rows.map(row => row.period)} rangeStart={rangeStart} rangeEnd={rangeEnd}
-          onChange={(start, end) => onRangeChange(rangeKey, [start, end])} />
-      </div>
       {profile !== "general" ? (
         <p className="text-[11px] text-fs-muted">{tr("按「")}{tr(STATEMENT_PROFILE_NAMES[profile])}{tr("」披露格式选取指标；不良率、资本充足率、出租率等不在财报科目内，未展示。")}</p>
       ) : null}
-      <OverviewChartGrid dimensions={dimensions} currency={currency} />
+      <OverviewChartGrid dimensions={dimensions} currency={currency} issuerValuationBasis={valuation?.basis}
+        valuationHistory={last ? valuation?.history : undefined} valuationPoints={valuationPoints} />
       {periods.length > 1 ? (
         <div className="overflow-x-auto rounded-md border border-fs-border">
           <table className="min-w-full text-sm">

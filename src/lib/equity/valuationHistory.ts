@@ -24,7 +24,14 @@ export type ValuationHistory = {
 const REPORT_LAG_DAYS = 40;
 const DAY_SEC = 86_400;
 
-type QuarterInput = { fiscalDate: string; epsTtm: number | null; bvps: number | null };
+type QuarterInput = {
+  fiscalDate: string;
+  epsTtm: number | null;
+  bvps: number | null;
+  /** Actual effective date when the input is based on a verified filing. */
+  availableDate?: string;
+  expiresAfter?: string;
+};
 type ClosePoint = { time: number; close: number };
 
 function percentile(values: number[], current: number): number | null {
@@ -57,7 +64,8 @@ export function computeValuationHistory(
   // 财报可得时间轴（升序）
   const avail = quarters
     .map((q) => ({
-      fromSec: Math.floor(Date.parse(`${q.fiscalDate}T00:00:00Z`) / 1000) + REPORT_LAG_DAYS * DAY_SEC,
+      fromSec: q.availableDate ? Date.parse(q.availableDate) / 1000 : Date.parse(q.fiscalDate) / 1000 + REPORT_LAG_DAYS * DAY_SEC,
+      toSec: q.expiresAfter ? Date.parse(q.expiresAfter) / 1000 : Infinity,
       epsTtm: q.epsTtm,
       bvps: q.bvps,
     }))
@@ -71,20 +79,18 @@ export function computeValuationHistory(
     if (qi < 0) continue;
     const isLast = i === closes.length - 1;
     if (i % sampleEvery !== 0 && !isLast) continue;
-    const { epsTtm, bvps } = avail[qi]!;
+    const { epsTtm, bvps, toSec } = avail[qi]!;
+    const validClose = c.time <= toSec && Number.isFinite(c.close) && c.close > 0;
     points.push({
       t: c.time,
-      pe: epsTtm != null && epsTtm > 0 ? c.close / epsTtm : null,
-      pb: bvps != null && bvps > 0 ? c.close / bvps : null,
+      pe: validClose && epsTtm != null && epsTtm > 0 ? c.close / epsTtm : null,
+      pb: validClose && bvps != null && bvps > 0 ? c.close / bvps : null,
     });
   }
   if (!points.length) return empty;
 
   // 当前值用最新收盘 × 最新已披露财报
-  const lastQ = avail[avail.length - 1]!;
-  const lastClose = closes[closes.length - 1]!.close;
-  const peCurrent = lastQ.epsTtm != null && lastQ.epsTtm > 0 ? lastClose / lastQ.epsTtm : null;
-  const pbCurrent = lastQ.bvps != null && lastQ.bvps > 0 ? lastClose / lastQ.bvps : null;
+  const { pe: peCurrent, pb: pbCurrent } = points.at(-1)!;
 
   const peVals = points.map((p) => p.pe).filter((v): v is number => v != null);
   const pbVals = points.map((p) => p.pb).filter((v): v is number => v != null);

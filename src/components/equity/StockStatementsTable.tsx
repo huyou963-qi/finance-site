@@ -34,6 +34,7 @@ type Props = {
   rows: StatementPeriod[];
   valueMode: "value" | "yoy";
   yoyLag: number;
+  yoyPeriods?: (number | null)[];
   /** 展示的行下标区间 [start, end]（含两端）；省略 = 全部。区间外的行仍用于计算同比 */
   visibleRange?: [number, number];
 };
@@ -60,11 +61,10 @@ function formatValue(line: StatementLine, v: number | null): string {
   return formatCompactMoney(line.outflow && v !== 0 ? -v : v);
 }
 
-function cell(rows: StatementPeriod[], i: number, line: StatementLine, valueMode: Props["valueMode"], yoyLag: number) {
+function cell(rows: StatementPeriod[], i: number, line: StatementLine, valueMode: Props["valueMode"], priorIndex: number | null) {
   const v = rawValue(rows[i]!, line);
   if (valueMode === "value") return { text: formatValue(line, v), cls: v == null ? "text-fs-muted" : "text-fs-text" };
-  const j = i - yoyLag;
-  const prev = j >= 0 ? rawValue(rows[j]!, line) : null;
+  const prev = priorIndex != null && priorIndex >= 0 ? rawValue(rows[priorIndex]!, line) : null;
   if (line.kind === "ratio") {
     const d = v != null && prev != null ? v - prev : null;
     return { text: formatPp(d), cls: signClass(d) };
@@ -79,7 +79,7 @@ function cell(rows: StatementPeriod[], i: number, line: StatementLine, valueMode
  * 三张报表明细：一次看一张表，最新一期在最左（手机屏幕窄，先看到的就是最新数据）。
  * 本公司在所选期间完全没有数据的科目整行隐藏，不同行业的公司只显示自己披露的科目。
  */
-export function StockStatementsTable({ rows, valueMode, yoyLag, visibleRange }: Props) {
+export function StockStatementsTable({ rows, valueMode, yoyLag, yoyPeriods, visibleRange }: Props) {
   const tr = useTr();
   const [statement, setStatement] = useState<StatementCode>("IS");
 
@@ -159,7 +159,7 @@ export function StockStatementsTable({ rows, valueMode, yoyLag, visibleRange }: 
             </thead>
             <tbody>
               {visible.map(({ group, lines }) => (
-                <GroupRows key={group} group={group} lines={lines} rows={rows} order={order} valueMode={valueMode} yoyLag={yoyLag} />
+                <GroupRows key={group} group={group} lines={lines} rows={rows} order={order} valueMode={valueMode} yoyLag={yoyLag} yoyPeriods={yoyPeriods} />
               ))}
             </tbody>
           </table>
@@ -170,9 +170,9 @@ export function StockStatementsTable({ rows, valueMode, yoyLag, visibleRange }: 
   );
 }
 
-function GroupRows({ group, lines, rows, order, valueMode, yoyLag }: {
+function GroupRows({ group, lines, rows, order, valueMode, yoyLag, yoyPeriods }: {
   group: string; lines: StatementLine[]; rows: StatementPeriod[]; order: number[];
-  valueMode: Props["valueMode"]; yoyLag: number;
+  valueMode: Props["valueMode"]; yoyLag: number; yoyPeriods?: Props["yoyPeriods"];
 }) {
   const tr = useTr();
   return (
@@ -189,7 +189,7 @@ function GroupRows({ group, lines, rows, order, valueMode, yoyLag }: {
             {tr(line.label)}
           </td>
           {order.map(i => {
-            const { text, cls } = cell(rows, i, line, valueMode, yoyLag);
+            const { text, cls } = cell(rows, i, line, valueMode, yoyPeriods ? yoyPeriods[i] ?? null : i - yoyLag);
             return (
               <td key={rows[i]!.period} className={`whitespace-nowrap px-2 py-1.5 text-right text-[13px] tabular-nums sm:px-3 sm:text-sm ${cls} ${line.total ? "font-medium" : ""}`}>
                 {text}
