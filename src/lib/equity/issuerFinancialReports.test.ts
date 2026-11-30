@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { extractIssuerReports } from "./issuerFinancialReports";
+import { deriveIssuerReportMetrics, extractIssuerReports, withVerifiedIssuerCapex, type IssuerReport } from "./issuerFinancialReports";
 import { reportsFromIssuerInstance } from "./issuerReportOriginal";
 import { parseSecDailyIndex } from "./dailyDisclosurePolicy";
 
@@ -65,4 +65,32 @@ test("the foreign daily index uses its own forms without widening the domestic f
   const data = "CIK|Company Name|Form Type|Date Filed|File Name\n1234567|Issuer|20-F|2026-04-01|edgar/data/1234567/0001234567-26-000001.txt";
   assert.deepEqual(parseSecDailyIndex(data),[]);
   assert.equal(parseSecDailyIndex(data,new Set(["20-F"]))[0].form,"20-F");
+});
+
+test("income and cash-flow metrics use the same report period and preserve zeroes", () => {
+  assert.deepEqual(
+    deriveIssuerReportMetrics({ revenue: 100, grossProfit: 30, operatingIncome: -10, netIncome: 0, ocf: 36, capex: 9 }),
+    { fcf: 27, grossMargin: 0.3, opMargin: -0.1, netMargin: 0 },
+  );
+  assert.deepEqual(
+    deriveIssuerReportMetrics({ revenue: 0, profitLoss: 10, ocf: 0, capex: 0 }),
+    { fcf: 0, grossMargin: null, opMargin: null, netMargin: null },
+  );
+  assert.deepEqual(
+    deriveIssuerReportMetrics({ revenue: 100, profitLoss: 10, ocf: 36 }),
+    { fcf: null, grossMargin: null, opMargin: null, netMargin: null },
+  );
+});
+
+test("verified capital expenditure only augments the matching filing and currency", () => {
+  const row: IssuerReport = {
+    cik: 1094517, accession: "0001193125-26-264811", currency: "JPY", frequency: "FY",
+    start: "2025-04-01", end: "2026-03-31", filed: "2026-06-10", form: "20-F", taxonomy: "ifrs-full",
+    fields: { ocf: 5_472_920_000_000 },
+  };
+  assert.equal(withVerifiedIssuerCapex(row).fields.capex, 4_914_544_000_000);
+  assert.equal(deriveIssuerReportMetrics(withVerifiedIssuerCapex(row).fields).fcf, 558_376_000_000);
+  assert.equal(withVerifiedIssuerCapex({ ...row, currency: "USD" }).fields.capex, undefined);
+  assert.equal(withVerifiedIssuerCapex({ ...row, end: "2025-03-31" }).fields.capex, undefined);
+  assert.equal(withVerifiedIssuerCapex({ ...row, fields: { ...row.fields, capex: 0 } }).fields.capex, 0);
 });
