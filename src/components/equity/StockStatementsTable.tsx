@@ -39,9 +39,6 @@ type Props = {
 };
 
 const STATEMENTS: StatementCode[] = ["IS", "BS", "CF"];
-const ISSUER_STATEMENT_LINES: StatementLine[] = STATEMENT_LINES.flatMap(line => line.code === "netIncome"
-  ? [line, { ...line, code: "consolidatedProfitLoss", label: "合并净利润", headline: undefined }]
-  : [line]);
 
 function rawValue(row: StatementPeriod, line: StatementLine): number | null {
   const v = line.headline ? row[line.headline] : row.lines?.[line.code];
@@ -89,7 +86,11 @@ export function StockStatementsTable({ rows, valueMode, yoyLag, visibleRange }: 
   // 报表格式由本公司自己披露的科目判定；银行、保险等的利润表按行业习惯排序
   const profile = useMemo(() => detectStatementProfile(rows), [rows]);
 
-  const catalog = rows.some(row => row.source) ? ISSUER_STATEMENT_LINES : STATEMENT_LINES;
+  const hasIssuerReports = rows.some(row => row.source);
+  const consolidatedProfitLabel = tr("合并净利润");
+  const catalog = useMemo(() => hasIssuerReports ? STATEMENT_LINES.flatMap(line => line.code === "netIncome"
+    ? [line, { ...line, code: "consolidatedProfitLoss", label: consolidatedProfitLabel, headline: undefined }]
+    : [line]) : STATEMENT_LINES, [hasIssuerReports, consolidatedProfitLabel]);
   const [lo, hi] = visibleRange ?? [0, rows.length - 1];
   const shown = useMemo(() => rows.slice(lo, hi + 1), [rows, lo, hi]);
 
@@ -149,7 +150,9 @@ export function StockStatementsTable({ rows, valueMode, yoyLag, visibleRange }: 
                     {rows[i]!.source ? (
                       <span className="flex flex-col gap-0.5">
                         <a href={rows[i]!.source!.url} target="_blank" rel="noreferrer" className="text-fs-accent-text underline"
-                          title={`${rows[i]!.source!.form} · ${rows[i]!.source!.start} 至 ${rows[i]!.fiscalDate} · 申报 ${rows[i]!.source!.filed}`}>
+                          title={tr("{form} · {start} 至 {fiscalDate} · 申报 {filed}", {
+                            form: rows[i]!.source!.form, start: rows[i]!.source!.start, fiscalDate: rows[i]!.fiscalDate, filed: rows[i]!.source!.filed,
+                          })}>
                           {rows[i]!.period}
                         </a>
                         <span>{rows[i]!.source!.currency} · {rows[i]!.source!.taxonomy}</span>
