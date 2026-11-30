@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { extractIssuerReports } from "./issuerFinancialReports";
+import { deriveIssuerReportMetrics, extractIssuerReports } from "./issuerFinancialReports";
 import { reportsFromIssuerInstance } from "./issuerReportOriginal";
 import { parseSecDailyIndex } from "./dailyDisclosurePolicy";
 
@@ -65,4 +65,19 @@ test("the foreign daily index uses its own forms without widening the domestic f
   const data = "CIK|Company Name|Form Type|Date Filed|File Name\n1234567|Issuer|20-F|2026-04-01|edgar/data/1234567/0001234567-26-000001.txt";
   assert.deepEqual(parseSecDailyIndex(data),[]);
   assert.equal(parseSecDailyIndex(data,new Set(["20-F"]))[0].form,"20-F");
+});
+
+test("income and cash-flow metrics use the same report period and preserve zeroes", () => {
+  assert.deepEqual(
+    deriveIssuerReportMetrics({ revenue: 100, grossProfit: 30, operatingIncome: -10, netIncome: 0, ocf: 36, capex: 9 }),
+    { fcf: 27, grossMargin: 0.3, opMargin: -0.1, netMargin: 0 },
+  );
+  assert.deepEqual(
+    deriveIssuerReportMetrics({ revenue: 0, profitLoss: 10, ocf: 0, capex: 0 }),
+    { fcf: 0, grossMargin: null, opMargin: null, netMargin: null },
+  );
+  assert.deepEqual(
+    deriveIssuerReportMetrics({ revenue: 100, profitLoss: 10, ocf: 36 }),
+    { fcf: null, grossMargin: null, opMargin: null, netMargin: null },
+  );
 });

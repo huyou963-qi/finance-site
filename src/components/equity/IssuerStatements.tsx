@@ -20,7 +20,7 @@ export function IssuerStatements({ reports }: { reports: DisplayIssuerReport[] }
     const lines = { grossProfit, operatingIncome, consolidatedProfitLoss: profitLoss, currentAssets,
       currentLiabilities, inventory, investingCashFlow, financingCashFlow };
     return {
-      ...headlines, period: report.end, fiscalDate: report.end,
+      ...headlines, ...report.metrics, period: report.end, fiscalDate: report.end,
       lines: Object.fromEntries(Object.entries(lines).filter((entry): entry is [string,number] => entry[1] !== undefined)),
       source: { url: report.sourceUrl, form: report.form, currency: report.currency, filed: report.filed,
         start: report.start, taxonomy: report.taxonomy === "ifrs-full" ? "IFRS" : "US-GAAP" },

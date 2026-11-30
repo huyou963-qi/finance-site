@@ -2,6 +2,8 @@
  * Periods and original currency from consolidated SEC Company Facts. The accession,
  * taxonomy and currency are kept together for every report version.
  */
+import { withStatementDerived } from "./fundamentalRatios";
+
 export const FOREIGN_FORMS = new Set(["20-F","20-F/A","40-F","40-F/A","6-K","6-K/A","10-K","10-K/A"]);
 
 const DOMESTIC = "us-gaap";
@@ -34,6 +36,20 @@ export type IssuerReport = {
   cik: number; frequency: ReportFrequency; start: string; end: string; filed: string;
   accession: string; form: string; currency: string; taxonomy: typeof DOMESTIC | typeof IFRS; fields: ReportFields;
 };
+
+/** Derived values use only the facts in this accession, period and reporting currency. */
+export function deriveIssuerReportMetrics(fields: ReportFields) {
+  const revenue = fields.revenue != null && fields.revenue > 0 ? fields.revenue : null;
+  const netIncome = fields.netIncome ?? null;
+  const { fcf, netMargin } = withStatementDerived({
+    revenue,
+    netIncome,
+    ocf: fields.ocf ?? null,
+    capex: fields.capex ?? null,
+  });
+  const margin = (amount?: number) => amount != null && revenue != null ? amount / revenue : null;
+  return { fcf, netMargin, grossMargin: margin(fields.grossProfit), opMargin: margin(fields.operatingIncome) };
+}
 
 type Values = Map<Field, { rank: number; value: number | null }>;
 type Filing = {
