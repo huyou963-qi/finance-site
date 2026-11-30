@@ -2,6 +2,7 @@
  * Periods and original currency from consolidated SEC Company Facts. The accession,
  * taxonomy and currency are kept together for every report version.
  */
+import { enrichIssuerReportFacts } from "./issuerStatementFacts";
 import { withStatementDerived } from "./fundamentalRatios";
 
 export const FOREIGN_FORMS = new Set(["20-F","20-F/A","40-F","40-F/A","6-K","6-K/A","10-K","10-K/A"]);
@@ -31,7 +32,7 @@ type Field = keyof typeof fields;
 type Point = { val: number; end: string; start?: string; filed: string; form: string; accn: string };
 type Facts = { cik?: number | string; facts?: Record<string, Record<string, { units?: Record<string, Point[]> }>> };
 export type ReportFrequency = "FY" | "H" | "Q";
-export type ReportFields = Partial<Record<Field, number>>;
+export type ReportFields = Record<string, number | undefined>;
 export type IssuerReport = {
   cik: number; frequency: ReportFrequency; start: string; end: string; filed: string;
   accession: string; form: string; currency: string; taxonomy: typeof DOMESTIC | typeof IFRS; fields: ReportFields;
@@ -171,7 +172,7 @@ export function extractIssuerReports(
   }
   // A filing with two complete incompatible reporting currencies or taxonomies
   // needs source review. Picking one because it has more filled fields can switch units.
-  return [...candidates.values()].flatMap(rows => rows.length === 1 ? rows : [])
+  return enrichIssuerReportFacts(source, [...candidates.values()].flatMap(rows => rows.length === 1 ? rows : []))
     .sort((a, b) => a.end.localeCompare(b.end) || a.filed.localeCompare(b.filed) || a.accession.localeCompare(b.accession));
 }
 

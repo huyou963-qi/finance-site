@@ -86,16 +86,11 @@ export function StockStatementsTable({ rows, valueMode, yoyLag, visibleRange }: 
   // 报表格式由本公司自己披露的科目判定；银行、保险等的利润表按行业习惯排序
   const profile = useMemo(() => detectStatementProfile(rows), [rows]);
 
-  const hasIssuerReports = rows.some(row => row.source);
-  const consolidatedProfitLabel = tr("合并净利润");
-  const catalog = useMemo(() => hasIssuerReports ? STATEMENT_LINES.flatMap(line => line.code === "netIncome"
-    ? [line, { ...line, code: "consolidatedProfitLoss", label: consolidatedProfitLabel, headline: undefined }]
-    : [line]) : STATEMENT_LINES, [hasIssuerReports, consolidatedProfitLabel]);
   const [lo, hi] = visibleRange ?? [0, rows.length - 1];
   const shown = useMemo(() => rows.slice(lo, hi + 1), [rows, lo, hi]);
 
   const visible = useMemo(() => {
-    const lines = orderStatementLines(catalog, profile)
+    const lines = orderStatementLines(STATEMENT_LINES, profile)
       .filter(l => l.statement === statement && shown.some(r => rawValue(r, l) != null));
     const groups: { group: string; lines: StatementLine[] }[] = [];
     for (const line of lines) {
@@ -104,11 +99,11 @@ export function StockStatementsTable({ rows, valueMode, yoyLag, visibleRange }: 
       else groups.push({ group: line.group, lines: [line] });
     }
     return groups;
-  }, [shown, statement, profile, catalog]);
+  }, [shown, statement, profile]);
 
   const counts = useMemo(() => Object.fromEntries(STATEMENTS.map(code => [code,
-    catalog.filter(l => l.statement === code && shown.some(r => rawValue(r, l) != null)).length])) as Record<StatementCode, number>,
-  [shown, catalog]);
+    STATEMENT_LINES.filter(l => l.statement === code && shown.some(r => rawValue(r, l) != null)).length])) as Record<StatementCode, number>,
+  [shown]);
 
   // 列：最新在左
   const order = useMemo(() => shown.map((_, k) => lo + k).reverse(), [shown, lo]);

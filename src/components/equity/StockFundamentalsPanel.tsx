@@ -397,13 +397,8 @@ export function StockFundamentalsPanel({ symbol }: { symbol: string }) {
     { key: "psTtm", label: "PS(TTM)", fmt: (r) => fmtRatio(r.psTtm) },
   ];
 
-  if (data?.issuerReports?.length && !data.quarters.length && !loading && !error) {
-    return (
-      <section className="min-w-0 rounded-md border border-fs-border">
-        <IssuerStatements key={symbol} reports={data.issuerReports} />
-      </section>
-    );
-  }
+  const nativeReports = !data?.quarters.length && data?.issuerReports?.length ? data.issuerReports : null;
+  const activeTab = nativeReports && tab === "peers" ? "overview" : tab;
 
   return (
     <section className="rounded-md border border-fs-border">
@@ -417,13 +412,14 @@ export function StockFundamentalsPanel({ symbol }: { symbol: string }) {
                 ["statements", tr("报表")],
                 ["peers", tr("同业")],
               ] as [TabId, string][]
-            ).map(([id, label]) => (
+            ).filter(([id]) => !nativeReports || id !== "peers").map(([id, label]) => (
               <button
                 key={id}
                 type="button"
                 onClick={() => setTab(id)}
+                aria-pressed={activeTab === id}
                 className={`rounded px-2 py-0.5 text-xs transition-colors ${
-                  tab === id
+                  activeTab === id
                     ? "bg-fs-accent/20 text-fs-accent-text"
                     : "text-fs-muted hover:text-fs-text"
                 }`}
@@ -433,7 +429,7 @@ export function StockFundamentalsPanel({ symbol }: { symbol: string }) {
             ))}
           </div>
         </div>
-        {data && periodRows.length && tab !== "peers" ? (
+        {!nativeReports && data && periodRows.length && tab !== "peers" ? (
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <div className="flex items-center rounded border border-fs-border p-0.5" role="group" aria-label={tr("报告期类型")}>
               {(
@@ -494,6 +490,8 @@ export function StockFundamentalsPanel({ symbol }: { symbol: string }) {
         <div className="px-3 py-3 text-sm text-red-300">{error}</div>
       ) : loading ? (
         <div className="flex h-32 items-center justify-center text-sm text-fs-muted">{tr("加载中…")}</div>
+      ) : nativeReports ? (
+        <IssuerStatements key={symbol} reports={nativeReports} mode={activeTab === "overview" ? "overview" : "statements"} />
       ) : !data || data.quarters.length === 0 ? (
         <div className="space-y-3 p-3">
           {tab !== "peers" ? <StockManagementGuidance key={symbol} symbol={symbol} compact={tab === "overview"} onDetails={() => setTab("statements")} /> : null}

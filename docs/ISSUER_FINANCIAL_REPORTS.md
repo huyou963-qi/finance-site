@@ -10,6 +10,10 @@
 
 [阿里巴巴 FY2026 20-F](https://www.sec.gov/Archives/edgar/data/1577552/000119312526231755/baba-20260331.htm) · [丰田 FY2026 合并现金流量表](https://www.sec.gov/Archives/edgar/data/1094517/000119312526264811/R6.htm)
 
+概览与三张报表沿用原有页签。概览按选定披露频率展示最新一期和最近八期原币数据。三张表使用原有科目目录，复用含义一致的 US-GAAP 标签和经核对的 IFRS 标签。每股数值按申报原口径展示，估值需要另行核验证券与报告币种口径。缺少原始披露、准则映射或存在同一期金额冲突的科目留空。
+
+`scripts/equity/prepare-issuer-statement-details.ts` 可用本地 SEC 归档和生产版期键生成缺失科目的 JSONL 补丁。历史补充按 CIK、accession、报告起止时间、准则、币种和申报日精确匹配，并仅为缺失字段补值。
+
 ## 历史回填
 
 准备输入包括最新 SEC companyfacts.zip、香港库中未有季度快照的 `symbol,cik` CSV，以及同一目录的 Nasdaq Trader 两份证券目录和 `sec-tickers.json`。开发机运行：

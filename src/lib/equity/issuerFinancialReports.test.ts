@@ -94,3 +94,24 @@ test("verified capital expenditure only augments the matching filing and currenc
   assert.equal(withVerifiedIssuerCapex({ ...row, end: "2025-03-31" }).fields.capex, undefined);
   assert.equal(withVerifiedIssuerCapex({ ...row, fields: { ...row.fields, capex: 0 } }).fields.capex, 0);
 });
+
+
+test("expanded statement lines require the same currency, period and accession", () => {
+  const facts = {
+    cik: 1234567,
+    facts: { "ifrs-full": {
+      ...ifrs(),
+      PropertyPlantAndEquipment: { units: { EUR: [{ ...balance, val: 550 }] } },
+      CostOfSales: { units: { EUR: [{ ...annual, val: 60 }, { ...annual, val: 61 }] } },
+      Goodwill: { units: { USD: [{ ...balance, val: 8 }] } },
+      IncomeTaxExpenseContinuingOperations: { units: { EUR: [{ ...annual, accn: "0001234567-26-000002" }] } },
+      BasicEarningsLossPerShare: { units: { "EUR/shares": [{ ...annual, val: 2 }] } },
+    } },
+  };
+  const [row] = extractIssuerReports(facts, { asOf: "2026-11-30" });
+  assert.equal(row.fields.propertyPlantEquipment, 550);
+  assert.equal(row.fields.epsBasic, 2);
+  assert.equal(row.fields.costOfRevenue, undefined);
+  assert.equal(row.fields.goodwill, undefined);
+  assert.equal(row.fields.incomeTax, undefined);
+});

@@ -26,9 +26,15 @@ export async function writeIssuerReports(rows: IssuerReport[]) {
         currency text, taxonomy text, fields jsonb)
     ON CONFLICT (cik, frequency, period_start, period_end, accession) DO UPDATE SET
       (filed_at, form, currency, taxonomy, fields) =
-      (EXCLUDED.filed_at, EXCLUDED.form, EXCLUDED.currency, EXCLUDED.taxonomy, EXCLUDED.fields)
+      (EXCLUDED.filed_at, EXCLUDED.form, EXCLUDED.currency, EXCLUDED.taxonomy, CASE
+        WHEN (existing.filed_at, existing.form, existing.currency, existing.taxonomy)
+           = (EXCLUDED.filed_at, EXCLUDED.form, EXCLUDED.currency, EXCLUDED.taxonomy)
+        THEN existing.fields || EXCLUDED.fields ELSE EXCLUDED.fields END)
     WHERE (existing.filed_at, existing.form, existing.currency, existing.taxonomy, existing.fields)
-      IS DISTINCT FROM (EXCLUDED.filed_at, EXCLUDED.form, EXCLUDED.currency, EXCLUDED.taxonomy, EXCLUDED.fields)
+      IS DISTINCT FROM (EXCLUDED.filed_at, EXCLUDED.form, EXCLUDED.currency, EXCLUDED.taxonomy, CASE
+        WHEN (existing.filed_at, existing.form, existing.currency, existing.taxonomy)
+           = (EXCLUDED.filed_at, EXCLUDED.form, EXCLUDED.currency, EXCLUDED.taxonomy)
+        THEN existing.fields || EXCLUDED.fields ELSE EXCLUDED.fields END)
   `;
 }
 
