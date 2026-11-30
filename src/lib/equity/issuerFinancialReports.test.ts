@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deriveIssuerReportMetrics, extractIssuerReports } from "./issuerFinancialReports";
+import { deriveIssuerReportMetrics, extractIssuerReports, withVerifiedIssuerCapex, type IssuerReport } from "./issuerFinancialReports";
 import { reportsFromIssuerInstance } from "./issuerReportOriginal";
 import { parseSecDailyIndex } from "./dailyDisclosurePolicy";
 
@@ -80,4 +80,17 @@ test("income and cash-flow metrics use the same report period and preserve zeroe
     deriveIssuerReportMetrics({ revenue: 100, profitLoss: 10, ocf: 36 }),
     { fcf: null, grossMargin: null, opMargin: null, netMargin: null },
   );
+});
+
+test("verified capital expenditure only augments the matching filing and currency", () => {
+  const row: IssuerReport = {
+    cik: 1094517, accession: "0001193125-26-264811", currency: "JPY", frequency: "FY",
+    start: "2025-04-01", end: "2026-03-31", filed: "2026-06-10", form: "20-F", taxonomy: "ifrs-full",
+    fields: { ocf: 5_472_920_000_000 },
+  };
+  assert.equal(withVerifiedIssuerCapex(row).fields.capex, 4_914_544_000_000);
+  assert.equal(deriveIssuerReportMetrics(withVerifiedIssuerCapex(row).fields).fcf, 558_376_000_000);
+  assert.equal(withVerifiedIssuerCapex({ ...row, currency: "USD" }).fields.capex, undefined);
+  assert.equal(withVerifiedIssuerCapex({ ...row, end: "2025-03-31" }).fields.capex, undefined);
+  assert.equal(withVerifiedIssuerCapex({ ...row, fields: { ...row.fields, capex: 0 } }).fields.capex, 0);
 });

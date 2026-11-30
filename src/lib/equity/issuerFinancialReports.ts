@@ -51,6 +51,27 @@ export function deriveIssuerReportMetrics(fields: ReportFields) {
   return { fcf, netMargin, grossMargin: margin(fields.grossProfit), opMargin: margin(fields.operatingIncome) };
 }
 
+/**
+ * Verified cash purchases on the consolidated cash-flow statement. These
+ * mappings apply only to the specific accession, period and currency.
+ */
+const verifiedCapex = [
+  // Purchases of land use rights, property and equipment, as filed.
+  // https://www.sec.gov/Archives/edgar/data/1577552/000119312526231755/baba-20260331.htm
+  { cik: 1577552, accession: "0001193125-26-231755", currency: "CNY", ocf: 76_213_000_000, capex: 126_063_000_000 },
+  // Cash additions to fixed assets plus cash additions to equipment leased to others.
+  // https://www.sec.gov/Archives/edgar/data/1094517/000119312526264811/R6.htm
+  { cik: 1094517, accession: "0001193125-26-264811", currency: "JPY", ocf: 5_472_920_000_000,
+    capex: 2_148_192_000_000 + 2_766_352_000_000 },
+] as const;
+
+export function withVerifiedIssuerCapex(row: IssuerReport): IssuerReport {
+  if (row.fields.capex != null || row.frequency !== "FY" || row.start !== "2025-04-01" || row.end !== "2026-03-31") return row;
+  const proof = verifiedCapex.find(item => item.cik === row.cik && item.accession === row.accession
+    && item.currency === row.currency && item.ocf === row.fields.ocf);
+  return proof ? { ...row, fields: { ...row.fields, capex: proof.capex } } : row;
+}
+
 type Values = Map<Field, { rank: number; value: number | null }>;
 type Filing = {
   form: string; filed: string; accession: string; currency: string; taxonomy: IssuerReport["taxonomy"];
@@ -143,8 +164,8 @@ export function extractIssuerReports(
           (data.revenue == null && data.netIncome == null && data.profitLoss == null)) continue;
       const key = [start, end, f, group.accession].join("|");
       const versions = candidates.get(key) ?? [];
-      versions.push({ cik, start, end, frequency: f, filed: group.filed, accession: group.accession,
-        form: group.form, currency: group.currency, taxonomy: group.taxonomy, fields: data });
+      versions.push(withVerifiedIssuerCapex({ cik, start, end, frequency: f, filed: group.filed, accession: group.accession,
+        form: group.form, currency: group.currency, taxonomy: group.taxonomy, fields: data }));
       candidates.set(key, versions);
     }
   }
