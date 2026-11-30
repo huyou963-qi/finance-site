@@ -9,6 +9,8 @@ import { readStatementLines } from "./statementTemplate";
 import { verifiedIssuerCapex } from "./issuerCapexEvidence";
 
 export const FOREIGN_FORMS = new Set(["20-F","20-F/A","40-F","40-F/A","6-K","6-K/A","10-K","10-K/A"]);
+export const DOMESTIC_INTERIM_FORMS = new Set(["10-Q", "10-Q/A"]);
+export const ISSUER_DISCLOSURE_FORMS = new Set([...FOREIGN_FORMS, ...DOMESTIC_INTERIM_FORMS]);
 
 const DOMESTIC = "us-gaap";
 const IFRS = "ifrs-full";
@@ -99,6 +101,7 @@ type Filing = {
   flows: Map<string, Values>; balances: Map<string, Values>;
 };
 const flowFields = new Set<Field>(["revenue","netIncome","profitLoss","ocf","capex","grossProfit","operatingIncome","investingCashFlow","financingCashFlow"]);
+const cashFlowFields = new Set<Field>(["ocf", "capex", "investingCashFlow", "financingCashFlow"]);
 const currencies = new Set(Intl.supportedValuesOf("currency"));
 
 // The audited CNY primary statements and the USD convenience columns are tagged
@@ -117,22 +120,59 @@ function addValue(values: Values, field: Field, rank: number, value: number) {
   else if (previous.rank === rank && previous.value !== value) values.set(field, { rank, value: null });
 }
 
+const day = 86_400_000;
+const durationDays = (start: string, end: string) => (Date.parse(end) - Date.parse(start)) / day + 1;
+const interimForm = (form: string) => form.startsWith("6-K") || DOMESTIC_INTERIM_FORMS.has(form);
+
 function frequency(form: string, start: string, end: string): ReportFrequency | null {
-  const days = (Date.parse(end) - Date.parse(start)) / 86_400_000 + 1;
-  if (form.startsWith("6-K")) {
+  const days = durationDays(start, end);
+  if (interimForm(form)) {
     if (days >= 79 && days <= 102) return "Q";
-    if (days >= 169 && days <= 195) return "H";
+    if (form.startsWith("6-K") && days >= 169 && days <= 195) return "H";
     return null;
   }
   return days >= 350 && days <= 380 ? "FY" : null;
 }
 
-export function isReportForm(form: string, allowDomesticAnnual: boolean) {
-  return FOREIGN_FORMS.has(form) && (allowDomesticAnnual || !form.startsWith("10-K"));
+export function isReportForm(form: string, allowDomesticAnnual: boolean, allowDomesticQuarterly = false) {
+  return (FOREIGN_FORMS.has(form) && (allowDomesticAnnual || !form.startsWith("10-K")))
+    || (allowDomesticQuarterly && DOMESTIC_INTERIM_FORMS.has(form));
+}
+
+type CashObservation = { filed: string; value: number };
+const cashKey = (group: Filing, period: string, field: Field, rank: number) =>
+  [group.taxonomy, group.currency, period, field, rank].join("|");
+
+function singleQuarterCash(
+  group: Filing, start: string, end: string, flow: Values, cashHistory: Map<string, CashObservation[]>,
+): ReportFields {
+  const previousEnd = new Date(Date.parse(start) - day).toISOString().slice(0, 10);
+  const output: ReportFields = {};
+  for (const field of cashFlowFields) {
+    // A direct (including conflicting) value takes precedence over the roll-forward.
+    if (flow.has(field)) continue;
+    const matches: number[] = [];
+    for (const [period, values] of group.flows) {
+      const [first, last] = period.split("|") as [string, string];
+      const ytd = values.get(field);
+      if (!ytd || ytd.value == null || last !== end || first >= start || durationDays(first, previousEnd) < 79) continue;
+      const priorWindow = durationDays(first, previousEnd);
+      if (priorWindow > 195 || (priorWindow > 102 && priorWindow < 169)) continue;
+      const prior = cashHistory.get(cashKey(group, first + "|" + previousEnd, field, ytd.rank)) ?? [];
+      const past = prior.filter(p => p.filed <= group.filed && Date.parse(group.filed) - Date.parse(p.filed) <= 180 * day);
+      const latest = past.reduce((old, p) => old > p.filed ? old : p.filed, "");
+      const candidates = new Set(past.filter(p => p.filed === latest).map(p => p.value));
+      if (candidates.size !== 1) continue;
+      const value = ytd.value - candidates.values().next().value!;
+      if (field !== "capex" || value >= 0) matches.push(value);
+    }
+    if (matches.length === 1) output[field] = matches[0];
+  }
+  return output;
 }
 
 export function extractIssuerReports(
-  source: unknown, opts: { asOf: string; allowDomesticAnnual?: boolean },
+  source: unknown, opts: { asOf: string; allowDomesticAnnual?: boolean; allowDomesticQuarterly?: boolean },
 ): IssuerReport[] {
   const facts = source as Facts | null;
   const cik = Number(facts?.cik);
@@ -147,10 +187,15 @@ export function extractIssuerReports(
           for (const p of points) {
             const confirmedCurrency = REPORTING_CURRENCY_BY_FILING[cik + "|" + p.accn];
             if ((confirmedCurrency && confirmedCurrency !== currency) ||
-              !isReportForm(p.form, Boolean(opts.allowDomesticAnnual)) || !accession.test(p.accn) || !Number.isFinite(p.val) ||
+              !isReportForm(p.form, Boolean(opts.allowDomesticAnnual), opts.allowDomesticQuarterly) || !accession.test(p.accn) || !Number.isFinite(p.val) ||
               !date.test(p.end) || !date.test(p.filed) || p.end > p.filed || p.filed > opts.asOf) continue;
             const isFlow = flowFields.has(field);
-            if (isFlow ? !p.start || !date.test(p.start) || !frequency(p.form, p.start, p.end) : Boolean(p.start)) continue;
+            if (isFlow) {
+              if (!p.start || !date.test(p.start)) continue;
+              const days = durationDays(p.start, p.end);
+              const ytdCash = interimForm(p.form) && cashFlowFields.has(field) && days >= 169 && days <= 295;
+              if (!frequency(p.form, p.start, p.end) && !ytdCash) continue;
+            } else if (p.start) continue;
             const key = [p.accn, p.filed, p.form, taxonomy, currency].join("|");
             let group = groups.get(key);
             if (!group) {
@@ -168,6 +213,21 @@ export function extractIssuerReports(
     }
   }
 
+  const cashHistory = new Map<string, CashObservation[]>();
+  for (const group of groups.values()) {
+    if (!interimForm(group.form)) continue;
+    for (const [period, values] of group.flows) {
+      for (const field of cashFlowFields) {
+        const point = values.get(field);
+        if (point?.value == null) continue;
+        const key = cashKey(group, period, field, point.rank);
+        const observations = cashHistory.get(key) ?? [];
+        observations.push({ filed: group.filed, value: point.value });
+        cashHistory.set(key, observations);
+      }
+    }
+  }
+
   const candidates = new Map<string, IssuerReport[]>();
   for (const group of groups.values()) {
     for (const [period, flow] of group.flows) {
@@ -175,12 +235,12 @@ export function extractIssuerReports(
       const f = frequency(group.form, start, end);
       const balance = group.balances.get(end);
       if (!f || !balance) continue;
-      const data: ReportFields = {};
+      const data = f === "Q" ? singleQuarterCash(group, start, end, flow, cashHistory) : {};
       for (const [field, point] of [...flow, ...balance]) {
         if (point.value != null) data[field] = point.value;
       }
-      // A tagged balance on its own may be an announcement or a comparative. Require
-      // income and cash-flow evidence from the very same filing and period as well.
+      // A balance alone may be an announcement. Require period-matched income
+      // and cash flow, with an explicit same-fiscal-year roll-forward for YTD cash.
       if (data.totalAssets == null || data.ocf == null ||
           (data.revenue == null && data.netIncome == null && data.profitLoss == null)) continue;
       const key = [start, end, f, group.accession].join("|");

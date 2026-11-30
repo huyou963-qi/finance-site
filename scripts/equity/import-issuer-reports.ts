@@ -9,6 +9,7 @@ const iso = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinit
 
 async function main() {
   const file = process.argv[2], apply = process.argv.includes("--apply");
+  const reviewedPartial = process.argv.includes("--reviewed-partial");
   if (!file || statSync(file).size > 64 * 1024 * 1024) throw new Error("Expected a bounded JSONL package");
   const groups = readFileSync(file,"utf8").trim().split(/\r?\n/).map(line => JSON.parse(line) as IssuerPackage);
   const seen = new Set<number>();
@@ -25,10 +26,11 @@ async function main() {
     for (const row of group.reports) {
       const key = [row.frequency,row.start,row.end,row.accession].join("|");
       if (keys.has(key) || row.cik !== group.cik || !["Q","H","FY"].includes(row.frequency) || !iso(row.start) || !iso(row.end) ||
-          !iso(row.filed) || row.start > row.end || row.end > row.filed || !isReportForm(row.form,true) ||
+          !iso(row.filed) || row.start > row.end || row.end > row.filed || !isReportForm(row.form,true,row.frequency === "Q") ||
           !/^\d{10}-\d{2}-\d{6}$/.test(row.accession) || !/^[A-Z]{3}$/.test(row.currency) ||
           !["us-gaap","ifrs-full"].includes(row.taxonomy) || !Object.values(row.fields).every(Number.isFinite) ||
-          row.fields.totalAssets == null || row.fields.ocf == null ||
+          row.fields.totalAssets == null ||
+          (row.fields.ocf == null && !(reviewedPartial && row.frequency === "Q" && row.form.startsWith("6-K"))) ||
           (row.fields.revenue == null && row.fields.netIncome == null && row.fields.profitLoss == null)) {
         throw new Error("Invalid report " + group.cik + " " + key);
       }

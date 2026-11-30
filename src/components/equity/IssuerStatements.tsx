@@ -75,6 +75,9 @@ export function IssuerStatements({ reports, mode = "statements", valuation }: {
           onChange={(start, end) => setRanges(previous => ({ ...previous, [key]: [start, end] }))} />
       </div>
       <p className="text-xs text-fs-muted">{tr("金额采用各期财报币种。点击期末日期可查看 SEC 原始申报。")}</p>
+      {frequency === "Q" && matched.slice(rangeStart, rangeEnd + 1).some(report => report.fields.ocf == null) ? (
+        <p className="text-xs text-fs-muted">{tr("部分季度缺少可核验的单季现金流，相关科目保留空白。")}</p>
+      ) : null}
       {mode === "overview" ? (
         <IssuerOverview reports={matched} frequency={frequency} currency={currency} rangeStart={rangeStart} rangeEnd={rangeEnd}
           valuation={frequency === "FY" && valuation?.basis.currency === currency ? valuation : undefined} />
