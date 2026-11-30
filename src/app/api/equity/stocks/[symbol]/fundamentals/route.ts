@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { apiErrorResponse } from "@/lib/api/eventAuth";
+import { readIssuerReports } from "@/lib/equity/issuerFinancialReportStore";
 import { getQuarterlyFundamentalsDbFirst } from "@/lib/equity/equityFundamentalsStore";
 import { getDailyClosesDbFirst } from "@/lib/equity/equityPriceStore";
 import { aggregatePeerQuarterMedians } from "@/lib/equity/fundamentalsAgg";
@@ -29,9 +30,10 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       70,
     );
 
+    const issuerReports = await readIssuerReports(stock.cik);
     const rows = await getQuarterlyFundamentalsDbFirst(stock.symbol, {
       quarters,
-      lazy: true,
+      lazy: issuerReports.length === 0,
       cik: stock.cik,
     });
 
@@ -72,6 +74,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 
     return NextResponse.json({
       symbol: stock.symbol,
+      issuerReports,
       quarters: rows.map(withStatementDerived),
       fiscalYears: fiscalYears.map(withStatementDerived),
       ratios,

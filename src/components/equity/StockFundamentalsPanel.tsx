@@ -26,6 +26,8 @@ import {
 } from "@/lib/equity/statementTemplate";
 import { buildOverviewDimensions, sliceOverviewDimensions } from "@/lib/equity/overviewDimensions";
 import { useTr } from "@/i18n/TextProvider";
+import { IssuerStatements } from "./IssuerStatements";
+import type { DisplayIssuerReport } from "@/lib/equity/issuerFinancialReportStore";
 import { StockManagementGuidance } from "./StockManagementGuidance";
 
 // ---------------------------------------------------------------------------
@@ -62,6 +64,7 @@ type RatioRow = RatioPoint & {
 };
 
 type FundamentalsPayload = {
+  issuerReports?: DisplayIssuerReport[];
   quarters: StatementRow[];
   fiscalYears: StatementRow[];
   ratios: RatioRow[];
@@ -394,6 +397,14 @@ export function StockFundamentalsPanel({ symbol }: { symbol: string }) {
     { key: "psTtm", label: "PS(TTM)", fmt: (r) => fmtRatio(r.psTtm) },
   ];
 
+  if (data?.issuerReports?.length && !data.quarters.length && !loading && !error) {
+    return (
+      <section className="min-w-0 rounded-md border border-fs-border">
+        <IssuerStatements key={symbol} reports={data.issuerReports} />
+      </section>
+    );
+  }
+
   return (
     <section className="rounded-md border border-fs-border">
       <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 border-b border-fs-border bg-fs-bg/95 px-3 py-2 backdrop-blur-sm">
@@ -691,6 +702,7 @@ export function StockFundamentalsPanel({ symbol }: { symbol: string }) {
                 yoyLag={yoyLag}
                 visibleRange={[rangeStart, rangeEnd]}
               />
+              {data.issuerReports?.length ? <IssuerStatements key={symbol} reports={data.issuerReports} /> : null}
             </>
           ) : null}
 

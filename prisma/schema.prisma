@@ -2222,3 +2222,38 @@ model ResearchMcpCall {
   @@map("research_mcp_call")
   @@schema("public")
 }
+
+/// Consolidated reports preserved at the issuer, currency and accession level.
+model IssuerFinancialReport {
+  cik         BigInt
+  frequency   String   @db.VarChar(2)
+  periodStart DateTime @map("period_start") @db.Date
+  periodEnd   DateTime @map("period_end") @db.Date
+  accession   String   @db.VarChar(20)
+  filedAt     DateTime @map("filed_at") @db.Date
+  form        String   @db.VarChar(8)
+  currency    String   @db.Char(3)
+  taxonomy    String   @db.VarChar(12)
+  fields      Json
+
+  @@id([cik, frequency, periodStart, periodEnd, accession])
+  @@index([cik, frequency, periodEnd(sort: Desc), filedAt(sort: Desc)], map: "issuer_financial_report_latest_idx")
+  @@map("issuer_financial_report")
+  @@schema("mds")
+}
+
+/// Durable retry state for recently discovered SEC filings in the issuer report feed.
+model IssuerFinancialRefresh {
+  cik           BigInt
+  accession     String    @db.VarChar(20)
+  form          String    @db.VarChar(8)
+  filedAt       DateTime  @map("filed_at") @db.Date
+  nextAttemptAt DateTime? @map("next_attempt_at")
+  attempts      Int       @default(0)
+  result        String?   @db.VarChar(20)
+
+  @@id([cik, accession])
+  @@index([nextAttemptAt, filedAt], map: "issuer_financial_refresh_next_idx")
+  @@map("issuer_financial_refresh")
+  @@schema("mds")
+}
