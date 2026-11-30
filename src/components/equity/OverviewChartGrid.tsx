@@ -5,22 +5,26 @@ import { useTr } from "@/i18n/TextProvider";
 import { formatRatio } from "@/lib/equity/formatFundamentalsDisplay";
 import type { OverviewDimensions } from "@/lib/equity/overviewDimensions";
 import type { ValuationHistory } from "@/lib/equity/valuationHistory";
+import type { IssuerValuationBasis } from "@/lib/equity/issuerValuationHistory";
 import { DimensionChartView, ValuationBandChart, type ValuationBandPoint } from "./StockFundamentalCharts";
 
 const DIMENSION_MARKS = ["①", "②", "③", "④", "⑤", "⑥", "⑦"];
 
 export function OverviewChartGrid({
-  dimensions, currency, valuationMetric, valuationHistory, valuationPoints = [],
+  dimensions, currency, valuationMetric, valuationHistory, valuationPoints = [], issuerValuationBasis,
 }: {
   dimensions: OverviewDimensions | null;
   currency?: string;
   valuationMetric?: "pe" | "pffo";
   valuationHistory?: ValuationHistory | null;
   valuationPoints?: ValuationBandPoint[];
+  issuerValuationBasis?: IssuerValuationBasis;
 }) {
   const tr = useTr();
   const valuationLabel = valuationMetric === "pffo" ? "P/FFO" : "PE";
-  const valuationNote = currency ? undefined : valuationMetric === "pffo"
+  const valuationNote = issuerValuationBasis
+    ? tr("按已披露年报和交易日汇率换算。每份 ADS 对应 {shares} 股普通股。", { shares: issuerValuationBasis.sharesPerAds })
+    : currency ? undefined : valuationMetric === "pffo"
     ? tr("P/FFO = 股价 / TTM 每股 FFO（近似）；REIT 折旧大，PE 失真。财报按季末 + 40 天视为可得，避免前视")
     : tr("PE = 股价 / TTM EPS，PB = 股价 / 每股净资产；财报按季末 + 40 天视为可得，避免前视");
   return (
@@ -53,14 +57,14 @@ export function OverviewChartGrid({
           }
         />
         {/* 按区间过滤后的点数判断：区间落在股价窗口之外时显示占位，而不是空图 */}
-        {valuationPoints.length >= 8 ? (
+        {valuationPoints.filter(point => point.pe != null || point.pb != null).length >= 8 ? (
           <ValuationBandChart
             points={valuationPoints}
-            primaryName={`${valuationLabel} (TTM)`}
+            primaryName={issuerValuationBasis ? tr("PE（年报）") : `${valuationLabel} (TTM)`}
           />
         ) : (
           <div className="flex h-40 items-center justify-center p-3 text-center text-sm text-fs-muted">
-            {currency ? tr("估值需要核对财报币种、上市证券的每股口径和可用的价格历史。") : tr("历史不足")}
+            {currency && !issuerValuationBasis ? tr("估值需要核对财报币种、上市证券的每股口径和可用的价格历史。") : tr("历史不足")}
           </div>
         )}
       </div>

@@ -9,6 +9,7 @@ import { loadStockContext } from "@/lib/equity/stockDetail";
 import { computeTtm, computeValuation } from "@/lib/equity/ttm";
 import { computeValuationHistory } from "@/lib/equity/valuationHistory";
 import { chooseOverviewProfile, computeFfoPerShareTtm } from "@/lib/equity/overviewDimensions";
+import { readAuditedIssuerValuation } from "@/lib/equity/issuerValuationHistory";
 
 type Ctx = { params: Promise<{ symbol: string }> };
 
@@ -65,8 +66,17 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       );
     }
 
+    const issuerValuation = !rows.length && issuerReports.length ? await readAuditedIssuerValuation(stock.symbol, stock.cik) : null;
+    if (issuerValuation) {
+      valuationHistory = issuerValuation.history;
+      price = issuerValuation.price;
+    }
     const latest = rows.length ? rows[rows.length - 1]! : null;
     const valuation = computeValuation(ttm, latest, price, stock.marketCap);
+    if (issuerValuation) {
+      valuation.peTtm = issuerValuation.history.peCurrent;
+      valuation.pb = issuerValuation.history.pbCurrent;
+    }
 
     const peerMedians = await aggregatePeerQuarterMedians(
       stock.peerSymbols.filter((s) => s !== stock.symbol),
@@ -82,6 +92,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       valuation,
       valuationHistory,
       valuationMetric,
+      issuerValuationBasis: issuerValuation?.basis ?? null,
       profile,
       industry: stock.industry
         ? { nameEn: stock.industry.nameEn, medians: peerMedians }

@@ -50,6 +50,7 @@ export type DimensionChart = {
 export type OverviewQuarter = QuarterFundamentalRow & {
   /** Actual filing period start, when available. */
   periodStart?: string;
+  taxonomy?: "us-gaap" | "ifrs-full";
   revenueYoY?: number | null;
   epsYoY?: number | null;
   grossMargin?: number | null;
@@ -82,6 +83,27 @@ const DAY_MS = 86_400_000;
 
 function days(a: string, b: string): number {
   return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
+}
+
+/** Exact issuer timelines can skip years or quarters; require a unique same-period comparison. */
+export function findComparableIssuerPeriod(
+  rows: readonly { fiscalDate: string; periodStart?: string }[],
+  i: number,
+): number | null {
+  const current = rows[i]!;
+  if (!current.periodStart) return null;
+  let match: number | null = null;
+  for (let index = i - 1; index >= 0; index--) {
+    const previous = rows[index]!;
+    const endGap = days(previous.fiscalDate, current.fiscalDate);
+    if (endGap > 400) break;
+    if (endGap < 330 || !previous.periodStart) continue;
+    const startGap = days(previous.periodStart, current.periodStart);
+    if (startGap < 330 || startGap > 400) continue;
+    if (match != null) return null;
+    match = index;
+  }
+  return match;
 }
 
 function div(num: number | null | undefined, den: number | null | undefined): number | null {
@@ -124,22 +146,7 @@ class QuarterSeries {
 
   /** Prefer the actual disclosed dates when they are available. */
   yearAgo(i: number): number | null {
-    const current = this.rows[i]!;
-    const start = current.periodStart;
-    if (start) {
-      let match = null;
-      for (let index = i - 1; index >= 0; index--) {
-        const previous = this.rows[index]!;
-        const endGap = days(previous.fiscalDate, current.fiscalDate);
-        if (endGap > 400) break;
-        if (endGap < 330 || !previous.periodStart) continue;
-        const startGap = days(previous.periodStart, start);
-        if (startGap < 330 || startGap > 400) continue;
-        if (match != null) return null;
-        match = index;
-      }
-      return match;
-    }
+    if (this.rows[i]!.periodStart) return findComparableIssuerPeriod(this.rows, i);
     const lag = this.frequency === "FY" ? 1 : this.frequency === "H" ? 2 : 4;
     if (i < lag) return null;
     const d = days(this.rows[i - lag]!.fiscalDate, this.rows[i]!.fiscalDate);
@@ -226,19 +233,25 @@ function operatingIncome(s: QuarterSeries, q: OverviewQuarter): number | null {
  */
 function totalDebt(s: QuarterSeries, q: OverviewQuarter): number | null {
   if (q.longTermDebt == null) return null;
-  return q.longTermDebt + (s.line(q, "currentDebt") ?? 0) + (s.line(q, "shortTermBorrowings") ?? 0);
+  const current = s.line(q, "currentDebt");
+  const short = s.line(q, "shortTermBorrowings");
+  if (q.periodStart && (current == null || (q.taxonomy !== "ifrs-full" && short == null))) return null;
+  // IFRS CurrentBorrowings is the current borrowing subtotal.
+  return q.longTermDebt + (current ?? 0) + (q.taxonomy === "ifrs-full" ? 0 : short ?? 0);
 }
 
 /** 净负债 = 有息负债 − 现金 − 短期投资（为负即净现金） */
 function netDebt(s: QuarterSeries, q: OverviewQuarter): number | null {
   const debt = totalDebt(s, q);
-  if (debt == null) return null;
-  return debt - (q.cash ?? 0) - (s.line(q, "shortTermInvestments") ?? 0);
+  const shortTermInvestments = s.line(q, "shortTermInvestments");
+  if (debt == null || (q.periodStart && (q.cash == null || shortTermInvestments == null))) return null;
+  return debt - (q.cash ?? 0) - (shortTermInvestments ?? 0);
 }
 
 /** 股东回报 = 分红 + 回购（XBRL 符号不统一，一律取绝对值） */
 function shareholderReturn(q: OverviewQuarter): number | null {
   if (q.dividendsPaid == null && q.buybackPaid == null) return null;
+  if (q.periodStart && (q.dividendsPaid == null || q.buybackPaid == null)) return null;
   return Math.abs(q.dividendsPaid ?? 0) + Math.abs(q.buybackPaid ?? 0);
 }
 
@@ -442,6 +455,10 @@ function generalCashflow(s: QuarterSeries): DimensionChart {
         data: s.map((q) => (q.ocf != null && q.capex != null ? q.ocf - Math.abs(q.capex) : null)),
       },
       { name: "分红 + 回购", type: "bar", axis: 0, unit: "money", color: C.purple, data: s.map(shareholderReturn) },
+      { name: "分红", type: "bar", axis: 0, unit: "money", color: C.cyan,
+        data: s.map((q) => q.periodStart && q.buybackPaid == null && q.dividendsPaid != null ? Math.abs(q.dividendsPaid) : null) },
+      { name: "回购", type: "bar", axis: 0, unit: "money", color: C.orange,
+        data: s.map((q) => q.periodStart && q.dividendsPaid == null && q.buybackPaid != null ? Math.abs(q.buybackPaid) : null) },
       {
         name: "回报覆盖率 (TTM)",
         type: "line",
