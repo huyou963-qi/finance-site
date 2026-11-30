@@ -42,6 +42,13 @@ type Filing = {
 };
 const flowFields = new Set<Field>(["revenue","netIncome","profitLoss","ocf","capex","grossProfit","operatingIncome","investingCashFlow","financingCashFlow"]);
 const currencies = new Set(Intl.supportedValuesOf("currency"));
+
+// The audited CNY primary statements and the USD convenience columns are tagged
+// in the same filing. This rule is scoped to that verified issuer and accession.
+// https://www.sec.gov/Archives/edgar/data/1577552/000119312526231755/baba-20260331.htm
+const REPORTING_CURRENCY_BY_FILING: Readonly<Record<string, string>> = {
+  "1577552|0001193125-26-231755": "CNY",
+};
 const date = /^\d{4}-\d{2}-\d{2}$/;
 const accession = /^\d{10}-\d{2}-\d{6}$/;
 const money = (unit: string) => currencies.has(unit) && unit !== "XXX" && unit !== "XTS";
@@ -80,7 +87,9 @@ export function extractIssuerReports(
         for (const [currency, points] of Object.entries(facts?.facts?.[taxonomy]?.[tag]?.units ?? {})) {
           if (!money(currency)) continue;
           for (const p of points) {
-            if (!isReportForm(p.form, Boolean(opts.allowDomesticAnnual)) || !accession.test(p.accn) || !Number.isFinite(p.val) ||
+            const confirmedCurrency = REPORTING_CURRENCY_BY_FILING[cik + "|" + p.accn];
+            if ((confirmedCurrency && confirmedCurrency !== currency) ||
+              !isReportForm(p.form, Boolean(opts.allowDomesticAnnual)) || !accession.test(p.accn) || !Number.isFinite(p.val) ||
               !date.test(p.end) || !date.test(p.filed) || p.end > p.filed || p.filed > opts.asOf) continue;
             const isFlow = flowFields.has(field);
             if (isFlow ? !p.start || !date.test(p.start) || !frequency(p.form, p.start, p.end) : Boolean(p.start)) continue;

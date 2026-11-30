@@ -38,8 +38,11 @@ async function prepare() {
     if (line.replace(/^\uFEFF/, "") === "symbol,cik") continue;
     const [symbol, rawCik] = line.split(",") as [string,string];
     const cik = Number(rawCik), security = listed.get(symbol), identifiers = memberships.get(symbol);
-    if (!security || security.type === "ETF" || (!isCommonEquityName(security.name) &&
-      !/\b(?:American depository|American depositary|ADSs?)\b/i.test(security.name))) { count("listingExcludedCodes"); continue; }
+    const depositary = security && /\bAmerican (?:depository|depositary) (?:shares?|receipts?)\b/i.test(security.name)
+      && !/\b(?:warrants?|rights?|preferred|notes?|debentures?)\b/i.test(security.name);
+    if (!security || security.type === "ETF" || (!isCommonEquityName(security.name) && !depositary)) {
+      count("listingExcludedCodes"); continue;
+    }
     if (identifiers?.size !== 1 || !identifiers.has(cik)) { count("identityExcludedCodes"); continue; }
     const symbols = byCik.get(cik) ?? [];
     symbols.push(symbol); byCik.set(cik,symbols);

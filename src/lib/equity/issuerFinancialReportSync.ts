@@ -61,16 +61,20 @@ export async function syncIssuerFinancialReports(through?: string, days = 7) {
       const where = {cik_accession:{cik,accession:job.accession}};
       let reports = available.filter(row => row.accession === job.accession);
       let failed = downloadFailed;
-      if (!reports.length) {
+      const filed = job.filedAt.toISOString().slice(0,10);
+      const contemporary = (row: IssuerReport) => Date.parse(filed) - Date.parse(row.end) <= 215 * day;
+      if (!reports.some(contemporary)) {
         try {
-          reports = await fetchOriginalIssuerReports(Number(cik),{accession:job.accession,form:job.form,
-            filedAt:job.filedAt.toISOString().slice(0,10)});
+          const original = await fetchOriginalIssuerReports(Number(cik),{accession:job.accession,form:job.form,filedAt:filed});
+          const byPeriod = new Map(reports.map(row => [[row.frequency,row.start,row.end].join("|"),row]));
+          for (const row of original) byPeriod.set([row.frequency,row.start,row.end].join("|"),row);
+          reports = [...byPeriod.values()];
         } catch (error) {
           failed ||= !(error instanceof Error && error.message === "SEC HTTP 404");
         }
       }
-      if (reports.length) {
-        summary.newVersions += await writeIssuerReports(reports);
+      if (reports.length) summary.newVersions += await writeIssuerReports(reports);
+      if (reports.some(contemporary)) {
         await prisma.issuerFinancialRefresh.update({where,data:{result:"complete",nextAttemptAt:null}});
         summary.updatedFilings++;
         continue;
