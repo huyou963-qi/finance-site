@@ -131,10 +131,12 @@ const UNIT_VALUE_FORMAT: Record<DimensionUnit, (v: number) => string> = {
 export function DimensionChartView({
   periods,
   chart,
+  currency,
   height = 230,
 }: {
   periods: string[];
   chart: DimensionChart;
+  currency?: string;
   height?: number;
 }) {
   const option = useMemo(() => {
@@ -162,9 +164,11 @@ export function DimensionChartView({
         trigger: "axis" as const,
         confine: true,
         formatter: (raw: unknown) =>
-          fundamentalAxisTooltip(raw, (name, value) =>
-            UNIT_VALUE_FORMAT[unitByName.get(name) ?? "pct"](value),
-          ),
+          fundamentalAxisTooltip(raw, (name, value) => {
+            const unit = unitByName.get(name) ?? "pct";
+            const formatted = UNIT_VALUE_FORMAT[unit](value);
+            return currency && unit === "money" ? `${formatted} ${currency}` : formatted;
+          }),
       },
       grid: { left: 52, right: useRightAxis ? 52 : 16, top: 30, bottom: 24 },
       yAxis: ([0, 1] as const)
@@ -186,14 +190,15 @@ export function DimensionChartView({
         yAxisIndex: useRightAxis ? s.axis : 0,
         data: s.data,
         stack: s.stack,
-        showSymbol: false,
+        showSymbol: Boolean(currency) && s.type === "line",
+        symbolSize: 5,
         connectNulls: false,
         barMaxWidth: s.stack ? 22 : 14,
         itemStyle: { color: s.color },
         lineStyle: s.dashed ? { type: "dashed" as const } : undefined,
       })),
     };
-  }, [periods, chart]);
+  }, [periods, chart, currency]);
   const ref = useChart(option);
   return <div ref={ref} style={{ width: "100%", height }} />;
 }

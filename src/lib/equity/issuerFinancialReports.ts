@@ -4,6 +4,8 @@
  */
 import { enrichIssuerReportFacts } from "./issuerStatementFacts";
 import { withStatementDerived } from "./fundamentalRatios";
+import type { OverviewQuarter } from "./overviewDimensions";
+import { readStatementLines } from "./statementTemplate";
 
 export const FOREIGN_FORMS = new Set(["20-F","20-F/A","40-F","40-F/A","6-K","6-K/A","10-K","10-K/A"]);
 
@@ -50,6 +52,34 @@ export function deriveIssuerReportMetrics(fields: ReportFields) {
   });
   const margin = (amount?: number) => amount != null && revenue != null ? amount / revenue : null;
   return { fcf, netMargin, grossMargin: margin(fields.grossProfit), opMargin: margin(fields.operatingIncome) };
+}
+
+/** Adapt disclosed periods to the shared overview formulas, keeping missing headlines null. */
+export function issuerOverviewRow(
+  { start, end, fields }: Pick<IssuerReport, "start" | "end" | "fields">,
+  metrics = deriveIssuerReportMetrics(fields),
+): OverviewQuarter {
+  return {
+    period: end,
+    fiscalDate: end,
+    periodStart: start,
+    revenue: fields.revenue ?? null,
+    netIncome: fields.netIncome ?? null,
+    eps: fields.eps ?? null,
+    ocf: fields.ocf ?? null,
+    capex: fields.capex ?? null,
+    dividendsPaid: fields.dividendsPaid ?? null,
+    buybackPaid: fields.buybackPaid ?? null,
+    totalAssets: fields.totalAssets ?? null,
+    totalLiabilities: fields.totalLiabilities ?? null,
+    equity: fields.equity ?? null,
+    longTermDebt: fields.longTermDebt ?? null,
+    cash: fields.cash ?? null,
+    sharesOutstanding: fields.sharesOutstanding ?? null,
+    grossMargin: metrics.grossMargin,
+    opMargin: metrics.opMargin,
+    lines: readStatementLines(fields),
+  };
 }
 
 /**
