@@ -38,7 +38,7 @@ async function prepare() {
     if (line.replace(/^\uFEFF/, "") === "symbol,cik") continue;
     const [symbol, rawCik] = line.split(",") as [string,string];
     const cik = Number(rawCik), security = listed.get(symbol), identifiers = memberships.get(symbol);
-    const depositary = security && /\bAmerican (?:depository|depositary) (?:shares?|receipts?)\b/i.test(security.name)
+    const depositary = security && /(?:\bAmerican (?:depository|depositary) (?:shares?|receipts?)\b|\bADSs?\s*$)/i.test(security.name)
       && !/\b(?:warrants?|rights?|preferred|notes?|debentures?)\b/i.test(security.name);
     if (!security || security.type === "ETF" || (!isCommonEquityName(security.name) && !depositary)) {
       count("listingExcludedCodes"); continue;
