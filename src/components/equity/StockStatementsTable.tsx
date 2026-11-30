@@ -26,6 +26,7 @@ export type StatementPeriod = Partial<Record<HeadlineField, number | null>> & {
   period: string;
   fiscalDate: string;
   lines?: StatementLines;
+  source?: { url: string; form: string; start: string; filed: string; currency: string; taxonomy: string };
 };
 
 type Props = {
@@ -85,11 +86,16 @@ export function StockStatementsTable({ rows, valueMode, yoyLag, visibleRange }: 
   // 报表格式由本公司自己披露的科目判定；银行、保险等的利润表按行业习惯排序
   const profile = useMemo(() => detectStatementProfile(rows), [rows]);
 
+  const hasIssuerReports = rows.some(row => row.source);
+  const consolidatedProfitLabel = tr("合并净利润");
+  const catalog = useMemo(() => hasIssuerReports ? STATEMENT_LINES.flatMap(line => line.code === "netIncome"
+    ? [line, { ...line, code: "consolidatedProfitLoss", label: consolidatedProfitLabel, headline: undefined }]
+    : [line]) : STATEMENT_LINES, [hasIssuerReports, consolidatedProfitLabel]);
   const [lo, hi] = visibleRange ?? [0, rows.length - 1];
   const shown = useMemo(() => rows.slice(lo, hi + 1), [rows, lo, hi]);
 
   const visible = useMemo(() => {
-    const lines = orderStatementLines(STATEMENT_LINES, profile)
+    const lines = orderStatementLines(catalog, profile)
       .filter(l => l.statement === statement && shown.some(r => rawValue(r, l) != null));
     const groups: { group: string; lines: StatementLine[] }[] = [];
     for (const line of lines) {
@@ -98,11 +104,11 @@ export function StockStatementsTable({ rows, valueMode, yoyLag, visibleRange }: 
       else groups.push({ group: line.group, lines: [line] });
     }
     return groups;
-  }, [shown, statement, profile]);
+  }, [shown, statement, profile, catalog]);
 
   const counts = useMemo(() => Object.fromEntries(STATEMENTS.map(code => [code,
-    STATEMENT_LINES.filter(l => l.statement === code && shown.some(r => rawValue(r, l) != null)).length])) as Record<StatementCode, number>,
-  [shown]);
+    catalog.filter(l => l.statement === code && shown.some(r => rawValue(r, l) != null)).length])) as Record<StatementCode, number>,
+  [shown, catalog]);
 
   // 列：最新在左
   const order = useMemo(() => shown.map((_, k) => lo + k).reverse(), [shown, lo]);
@@ -141,7 +147,17 @@ export function StockStatementsTable({ rows, valueMode, yoyLag, visibleRange }: 
                 <th className="sticky left-0 z-10 bg-fs-bg px-2 py-1.5 sm:px-3">{tr("科目")}</th>
                 {order.map(i => (
                   <th key={rows[i]!.period} className="whitespace-nowrap px-2 py-1.5 text-right font-normal sm:px-3" title={tr("截止 {fiscalDate}", { fiscalDate: rows[i]!.fiscalDate })}>
-                    {rows[i]!.period}
+                    {rows[i]!.source ? (
+                      <span className="flex flex-col gap-0.5">
+                        <a href={rows[i]!.source!.url} target="_blank" rel="noreferrer" className="text-fs-accent-text underline"
+                          title={tr("{form} · {start} 至 {fiscalDate} · 申报 {filed}", {
+                            form: rows[i]!.source!.form, start: rows[i]!.source!.start, fiscalDate: rows[i]!.fiscalDate, filed: rows[i]!.source!.filed,
+                          })}>
+                          {rows[i]!.period}
+                        </a>
+                        <span>{rows[i]!.source!.currency} · {rows[i]!.source!.taxonomy}</span>
+                      </span>
+                    ) : rows[i]!.period}
                   </th>
                 ))}
               </tr>

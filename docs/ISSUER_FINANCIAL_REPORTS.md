@@ -1,0 +1,26 @@
+# 外国发行人及仅披露年报的美股财报
+
+个股基本面通过原有查询读取 `mds.issuer_financial_report`。SEC Company Facts 提供标准化 US-GAAP 和 IFRS 事实。按发行人 CIK 存储，每份版本保存真实起止日、报告频率、申报日、accession、币种及准则。查询保留每个频率及期末的最新版本，旧版本可追溯。
+
+年度采用 20-F、40-F 或已核验仅年度披露的 10-K。6-K 按真实持续期识别三个月或六个月。只有同一申报、同一币种和相应财期同时提供利润表、资产负债表及经营现金流的结构化事实才导入。原文结构化回补只读取同 CIK、无分部维度、标准分类体系的唯一 XBRL instance。歧义币种、缺字段和非结构化附件留待人工确认。报表保留原币及原始申报链接，ADR 每股口径、倍数和行业加总留在独立的现有计算链路。
+
+## 历史回填
+
+准备输入包括最新 SEC companyfacts.zip、香港库中未有季度快照的 `symbol,cik` CSV，以及同一目录的 Nasdaq Trader 两份证券目录和 `sec-tickers.json`。开发机运行：
+
+```bash
+node --import tsx scripts/equity/prepare-issuer-reports.ts companyfacts.zip remaining.csv listing-directory issuer-reports.jsonl 2026-11-29
+```
+
+使用生成的审计文件检查范围与异常，给包计算 SHA-256。服务器在部署 migration 后按现有日批互斥锁导入候选小批，校验生产 CIK 再入库：
+
+```bash
+node --env-file=.env.local --import tsx scripts/equity/import-issuer-reports.ts issuer-reports.jsonl
+node --env-file=.env.local --import tsx scripts/equity/import-issuer-reports.ts issuer-reports.jsonl --apply
+```
+
+同一包重复导入应报告 `changed=0`。大归档留在开发机，CI 部署只运行迁移。常规日批从 SEC 日索引发现已登记发行人的相应表单，按 accession 持久化重试，优先读 Company Facts，并用申报原文的结构化 instance 兜底。有新来源时可单独复核此前未结构化的附件。
+
+个股接口可供后续 MCP 复用，输入为证券代码，回传财期、币种、标准化科目和 SEC 链接。本次沿用现有个股访问路径，MCP 查询的适配留待确定原币和频率的工具合同。
+
+[SEC EDGAR API](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)

@@ -1,5 +1,6 @@
 /** Daily end-of-day SEC ingest; no polling. See docs/US_EQUITY_DAILY_DISCLOSURES.md. */
 import { Client } from "pg";
+import { syncIssuerFinancialReports } from "../../src/lib/equity/issuerFinancialReportSync";
 import { prisma } from "../../src/lib/prisma";
 import { syncDailyDisclosures } from "../../src/lib/equity/dailyDisclosures";
 import { runRecordedDisclosureBatch } from "../../src/lib/equity/disclosureBatchRunner";
@@ -33,6 +34,11 @@ async function main() {
     const result = await runRecordedDisclosureBatch(options);
     console.log(JSON.stringify(result, null, 2));
     if (result.failed) process.exitCode = 1;
+    if (!options.symbols?.length) {
+      const issuerReports = await syncIssuerFinancialReports(options.through,options.days);
+      console.log(JSON.stringify({ issuerReports }));
+      if (issuerReports.failed) process.exitCode = 1;
+    }
   } finally {
     await lock.end();
   }

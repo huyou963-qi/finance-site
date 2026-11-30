@@ -20,12 +20,12 @@ export function disclosureDays(now = new Date(), days = 7, through?: string): st
 }
 
 export type SecDailyIndexEntry = { cik: string; accession: string; form: string; filedAt: string };
-export function parseSecDailyIndex(text: string): SecDailyIndexEntry[] {
+export function parseSecDailyIndex(text: string, forms: ReadonlySet<string> = DAILY_DISCLOSURE_FORMS): SecDailyIndexEntry[] {
   if (!/CIK\|Company Name\|Form Type\|Date Filed\|File\s*Name/i.test(text)) throw new Error("SEC 日索引格式异常");
   const entries: SecDailyIndexEntry[] = [];
   for (const line of text.split(/\r?\n/)) {
     const [cik, , form, rawDate, filename] = line.split("|");
-    if (!DAILY_DISCLOSURE_FORMS.has(form)) continue;
+    if (!forms.has(form)) continue;
     const filedAt = /^\d{8}$/.test(rawDate) ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}` : rawDate;
     const accession = filename?.match(/\/(\d{10}-\d{2}-\d{6})\.txt$/)?.[1];
     if (!/^\d{1,10}$/.test(cik) || !/^\d{4}-\d{2}-\d{2}$/.test(filedAt) || !accession) {

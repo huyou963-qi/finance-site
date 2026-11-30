@@ -104,10 +104,10 @@ export async function discoverSecFilings(cik: string, since: string, history = f
 }
 
 /** Daily discovery is one shared index request per date, never one request per security. */
-export async function fetchSecDailyIndex(day: string) {
+export async function fetchSecDailyIndex(day: string, forms?: ReadonlySet<string>) {
   const quarter = Math.ceil(Number(day.slice(5, 7)) / 3);
   const url = `https://www.sec.gov/Archives/edgar/daily-index/${day.slice(0, 4)}/QTR${quarter}/master.${day.replace(/-/g, "")}.idx`;
-  return parseSecDailyIndex(await fetchSecText(url, 60_000));
+  return parseSecDailyIndex(await fetchSecText(url, 60_000), forms);
 }
 
 export type SecReleaseAttachment = { filename: string; url: string; text: string };
