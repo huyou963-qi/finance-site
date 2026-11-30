@@ -2,12 +2,12 @@
  * 基本面概览「七个维度」图表规格（纯函数，读时计算，不落库）。
  *
  * 维度：① 增长 ② 盈利能力 ③ 利润质量 ④ 现金流 ⑤ 资产负债 ⑥ 运营效率 ⑦ 估值。
- * ①–⑥ 由本模块按季度报表生成；⑦ 估值是日频时间轴，仍由 valuationHistory 计算。
+ * ①–⑥ 由本模块按财报披露频率生成；⑦ 估值是日频时间轴，仍由 valuationHistory 计算。
  * 银行 / 保险 / 券商 / REIT 按 detectStatementProfile 判定的披露格式换成行业指标，
  * 只用公司财报里实际披露的科目；不良率、资本充足率、出租率等监管或经营口径不在财报里，不做推算。
  *
  * 口径：
- * - TTM = 连续 4 季求和，4 季跨度须 240–300 天，否则视为断档留空；
+ * - TTM = 连续 4 季或 2 个半年求和，年度直接使用完整财年；
  * - 期间平均余额 = 本季末与 4 季前季末两点均值（与 fundamentalRatios 一致）；
  * - 同比 = 与约一年前（330–400 天）的季度相比，季度断档时留空。
  */
@@ -48,6 +48,8 @@ export type DimensionChart = {
 };
 
 export type OverviewQuarter = QuarterFundamentalRow & {
+  /** Actual filing period start, when available. */
+  periodStart?: string;
   revenueYoY?: number | null;
   epsYoY?: number | null;
   grossMargin?: number | null;
@@ -55,8 +57,8 @@ export type OverviewQuarter = QuarterFundamentalRow & {
   lines?: StatementLines;
 };
 
-/** Q = 逐季（TTM 为滚动 4 季）；FY = 逐财年（每行即全年，同比取上一行） */
-export type OverviewFrequency = "Q" | "FY";
+/** Q/H = disclosed quarters/half-years; FY = full fiscal years. */
+export type OverviewFrequency = "Q" | "H" | "FY";
 
 export type OverviewDimensions = {
   profile: StatementProfile;
@@ -120,26 +122,46 @@ class QuarterSeries {
     return v != null && Number.isFinite(v) ? v : null;
   }
 
-  /** 约一年前的下标（季度 4 行前 / 财年 1 行前，且相隔 330–400 天），否则 null */
+  /** Prefer the actual disclosed dates when they are available. */
   yearAgo(i: number): number | null {
-    const lag = this.frequency === "FY" ? 1 : 4;
+    const current = this.rows[i]!;
+    const start = current.periodStart;
+    if (start) {
+      let match = null;
+      for (let index = i - 1; index >= 0; index--) {
+        const previous = this.rows[index]!;
+        const endGap = days(previous.fiscalDate, current.fiscalDate);
+        if (endGap > 400) break;
+        if (endGap < 330 || !previous.periodStart) continue;
+        const startGap = days(previous.periodStart, start);
+        if (startGap < 330 || startGap > 400) continue;
+        if (match != null) return null;
+        match = index;
+      }
+      return match;
+    }
+    const lag = this.frequency === "FY" ? 1 : this.frequency === "H" ? 2 : 4;
     if (i < lag) return null;
     const d = days(this.rows[i - lag]!.fiscalDate, this.rows[i]!.fiscalDate);
     return d >= 330 && d <= 400 ? i - lag : null;
   }
 
-  /** 全年合计：季度为滚动 4 季，财年即本行 */
+  /** 全年合计：滚动 4 季或 2 个半年，财年即本行 */
   ttm(i: number, sel: Sel): number | null {
     if (this.frequency === "FY") {
       const v = sel(this.rows[i]!);
       return v != null && Number.isFinite(v) ? v : null;
     }
-    if (i < 3) return null;
-    const span = days(this.rows[i - 3]!.fiscalDate, this.rows[i]!.fiscalDate);
-    if (span < 240 || span > 300) return null;
+    const size = this.frequency === "H" ? 2 : 4;
+    if (i < size - 1) return null;
+    const first = i - size + 1;
+    const span = days(this.rows[first]!.fiscalDate, this.rows[i]!.fiscalDate);
+    if (this.frequency === "H" ? span < 150 || span > 210 : span < 240 || span > 300) return null;
     let acc = 0;
-    for (let k = i - 3; k <= i; k++) {
-      const v = sel(this.rows[k]!);
+    for (let k = first; k <= i; k++) {
+      const row = this.rows[k]!;
+      if (k > first && row.periodStart && days(this.rows[k - 1]!.fiscalDate, row.periodStart) !== 1) return null;
+      const v = sel(row);
       if (v == null || !Number.isFinite(v)) return null;
       acc += v;
     }
@@ -517,7 +539,7 @@ function generalEfficiency(s: QuarterSeries): DimensionChart {
   const dio = daysOf((q) => s.line(q, "inventory"), cogs);
   const dpo = daysOf((q) => s.line(q, "accountsPayable"), cogs);
   /** 从未披露存货的公司（软件、服务）存货天数按 0 计入现金转换周期 */
-  const noInventory = s.rows.every((q) => s.line(q, "inventory") == null);
+  const noInventory = s.rows.every((q) => !q.periodStart && s.line(q, "inventory") == null);
   const ccc = s.rows.map((_q, i) => {
     const a = dso[i];
     const b = noInventory ? 0 : dio[i];
@@ -1112,7 +1134,11 @@ export function chartHasData(chart: DimensionChart): boolean {
 
 /** 年度视图下文案去掉 TTM / 单季字样（每行本身就是全年） */
 function annualLabel(text: string): string {
-  return text.replace(/ \(TTM\)/g, "").replace(/TTM ?/g, "全年").replace(/单季/g, "年度");
+  return text.replace(/ \(TTM\)/g, "").replace(/TTM ?/g, "全年").replace(/单季/g, "年度").replace(/上年同季/g, "上一财年");
+}
+
+function semiannualLabel(text: string): string {
+  return text.replace(/单季/g, "半年度").replace(/上年同季/g, "上年同期");
 }
 
 export function buildOverviewDimensions(
@@ -1125,10 +1151,11 @@ export function buildOverviewDimensions(
     // 整条为空的系列不进图例，避免出现点不亮的条目
     const series = chart.series.filter((ser) => ser.data.some((v) => v != null));
     if (frequency === "Q") return { ...chart, series };
+    const label = frequency === "H" ? semiannualLabel : annualLabel;
     return {
       ...chart,
-      note: chart.note ? annualLabel(chart.note) : chart.note,
-      series: series.map((ser) => ({ ...ser, name: annualLabel(ser.name) })),
+      note: chart.note ? label(chart.note) : chart.note,
+      series: series.map((ser) => ({ ...ser, name: label(ser.name) })),
     };
   });
   return { profile, frequency, periods: s.rows.map((q) => q.period), charts };

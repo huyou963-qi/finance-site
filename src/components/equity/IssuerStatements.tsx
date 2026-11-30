@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTr } from "@/i18n/TextProvider";
 import type { DisplayIssuerReport } from "@/lib/equity/issuerFinancialReportStore";
-import type { ReportFrequency } from "@/lib/equity/issuerFinancialReports";
+import { issuerOverviewRow, type ReportFrequency } from "@/lib/equity/issuerFinancialReports";
 import { formatCompactMoney, formatPct } from "@/lib/equity/formatFundamentalsDisplay";
-import { readStatementLines } from "@/lib/equity/statementTemplate";
+import { buildOverviewDimensions, chooseOverviewProfile, sliceOverviewDimensions } from "@/lib/equity/overviewDimensions";
+import { readStatementLines, STATEMENT_PROFILE_NAMES } from "@/lib/equity/statementTemplate";
 import { StockStatementsTable, type StatementPeriod } from "./StockStatementsTable";
+import { OverviewChartGrid, OverviewPeriodRange } from "./OverviewChartGrid";
 
 const frequencies: ReportFrequency[] = ["FY","H","Q"];
 
@@ -16,7 +18,9 @@ export function IssuerStatements({ reports, mode = "statements" }: { reports: Di
   const available = frequencies.filter(frequency => reports.some(report => report.frequency === frequency));
   const [selected, setSelected] = useState<ReportFrequency>("FY");
   const frequency = available.includes(selected) ? selected : available[0];
-  const selectedReports = reports.filter(report => report.frequency === frequency);
+  const selectedReports = useMemo(() => reports.filter(report => report.frequency === frequency), [reports, frequency]);
+  const [overviewCurrency, setOverviewCurrency] = useState<string>();
+  const [overviewRanges, setOverviewRanges] = useState<Record<string, [number, number]>>({});
   const rows: StatementPeriod[] = selectedReports.map(report => ({
     ...report.fields, ...report.metrics, period: report.end, fiscalDate: report.end,
     lines: readStatementLines({ ...report.fields, netIncomeIncludingNci: report.fields.profitLoss }),
@@ -39,7 +43,9 @@ export function IssuerStatements({ reports, mode = "statements" }: { reports: Di
         </div>
       </div>
       <p className="text-xs text-fs-muted">{tr("金额采用各期财报币种。点击期末日期可查看 SEC 原始申报。")}</p>
-      {mode === "overview" ? <IssuerOverview reports={selectedReports} /> : <>
+      {mode === "overview" ? <IssuerOverview reports={selectedReports} frequency={frequency!}
+        selectedCurrency={overviewCurrency} onCurrencyChange={setOverviewCurrency}
+        ranges={overviewRanges} onRangeChange={(key, range) => setOverviewRanges(previous => ({ ...previous, [key]: range }))} /> : <>
       <StockStatementsTable rows={rows} valueMode="value" yoyLag={1} visibleRange={[Math.max(0, rows.length - 24), rows.length - 1]} />
       {rows.length > 24 ? <details className="text-xs text-fs-muted">
         <summary className="cursor-pointer py-1">{tr("更早报告期")}</summary>
@@ -50,8 +56,30 @@ export function IssuerStatements({ reports, mode = "statements" }: { reports: Di
   );
 }
 
-function IssuerOverview({ reports }: { reports: DisplayIssuerReport[] }) {
+function IssuerOverview({ reports, frequency, selectedCurrency, onCurrencyChange, ranges, onRangeChange }: {
+  reports: DisplayIssuerReport[];
+  frequency: ReportFrequency;
+  selectedCurrency?: string;
+  onCurrencyChange: (currency: string) => void;
+  ranges: Record<string, [number, number]>;
+  onRangeChange: (key: string, range: [number, number]) => void;
+}) {
   const tr = useTr();
+  const currencies = [...new Set(reports.map(report => report.currency))];
+  const currency = selectedCurrency && currencies.includes(selectedCurrency) ? selectedCurrency : reports.at(-1)!.currency;
+  const rows = useMemo(() => reports.filter(report => report.currency === currency).map(report => issuerOverviewRow(report, report.metrics)), [reports, currency]);
+  const profile = chooseOverviewProfile(rows);
+  const rangeKey = `${frequency}:${currency}`;
+  const latestIndex = rows.length - 1;
+  const latestEnd = rows[latestIndex]!.fiscalDate;
+  const startDate = new Date(latestEnd);
+  startDate.setUTCFullYear(startDate.getUTCFullYear() - 5);
+  const defaultStart = rows.findIndex(row => Date.parse(row.fiscalDate) > startDate.getTime());
+  const [rangeStart, rangeEnd] = ranges[rangeKey] ?? [defaultStart, latestIndex];
+  const dimensions = useMemo(
+    () => sliceOverviewDimensions(buildOverviewDimensions(rows, profile, frequency), rangeStart, rangeEnd),
+    [rows, profile, frequency, rangeStart, rangeEnd],
+  );
   const latest = reports.at(-1)!;
   const periods = reports.slice(-8).reverse();
   const items = [
@@ -81,6 +109,23 @@ function IssuerOverview({ reports }: { reports: DisplayIssuerReport[] }) {
           </div>
         ))}
       </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="flex items-center gap-1 text-fs-muted">
+          {tr("财报币种")}
+          {currencies.length > 1 ? (
+            <select aria-label={tr("财报币种")} className="rounded border border-fs-border bg-fs-bg px-1.5 py-1 text-fs-text"
+              value={currency} onChange={event => onCurrencyChange(event.target.value)}>
+              {currencies.map(code => <option key={code}>{code}</option>)}
+            </select>
+          ) : <span className="text-fs-text">{currency}</span>}
+        </div>
+        <OverviewPeriodRange periods={rows.map(row => row.period)} rangeStart={rangeStart} rangeEnd={rangeEnd}
+          onChange={(start, end) => onRangeChange(rangeKey, [start, end])} />
+      </div>
+      {profile !== "general" ? (
+        <p className="text-[11px] text-fs-muted">{tr("按「")}{tr(STATEMENT_PROFILE_NAMES[profile])}{tr("」披露格式选取指标；不良率、资本充足率、出租率等不在财报科目内，未展示。")}</p>
+      ) : null}
+      <OverviewChartGrid dimensions={dimensions} currency={currency} />
       {periods.length > 1 ? (
         <div className="overflow-x-auto rounded-md border border-fs-border">
           <table className="min-w-full text-sm">

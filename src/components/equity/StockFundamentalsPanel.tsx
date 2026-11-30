@@ -1,10 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  DimensionChartView,
-  ValuationBandChart,
   type FundamentalQuarterPoint,
   type RatioPoint,
   type ValuationBandPoint,
@@ -29,6 +27,7 @@ import { useTr } from "@/i18n/TextProvider";
 import { IssuerStatements } from "./IssuerStatements";
 import type { DisplayIssuerReport } from "@/lib/equity/issuerFinancialReportStore";
 import { StockManagementGuidance } from "./StockManagementGuidance";
+import { OverviewChartGrid, OverviewPeriodRange } from "./OverviewChartGrid";
 
 // ---------------------------------------------------------------------------
 // 类型（与 /api/equity/stocks/[symbol]/fundamentals、/peers 响应对齐）
@@ -135,8 +134,6 @@ const fmtEps = formatEps;
 const MAX_QUARTERS = 70;
 /** 默认展示近 5 年 */
 const DEFAULT_QUARTERS = 20;
-
-const DIMENSION_MARKS = ["①", "②", "③", "④", "⑤", "⑥", "⑦"];
 
 function signClass(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "text-fs-muted";
@@ -451,37 +448,8 @@ export function StockFundamentalsPanel({ symbol }: { symbol: string }) {
                 </button>
               ))}
             </div>
-            <select
-              aria-label={tr("起始报告期")}
-              value={rangeStart}
-              onChange={(e) => {
-                const row = periodRows[Number(e.target.value)]!;
-                setRange({ from: startBound(row), to: periodRows[rangeEnd]!.fiscalDate });
-              }}
-              className="rounded border border-fs-border bg-fs-bg px-1.5 py-1 text-xs text-fs-text tabular-nums"
-            >
-              {periodRows.map((r, i) => (
-                <option key={r.period} value={i} disabled={i > rangeEnd}>
-                  {r.period}
-                </option>
-              ))}
-            </select>
-            <span className="text-fs-muted">{tr("至")}</span>
-            <select
-              aria-label={tr("结束报告期")}
-              value={rangeEnd}
-              onChange={(e) => {
-                const row = periodRows[Number(e.target.value)]!;
-                setRange({ from: startBound(periodRows[rangeStart]!), to: row.fiscalDate });
-              }}
-              className="rounded border border-fs-border bg-fs-bg px-1.5 py-1 text-xs text-fs-text tabular-nums"
-            >
-              {periodRows.map((r, i) => (
-                <option key={r.period} value={i} disabled={i < rangeStart}>
-                  {r.period}
-                </option>
-              ))}
-            </select>
+            <OverviewPeriodRange periods={periodRows.map((row) => row.period)} rangeStart={rangeStart} rangeEnd={rangeEnd}
+              onChange={(start, end) => setRange({ from: startBound(periodRows[start]!), to: periodRows[end]!.fiscalDate })} />
           </div>
         ) : null}
       </div>
@@ -572,49 +540,8 @@ export function StockFundamentalsPanel({ symbol }: { symbol: string }) {
                 <p className="text-[11px] text-fs-muted">{tr("按「")}{tr(STATEMENT_PROFILE_NAMES[profile])}{tr("」披露格式选取指标；不良率、资本充足率、出租率等不在财报科目内，未展示。")}</p>
               ) : null}
 
-              <div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
-                {dimensions?.charts.map((chart) => (
-                  <div key={chart.id} className="min-w-0">
-                    <DimensionTitle mark={DIMENSION_MARKS[chart.index - 1]!} title={tr(chart.title)} note={chart.note} />
-                    {chart.series.length ? (
-                      <DimensionChartView periods={dimensions.periods} chart={chart} />
-                    ) : (
-                      <div className="flex h-40 items-center justify-center rounded-md border border-dashed border-fs-border text-xs text-fs-muted">{tr("该公司未披露所需科目")}</div>
-                    )}
-                  </div>
-                ))}
-
-                <div className="min-w-0 lg:col-span-2 2xl:col-span-3">
-                  <DimensionTitle
-                    mark={DIMENSION_MARKS[6]!}
-                    title={tr("估值（约 5 年）")}
-                    note={
-                      data.valuationMetric === "pffo"
-                        ? tr("P/FFO = 股价 / TTM 每股 FFO（近似）；REIT 折旧大，PE 失真。财报按季末 + 40 天视为可得，避免前视")
-                        : tr("PE = 股价 / TTM EPS，PB = 股价 / 每股净资产；财报按季末 + 40 天视为可得，避免前视")
-                    }
-                    extra={
-                      data.valuationHistory?.pePercentile != null ? (
-                        <>{tr("当前")}{" "}{valuationLabel} {fmtRatio(data.valuationHistory.peCurrent)} {tr("· 分位")}{" "}
-                          {(data.valuationHistory.pePercentile * 100).toFixed(0)}%
-                          {data.valuationHistory.pbPercentile != null
-                            ? tr(" · PB 分位 {v0}%", { v0: (data.valuationHistory.pbPercentile * 100).toFixed(0) })
-                            : ""}
-                        </>
-                      ) : null
-                    }
-                  />
-                  {/* 按区间过滤后的点数判断：区间落在股价窗口之外时显示占位，而不是空图 */}
-                  {valuationPoints.length >= 8 ? (
-                    <ValuationBandChart
-                      points={valuationPoints}
-                      primaryName={`${valuationLabel} (TTM)`}
-                    />
-                  ) : (
-                    <div className="flex h-40 items-center justify-center text-sm text-fs-muted">{tr("历史不足")}</div>
-                  )}
-                </div>
-              </div>
+              <OverviewChartGrid dimensions={dimensions} valuationMetric={data.valuationMetric}
+                valuationHistory={data.valuationHistory} valuationPoints={valuationPoints} />
 
               {data.industry && data.industry.medians.sampleCount >= 3 ? (
                 <div className="overflow-x-auto rounded-md border border-fs-border/60">
@@ -786,35 +713,5 @@ export function StockFundamentalsPanel({ symbol }: { symbol: string }) {
         </div>
       )}
     </section>
-  );
-}
-
-/** 维度图标题：编号 + 名称；口径说明点开查看（手机无 hover，用 details 而非 title） */
-function DimensionTitle({
-  mark,
-  title,
-  note,
-  extra,
-}: {
-  mark: string;
-  title: string;
-  note?: string;
-  extra?: ReactNode;
-}) {
-  const tr = useTr();
-  return (
-    <details className="group px-1 pb-1">
-      <summary className="flex cursor-pointer list-none flex-wrap items-baseline justify-between gap-x-2 [&::-webkit-details-marker]:hidden">
-        <span className="text-xs text-fs-muted">
-          <span className="mr-1 text-fs-text">{mark}</span>
-          {tr(title)}
-          {note ? (
-            <span className="ml-1.5 text-[10px] text-fs-muted/70 group-open:text-fs-accent-text">{tr("口径")}</span>
-          ) : null}
-        </span>
-        {extra ? <span className="text-[11px] text-fs-muted">{extra}</span> : null}
-      </summary>
-      {note ? <p className="mt-1 text-[11px] leading-relaxed text-fs-muted">{note}</p> : null}
-    </details>
   );
 }
