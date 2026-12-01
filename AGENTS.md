@@ -195,6 +195,8 @@ npm run db:studio        # Prisma Studio
 
 「中国国家统计局人口」：`data:seed-nbs-population` → `data:sync-nbs-population` / `data:verify-nbs-population -- --db`；年末总人口/男女性/城乡村存量，出生率/死亡率/自然增长率，0–14/15–64/65+ 与抚养比，平均预期寿命；国家数据年度 UUID 接口，发布包 `cn.nbs.population`（168h probe）。官方连续公开的是出生/死亡率而非绝对人数，不推算出生/死亡人口。
 
+「中国国家统计局主要产品产量」：`data:seed-nbs-product-output` → `data:sync-nbs-product-output` / `data:verify-nbs-product-output -- --db`；工业主要产品与能源主要产品**月度当期产量**、主要农产品**年度产量**；国家数据 UUID 接口。发布包 `cn.nbs.industrial-product-output`（对齐规模以上工业生产月报）、`cn.nbs.energy-product-output`（能源生产情况）、`cn.nbs.agriculture-product-output`（年频 168h probe）。国家数据无连续月度农产品实物产量；不入库同比副本、不推算环比。
+
 「中国宏观经济 Overview」：两套四图模板覆盖 GDP 量价与需求贡献、PMI 新订单、工业/社零/固投、固投三大领域、两本账广义财政支出、CPI/PPI 与进出口；基建累计同比扩展既有 `nbs-fai` 发布稿解析，文档 [docs/CN_ECONOMY_OVERVIEW_ANALYSIS.md](./docs/CN_ECONOMY_OVERVIEW_ANALYSIS.md)，Spec [docs/specs/cn-economy-overview.spec.md](./docs/specs/cn-economy-overview.spec.md)。
 
 「中国国家统计局固定资产投资」：`data:seed-nbs-fai` → `data:sync-nbs-fai` / `data:verify-nbs-fai -- --db`；月度累计同比及行业、资金、构成、注册类型分项，年度名义值/同比，月度发布稿总项季调环比；1 月免报，官方未发布的分项环比不推算。

@@ -188,6 +188,43 @@ export function parseNbsMonthlyEsData(
   return out;
 }
 
+/** Parse YYYYYY annual periods from an esData payload (obsDate = Jan 1 UTC). */
+export function parseNbsAnnualEsData(
+  payload: unknown,
+  ids: readonly string[],
+  opts?: NbsEsParseOpts,
+): Map<string, { obsDate: Date; value: number }[]> {
+  const response = payload as {
+    data?: Array<{ code?: unknown; values?: Array<{ _id?: unknown; value?: unknown }> }>;
+  };
+  const context = opts?.context ?? "国家数据";
+  if (!Array.isArray(response.data)) throw new Error(`${context}：响应缺少 data`);
+  const out = new Map(ids.map((id) => [id, [] as { obsDate: Date; value: number }[]]));
+  for (const period of response.data) {
+    const match = /^(\d{4})YY$/.exec(String(period.code ?? ""));
+    if (!match) continue;
+    const obsDate = new Date(Date.UTC(Number(match[1]), 0, 1));
+    for (const row of period.values ?? []) {
+      const id = typeof row._id === "string" ? row._id : "";
+      if (!out.has(id) || row.value == null || row.value === "") continue;
+      const value = typeof row.value === "number" ? row.value : Number(row.value);
+      const { min, max } = resolveBounds(id, opts);
+      if (!Number.isFinite(value) || value < min || value > max) {
+        throw new Error(`${context}：${period.code} 数值异常 ${String(row.value)}`);
+      }
+      out.get(id)!.push({ obsDate, value });
+    }
+  }
+  for (const [id, points] of out) {
+    const deduped = new Map(points.map((point) => [point.obsDate.getTime(), point]));
+    out.set(
+      id,
+      [...deduped.values()].sort((a, b) => a.obsDate.getTime() - b.obsDate.getTime()),
+    );
+  }
+  return out;
+}
+
 /** Parse YYYYQn SS periods from a quarterly esData payload. */
 export function parseNbsQuarterlyEsData(
   payload: unknown,

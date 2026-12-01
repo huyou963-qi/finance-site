@@ -36,6 +36,42 @@ function chinaPlacement(item: UnifiedCatalogItem): GlobalCatalogPlacement | null
     if (/(state_owned|private|collective|cooperative|joint_stock|foreign_hkmt)/.test(code)) return p("国民经济", "工业增加值：经济类型");
     return p("国民经济", "工业增加值：总项与门类");
   }
+  if (code.startsWith("nbs_cn_ipo_")) {
+    if (/_(iron_ore|phosphate_ore|crude_salt|sulfuric_acid|caustic_soda|soda_ash|ethylene|chemical_fertilizer|pesticide|primary_plastic|synthetic_rubber|detergent|pharma_api|tcm_patent|chemical_fiber|synthetic_fiber|tire|plastic_products)_/.test(code)) {
+      return p("国民经济", "工业产品产量：采矿与化工");
+    }
+    if (/_(feed|refined_edible_oil|sugar|fresh_chilled_meat|dairy|baijiu|beer|wine|soft_drinks|cigarettes)_/.test(code)) {
+      return p("国民经济", "工业产品产量：食品轻工");
+    }
+    if (/_(yarn|cloth|silk_fabric|machine_paper|newsprint)_/.test(code)) {
+      return p("国民经济", "工业产品产量：纺织造纸");
+    }
+    if (/_(cement|flat_glass|tempered_glass|laminated_glass|insulating_glass|pig_iron|crude_steel|steel_products|rebar|wire_rod|cold_rolled_sheet|wide_strip|welded_pipe|ferroalloy|alumina|ten_nonferrous|refined_copper|lead|zinc|primary_aluminum|aluminum_alloy|copper_products|aluminum_products)_/.test(code)) {
+      return p("国民经济", "工业产品产量：建材与冶金");
+    }
+    if (/_(automobile|sedan|suv|truck|locomotive|emu|civil_steel_ship|generator_set|ac_motor)_/.test(code)) {
+      return p("国民经济", "工业产品产量：交运设备");
+    }
+    if (/_(optical_cable|li_ion_battery|solar_cell|refrigerator|freezer|air_conditioner|washing_machine|computer|microcomputer|program_switch|base_station|fax|mobile_phone|color_tv|ic|optoelectronic|electrical_instrument|smart_watch|nev|smartphone)_/.test(code)) {
+      return p("国民经济", "工业产品产量：电子电器");
+    }
+    return p("国民经济", "工业产品产量：装备制造");
+  }
+  if (code.startsWith("nbs_cn_epo_")) {
+    if (/_(electricity|thermal_power|hydro_power|nuclear_power|wind_power|solar_power)_/.test(code)) {
+      return p("国民经济", "能源产量：电力");
+    }
+    if (/_(crude_oil_processed|gasoline|kerosene|diesel|fuel_oil|naphtha|lpg|petroleum_coke|bitumen)_/.test(code)) {
+      return p("国民经济", "能源产量：炼油产品");
+    }
+    return p("国民经济", "能源产量：一次能源");
+  }
+  if (code.startsWith("nbs_cn_apo_")) {
+    if (/_(meat|pork|beef|mutton|milk|eggs|aquatic)_/.test(code)) {
+      return p("国民经济", "农产品产量：畜牧水产");
+    }
+    return p("国民经济", "农产品产量：农作物");
+  }
   if (code.startsWith("nbs_cn_ie_")) return p("国民经济", "工业企业财务");
   if (code.startsWith("nbs_cn_caputil_")) return p("国民经济", "工业产能利用率");
   if (code.startsWith("nbs_cn_gdp_")) return p("国民经济", /支出|最终消费|资本形成|净出口/.test(label) ? "GDP：支出法" : "GDP：生产法与总项");

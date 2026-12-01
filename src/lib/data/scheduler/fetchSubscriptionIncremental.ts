@@ -403,6 +403,10 @@ export async function fetchSubscriptionIncremental(
         const { fetchNbsPopulationIncremental } = await import("./adapters/nbsPopulationAdapter");
         return fetchNbsPopulationIncremental(sub.instrument.metadata, sub.instrument.code, fetchStart);
       }
+      if (scrapeObj.provider === "nbs_product_output") {
+        const { fetchNbsProductOutputIncremental } = await import("./adapters/nbsProductOutputAdapter");
+        return fetchNbsProductOutputIncremental(sub.instrument.metadata, sub.instrument.code, fetchStart);
+      }
       if (scrapeObj.provider === "nbs_fai") {
         const { fetchNbsFaiIncremental } = await import("./adapters/nbsFaiAdapter");
         return fetchNbsFaiIncremental(sub.instrument.metadata, sub.instrument.code, fetchStart);

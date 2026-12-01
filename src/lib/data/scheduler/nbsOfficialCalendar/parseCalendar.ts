@@ -21,6 +21,8 @@ const PACKAGE_SCHEDULES: Record<
   "cn.nbs.cpi": { titles: ["居民消费价格指数月度报告"] },
   "cn.nbs.ppi": { titles: ["工业生产者价格指数月度报告"] },
   "cn.nbs.industrial-production": { titles: ["规模以上工业生产月度报告"] },
+  "cn.nbs.industrial-product-output": { titles: ["规模以上工业生产月度报告"] },
+  "cn.nbs.energy-product-output": { titles: ["能源生产情况"] },
   // 官方年历标题；业务口径对应规模以上工业企业利润/经济效益。
   "cn.nbs.industrial-enterprise-finance": { titles: ["工业经济效益月度报告"] },
   "cn.nbs.industrial-capacity-utilization": {

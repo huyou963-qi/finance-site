@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseNbsMonthlyEsData } from "./nbsDataApi";
+import { parseNbsAnnualEsData, parseNbsMonthlyEsData } from "./nbsDataApi";
 
 const PCT_ID = "pct-id";
 const AMT_ID = "amt-id";
@@ -62,4 +62,16 @@ test("shared min/max still works when boundsById is omitted", () => {
     () => parseNbsMonthlyEsData(payload, [PCT_ID], { min: 0, max: 40 }),
     /数值异常 50/,
   );
+});
+
+test("parseNbsAnnualEsData maps YYYYYY to Jan 1", () => {
+  const byId = parseNbsAnnualEsData(
+    { data: [{ code: "2024YY", values: [{ _id: AMT_ID, value: "70650" }] }] },
+    [AMT_ID],
+    { min: 0, max: 1e9 },
+  );
+  assert.deepEqual(byId.get(AMT_ID)?.[0], {
+    obsDate: new Date(Date.UTC(2024, 0, 1)),
+    value: 70650,
+  });
 });

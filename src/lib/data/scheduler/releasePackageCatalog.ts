@@ -805,6 +805,43 @@ export const RELEASE_PACKAGE_CATALOG: readonly ReleasePackageDef[] = [
     calendar: { countryCodes: ["CN"], keywords: ["china industrial production", "chinese industrial production"], excludeKeywords: ["pmi", "ppi"] },
     members: { instrumentCodePatterns: ["nbs_cn_industrial_*"] },
   }),
+  // 工业主要产品实物产量与工业增加值同属「规模以上工业生产」月报附件产品段；日历对齐该报告。
+  pkg("cn.nbs.industrial-product-output", "中国工业主要产品产量", {
+    labelEn: "China Major Industrial Product Output",
+    countryCode: "CN",
+    agencyId: "cn-nbs",
+    granularity: "MONTHLY",
+    sortOrder: 136,
+    calendar: {
+      countryCodes: ["CN"],
+      keywords: ["china industrial production", "chinese industrial production"],
+      excludeKeywords: ["pmi", "ppi", "profits"],
+    },
+    members: { instrumentCodePatterns: ["nbs_cn_ipo_*"] },
+  }),
+  pkg("cn.nbs.energy-product-output", "中国能源主要产品产量", {
+    labelEn: "China Major Energy Product Output",
+    countryCode: "CN",
+    agencyId: "cn-nbs",
+    granularity: "MONTHLY",
+    sortOrder: 136,
+    calendar: {
+      countryCodes: ["CN"],
+      keywords: ["china energy production", "chinese energy production"],
+      excludeKeywords: ["pmi", "cpi"],
+    },
+    members: { instrumentCodePatterns: ["nbs_cn_epo_*"] },
+  }),
+  // 国家数据农业产量为年频；无稳定 TE 预告，168h probe 捕获年报与修订。
+  probePkg("cn.nbs.agriculture-product-output", "中国主要农产品产量", {
+    labelEn: "China Major Agricultural Product Output",
+    countryCode: "CN",
+    agencyId: "cn-nbs",
+    granularity: "ANNUAL",
+    intervalHours: 168,
+    sortOrder: 136,
+    members: { instrumentCodePatterns: ["nbs_cn_apo_*"] },
+  }),
   pkg("cn.nbs.industrial-enterprise-finance", "中国规模以上工业企业利润与存货", {
     labelEn: "China Industrial Enterprise Profits and Inventories",
     countryCode: "CN",
