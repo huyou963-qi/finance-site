@@ -32,19 +32,18 @@ function parseGroup(
 ): Map<string, ObservationPoint[]> {
   const first = seriesGroup[0]!;
   const ids = seriesGroup.map((x) => x.indicatorId);
-  // 同组上下界取并集：财务组含 % 与亿元，产能组均为 [0,100]。
-  const min = Math.min(...seriesGroup.map((x) => x.min));
-  const max = Math.max(...seriesGroup.map((x) => x.max));
+  // 财务组同 cid 混有 % 与亿元：必须按指标各自上下界校验，不能取并集。
+  const boundsById = Object.fromEntries(
+    seriesGroup.map((item) => [item.indicatorId, { min: item.min, max: item.max }]),
+  );
   const byId =
     first.frequency === "quarterly"
       ? parseNbsQuarterlyEsData(payload, ids, {
-          min,
-          max,
+          boundsById,
           context: "国家数据工业产能利用率",
         })
       : parseNbsMonthlyEsData(payload, ids, {
-          min,
-          max,
+          boundsById,
           context: "国家数据工业企业财务",
         });
   const out = new Map<string, ObservationPoint[]>();

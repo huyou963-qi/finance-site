@@ -132,11 +132,30 @@ export async function nbsFetchEsData(request: NbsEsDataRequest): Promise<unknown
   return parseJsonResponse(response, context);
 }
 
+export type NbsParseBounds = { min?: number; max?: number };
+
+export type NbsEsParseOpts = NbsParseBounds & {
+  context?: string;
+  /** Per-indicator bounds override the shared min/max (needed when one payload mixes units). */
+  boundsById?: Readonly<Record<string, NbsParseBounds>>;
+};
+
+function resolveBounds(
+  id: string,
+  opts: NbsEsParseOpts | undefined,
+): { min: number; max: number } {
+  const perId = opts?.boundsById?.[id];
+  return {
+    min: perId?.min ?? opts?.min ?? Number.NEGATIVE_INFINITY,
+    max: perId?.max ?? opts?.max ?? Number.POSITIVE_INFINITY,
+  };
+}
+
 /** Parse YYYYMM MM periods from a standard esData payload into points by indicator id. */
 export function parseNbsMonthlyEsData(
   payload: unknown,
   ids: readonly string[],
-  opts?: { min?: number; max?: number; context?: string },
+  opts?: NbsEsParseOpts,
 ): Map<string, { obsDate: Date; value: number }[]> {
   const response = payload as {
     data?: Array<{ code?: unknown; values?: Array<{ _id?: unknown; value?: unknown }> }>;
@@ -144,8 +163,6 @@ export function parseNbsMonthlyEsData(
   const context = opts?.context ?? "国家数据";
   if (!Array.isArray(response.data)) throw new Error(`${context}：响应缺少 data`);
   const out = new Map(ids.map((id) => [id, [] as { obsDate: Date; value: number }[]]));
-  const min = opts?.min ?? Number.NEGATIVE_INFINITY;
-  const max = opts?.max ?? Number.POSITIVE_INFINITY;
   for (const period of response.data) {
     const match = /^(\d{4})(\d{2})MM$/.exec(String(period.code ?? ""));
     if (!match) continue;
@@ -154,6 +171,7 @@ export function parseNbsMonthlyEsData(
       const id = typeof row._id === "string" ? row._id : "";
       if (!out.has(id) || row.value == null || row.value === "") continue;
       const value = typeof row.value === "number" ? row.value : Number(row.value);
+      const { min, max } = resolveBounds(id, opts);
       if (!Number.isFinite(value) || value < min || value > max) {
         throw new Error(`${context}：${period.code} 数值异常 ${String(row.value)}`);
       }
@@ -174,7 +192,7 @@ export function parseNbsMonthlyEsData(
 export function parseNbsQuarterlyEsData(
   payload: unknown,
   ids: readonly string[],
-  opts?: { min?: number; max?: number; context?: string },
+  opts?: NbsEsParseOpts,
 ): Map<string, { obsDate: Date; value: number }[]> {
   const response = payload as {
     data?: Array<{ code?: unknown; values?: Array<{ _id?: unknown; value?: unknown }> }>;
@@ -182,8 +200,6 @@ export function parseNbsQuarterlyEsData(
   const context = opts?.context ?? "国家数据";
   if (!Array.isArray(response.data)) throw new Error(`${context}：响应缺少 data`);
   const out = new Map(ids.map((id) => [id, [] as { obsDate: Date; value: number }[]]));
-  const min = opts?.min ?? Number.NEGATIVE_INFINITY;
-  const max = opts?.max ?? Number.POSITIVE_INFINITY;
   for (const period of response.data) {
     const match = /^(\d{4})0([1-4])SS$/.exec(String(period.code ?? ""));
     if (!match) continue;
@@ -194,6 +210,7 @@ export function parseNbsQuarterlyEsData(
       const id = typeof row._id === "string" ? row._id : "";
       if (!out.has(id) || row.value == null || row.value === "") continue;
       const value = typeof row.value === "number" ? row.value : Number(row.value);
+      const { min, max } = resolveBounds(id, opts);
       if (!Number.isFinite(value) || value < min || value > max) {
         throw new Error(`${context}：${period.code} 数值异常 ${String(row.value)}`);
       }
