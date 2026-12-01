@@ -43,7 +43,7 @@ alwaysApply: false
 
 1. 在 `StatisticalAgency` / `DataSource` 登记机构与适配器
 2. 实现 `src/lib/data/scheduler/adapters/*`
-3. 在 `runSubscription.ts` 的 `switch(adapterKind)` 分支调用
+3. 在 `fetchIncrementalRegistry.ts` 注册分发（`REST_SCRAPE_PROVIDER_HANDLERS` / `BULK_SCRAPE_PROVIDER_HANDLERS` / source.id 表，或前缀表）；`fetchSubscriptionIncremental.ts` 只做 adapterKind 横切（限速、FRED composite/fast channel、overview 兜底），勿再堆 provider `if`
 4. `releaseRule` 用 `releaseRule.ts` 中的类型
 
 勿把 API Key 写入 `releaseRule` 或种子脚本。
