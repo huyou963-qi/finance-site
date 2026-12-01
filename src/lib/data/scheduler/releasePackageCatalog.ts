@@ -793,24 +793,25 @@ export const RELEASE_PACKAGE_CATALOG: readonly ReleasePackageDef[] = [
     },
     members: { instrumentCodePatterns: ["nbs_cn_realestate_*"] },
   }),
-  pkg("cn.mofcom.trade", "中国货物贸易", {
+  // 外贸/海关商品原先挂 TE「中国贸易差额」日历：空跑后会跳到下一次 TE 事件，
+  // 期间商务部已出数却不再探测。改 24h probe（同财政月报），不再依赖 TE。
+  probePkg("cn.mofcom.trade", "中国货物贸易", {
     labelEn: "China Merchandise Trade",
     countryCode: "CN",
     agencyId: "cn-mofcom",
     granularity: "MONTHLY",
     sortOrder: 140,
-    calendar: { countryCodes: ["CN"], keywords: ["China Trade Balance", "China Exports", "China Imports"] },
+    intervalHours: 24,
     members: { instrumentCodePatterns: ["mofcom_cn_trade_*"] },
   }),
-  pkg("cn.gacc.commodity", "中国海关主要商品量值", {
+  // 英文海关月报常落后商务部数周；独立 24h probe，避免与 TE/外贸日历耦合。
+  probePkg("cn.gacc.commodity", "中国海关主要商品量值", {
     labelEn: "China Customs Major Commodities in Quantity and Value",
     countryCode: "CN",
     agencyId: "cn-gacc",
     granularity: "MONTHLY",
     sortOrder: 141,
-    // 与 cn.mofcom.trade 同一场发布（海关月度数据），共用日历关键词；
-    // 150 条分商品序列只挂这一条日历事件，不给每个商品单配关键词。
-    calendar: { countryCodes: ["CN"], keywords: ["China Trade Balance", "China Exports", "China Imports"] },
+    intervalHours: 24,
     members: { instrumentCodePatterns: ["gacc_cn_*"] },
   }),
   // 财政月报没有可靠的预告日历；按官方归档每日探测，避免 TE 无匹配时停更。

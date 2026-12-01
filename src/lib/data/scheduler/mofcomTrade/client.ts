@@ -113,6 +113,21 @@ function months(startYear: number, end: Date): string[] {
   return result;
 }
 
+/** Source-end latest month from totalmonth only (no classification fan-out). */
+export async function probeMofcomTradeLatestObsDate(
+  fetchJson: Options["fetchJson"] = defaultFetch,
+): Promise<Date> {
+  const output: MofcomTradeHistory = new Map();
+  parseTotal(await fetchJson!("totalmonth/query"), output);
+  const totalPoints = [...output.values()].find((item) => item.key === "total|total|amount")?.points ?? [];
+  const latest = totalPoints.reduce<Date | undefined>(
+    (current, point) => (!current || point.obsDate > current ? point.obsDate : current),
+    undefined,
+  );
+  if (!latest) throw new Error("商务部货物贸易：月度总值未返回有效观测日期");
+  return latest;
+}
+
 /**
  * Official structure (checked 2026-08): totalmonth accepts a date range;
  * the classification endpoints accept one YYYYMM and return all rows.

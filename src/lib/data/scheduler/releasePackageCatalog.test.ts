@@ -42,6 +42,15 @@ test("Eurostat HICP/unemployment probe original API instead of ambiguous TE cale
   }
 });
 
+test("China trade packages probe official sources instead of TE trade calendar", () => {
+  for (const id of ["cn.mofcom.trade", "cn.gacc.commodity"]) {
+    assert.deepEqual(
+      RELEASE_PACKAGE_CATALOG.find((pkg) => pkg.id === id)?.release,
+      { type: "probe_interval", intervalHours: 24 },
+    );
+  }
+});
+
 test("headline and core PCE share one release package", () => {
   const headline = { code: "sched_fred_PCEPI", fredSeriesId: "PCEPI" };
   const core = { code: "sched_fred_PCEPILFE", fredSeriesId: "PCEPILFE" };

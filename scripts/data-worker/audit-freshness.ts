@@ -1,5 +1,6 @@
 /** Full macro freshness audit. Read-only; never changes observations or schedules.
  * npm run data:audit-freshness -- --live-fred --strict
+ * npm run data:audit-freshness -- --live-china --strict
  * npm run data:audit-freshness -- --json=.data/audits/macro-latest.json
  */
 import { loadEnvConfig } from "@next/env";
@@ -8,6 +9,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fetchFredIncremental } from "../../src/lib/data/scheduler/adapters/fredAdapter";
 import { fredTransformForInstrument } from "../../src/lib/data/scheduler/fredTransform";
+import { probeGaccCommodityLatestObsDate } from "../../src/lib/data/scheduler/gaccCommodity/client";
+import { probeMofcomTradeLatestObsDate } from "../../src/lib/data/scheduler/mofcomTrade/client";
 import {
   inspectFreshnessRow,
   freshnessScope,
@@ -19,6 +22,7 @@ loadEnvConfig(process.cwd());
 const prisma = new PrismaClient();
 const args = process.argv.slice(2);
 const liveFred = args.includes("--live-fred");
+const liveChina = args.includes("--live-china");
 const strict = args.includes("--strict");
 const jsonPath = args.find((arg) => arg.startsWith("--json="))?.slice(7);
 
@@ -134,6 +138,65 @@ async function main() {
     }
   }
 
+  if (liveChina) {
+    const chinaProbes: Array<{
+      sourceId: string;
+      packageId: string;
+      label: string;
+      probe: () => Promise<Date>;
+    }> = [
+      {
+        sourceId: "mofcom-trade",
+        packageId: "cn.mofcom.trade",
+        label: "商务部货物贸易",
+        probe: () => probeMofcomTradeLatestObsDate(),
+      },
+      {
+        sourceId: "gacc-commodity",
+        packageId: "cn.gacc.commodity",
+        label: "海关主要商品量值",
+        probe: () => probeGaccCommodityLatestObsDate(now),
+      },
+    ];
+    for (const item of chinaProbes) {
+      const members = rows.filter((row) => row.sourceId === item.sourceId && row.enabled);
+      if (members.length === 0) continue;
+      let sourceDate: Date;
+      try {
+        sourceDate = await item.probe();
+      } catch (error) {
+        const detail = error instanceof Error ? error.message.slice(0, 180) : String(error).slice(0, 180);
+        for (const row of members) {
+          findings.push({
+            code: "source_probe_failed",
+            severity: "warning",
+            instrumentCode: row.instrumentCode,
+            sourceId: row.sourceId,
+            packageId: row.packageId,
+            detail: `${item.label}源端探测失败：${detail}`,
+          });
+        }
+        continue;
+      }
+      console.log(
+        `[audit-freshness] ${item.label} 源端末期 ${sourceDate.toISOString().slice(0, 10)}（成员 ${members.length}）`,
+      );
+      for (const row of members) {
+        sourceChecked++;
+        if (!row.actualLastObsDate || sourceDate > row.actualLastObsDate) {
+          findings.push({
+            code: "source_ahead",
+            severity: "critical",
+            instrumentCode: row.instrumentCode,
+            sourceId: row.sourceId,
+            packageId: row.packageId,
+            detail: `${item.label}最新 ${sourceDate.toISOString().slice(0, 10)}，本地 ${row.actualLastObsDate?.toISOString().slice(0, 10) ?? "空"}`,
+          });
+        }
+      }
+    }
+  }
+
   const counts = Object.fromEntries([...new Set(findings.map((f) => f.code))].sort().map((code) => [code, findings.filter((f) => f.code === code).length]));
   const bySource = [...new Set(findings.map((f) => f.sourceId ?? "(none)"))].map((sourceId) => ({
     sourceId,
@@ -146,7 +209,7 @@ async function main() {
   })).sort((a, b) => b.critical - a.critical);
   const report = {
     checkedAt: now.toISOString(), visibleInstruments: rows.length, hiddenInstruments: hidden,
-    sourceChecked, sourceUnchecked: rows.length - sourceChecked, liveFred,
+    sourceChecked, sourceUnchecked: rows.length - sourceChecked, liveFred, liveChina,
     critical: findings.filter((f) => f.severity === "critical").length,
     warning: findings.filter((f) => f.severity === "warning").length,
     schedulerWarnings, counts, bySource, byPackage, findings,

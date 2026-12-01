@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { gaccMonthlyIndexUrl } from "./catalog";
+import { parseGaccMonthlyIndex } from "./parseMonthlyIndex";
 
 /**
  * 海关总署主要商品量值表 —— 数据源。
@@ -10,7 +11,7 @@ import { gaccMonthlyIndexUrl } from "./catalog";
  * 合规（2026-09 实测）：
  *   - GET http://english.customs.gov.cn/robots.txt → 404，站点无 robots.txt，即无 Disallow；
  *   - 页面公开、无需登录、无使用条款禁止自动获取；
- *   - 月频数据，worker 按发布日历触发；历史回填串行 + 1.5s 间隔限速，不并发轰炸。
+ *   - 月频数据，worker 按 24h probe 触发（不再挂 TE 贸易日历）；历史回填串行 + 1.5s 间隔限速，不并发轰炸。
  *
  * 注意：该站**只有 HTTP**，https 侧握手不通（实测 504）。因此这里显式使用 http://，
  * 不要"顺手"改成 https，否则全量抓取会静默失败。
@@ -47,6 +48,20 @@ export async function fetchGaccMonthlyIndex(
 ): Promise<string> {
   if (opts?.fixturePath) return fs.readFileSync(opts.fixturePath, "utf-8");
   return get(opts?.url ?? gaccMonthlyIndexUrl(year, currentYear));
+}
+
+/** Latest linked export-table month on the current-year English index (source end). */
+export async function probeGaccCommodityLatestObsDate(
+  now = new Date(),
+): Promise<Date> {
+  const year = now.getUTCFullYear();
+  const html = await fetchGaccMonthlyIndex(year, year);
+  const links = parseGaccMonthlyIndex(html, "export");
+  const latestMonth = Math.max(...links.map((item) => item.month));
+  if (!Number.isFinite(latestMonth)) {
+    throw new Error("海关英文站月报索引：未解析到已挂链月份");
+  }
+  return new Date(Date.UTC(year, latestMonth - 1, 1));
 }
 
 /** 某一期表(13)/(14) 详情页 */

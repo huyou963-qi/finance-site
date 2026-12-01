@@ -37,9 +37,11 @@ ssh -N -R 127.0.0.1:18080:127.0.0.1:3128 collector@8.218.16.70
 ```bash
 ss -ltnp | grep 18080
 curl -x http://127.0.0.1:18080 -I https://gks.mof.gov.cn/tongjishuju/
+cd /opt/finance-site-jp-data   # 或当前 cron 检出
+npm run data:check-china-proxy
 ```
 
-预期代理端口只绑定 `127.0.0.1`，且第二个命令返回官方站点的 200/3xx，不应返回香港直连时的 502。
+预期代理端口只绑定 `127.0.0.1`，且官方站点探针返回 200/3xx，不应返回香港直连时的 502。`data:check-china-proxy` 覆盖统计局 / 财政部 / 人民银行 / 商务部四个主机；生产 cron 每小时跑一次，失败可经 `DATA_LAG_SLACK_WEBHOOK_URL`（或 `CHINA_PROXY_SLACK_WEBHOOK_URL`）告警。
 
 不要把群晖公网域名或任意端口配置为公开代理，也不要将香港整机默认路由切到群晖。
 
