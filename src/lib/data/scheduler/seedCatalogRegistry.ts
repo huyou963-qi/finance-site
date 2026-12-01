@@ -80,6 +80,10 @@ export const SEED_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
   "nbs-cpi": { script: "seed-nbs-cpi", labelZh: "中国国家统计局 CPI（官方 Excel + 国家数据）" },
   "nbs-ppi": { script: "seed-nbs-ppi", labelZh: "中国国家统计局 PPI（国家数据）" },
   "nbs-industrial": { script: "seed-nbs-industrial", labelZh: "中国国家统计局规模以上工业增加值" },
+  "nbs-industrial-enterprise": {
+    script: "seed-nbs-industrial-enterprise",
+    labelZh: "中国国家统计局工业企业财务与产能利用率",
+  },
   "nbs-gdp": { script: "seed-nbs-gdp", labelZh: "中国国家统计局 GDP" },
   "nbs-fai": { script: "seed-nbs-fai", labelZh: "中国国家统计局固定资产投资" },
   "nbs-realestate": { script: "seed-nbs-realestate", labelZh: "中国国家统计局房地产开发与70城住房价格" },
@@ -131,6 +135,14 @@ export const SEED_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
   "caixin-pmi-te": {
     script: "seed-caixin-pmi-te",
     labelZh: "中国制造业PMI（民间口径，TE 抓取）",
+  },
+  "caixin-services-pmi-te": {
+    script: "seed-caixin-services-pmi-te",
+    labelZh: "中国服务业PMI（民间口径，TE 抓取）",
+  },
+  "caixin-composite-pmi-te": {
+    script: "seed-caixin-composite-pmi-te",
+    labelZh: "中国综合PMI（民间口径，TE 抓取）",
   },
   "euro-composite-pmi-te": {
     script: "seed-euro-composite-pmi-te",
@@ -229,6 +241,11 @@ export const VERIFY_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
   "nbs-cpi": { script: "verify-nbs-cpi", labelZh: "中国国家统计局 CPI 自检", verifyNeedsDb: true },
   "nbs-ppi": { script: "verify-nbs-ppi", labelZh: "中国国家统计局 PPI 自检", verifyNeedsDb: true },
   "nbs-industrial": { script: "verify-nbs-industrial", labelZh: "中国国家统计局规模以上工业增加值自检", verifyNeedsDb: true },
+  "nbs-industrial-enterprise": {
+    script: "verify-nbs-industrial-enterprise",
+    labelZh: "中国国家统计局工业企业财务与产能利用率自检",
+    verifyNeedsDb: true,
+  },
   "nbs-gdp": { script: "verify-nbs-gdp", labelZh: "中国国家统计局 GDP 自检", verifyNeedsDb: true },
   "nbs-fai": { script: "verify-nbs-fai", labelZh: "中国国家统计局固定资产投资自检", verifyNeedsDb: true },
   "nbs-realestate": { script: "verify-nbs-realestate", labelZh: "中国国家统计局房地产开发与70城住房价格自检", verifyNeedsDb: true },
@@ -305,6 +322,16 @@ export const VERIFY_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
   "caixin-pmi": {
     script: "verify-caixin-pmi",
     labelZh: "中国制造业PMI（民间口径）自检",
+    verifyNeedsDb: true,
+  },
+  "caixin-services-pmi": {
+    script: "verify-caixin-services-pmi",
+    labelZh: "中国服务业PMI（民间口径）自检",
+    verifyNeedsDb: true,
+  },
+  "caixin-composite-pmi": {
+    script: "verify-caixin-composite-pmi",
+    labelZh: "中国综合PMI（民间口径）自检",
     verifyNeedsDb: true,
   },
   "euro-composite-pmi": {

@@ -1,4 +1,5 @@
 /** 国家统计局中国 PMI 官方月度 Excel：指标、列名与数据源常量。 */
+import { NBS_DATA_API_BASE, NBS_MONTHLY_ROOT_ID } from "../nbsDataApi"; // pragma: allowlist secret
 
 export const NBS_PMI_INDEX_URL = "https://www.stats.gov.cn/sj/zxfb/";
 export const NBS_PMI_SYNC_SCRIPT = "scripts/data-worker/sync-nbs-pmi.ts";
@@ -184,9 +185,8 @@ export const NBS_PMI_INSTRUMENTS: readonly NbsPmiInstrumentDef[] = [
 
 export const NBS_PMI_INSTRUMENT_CODES = NBS_PMI_INSTRUMENTS.map((row) => row.code);
 
-export const NBS_PMI_HISTORY_API_URL =
-  "https://data.stats.gov.cn/dg/website/publicrelease/web/external/stream/esData";
-export const NBS_PMI_HISTORY_ROOT_ID = "fc982599aa684be7969d7b90b1bd0e84";
+export const NBS_PMI_HISTORY_API_URL = `${NBS_DATA_API_BASE}/stream/esData`;
+export const NBS_PMI_HISTORY_ROOT_ID = NBS_MONTHLY_ROOT_ID; // pragma: allowlist secret
 export const NBS_PMI_CID_BY_SHEET = {
   制造业: "93ffbb1aa85740d3aa2618371508b606",
   非制造业: "7a64a6e25aec4a8e9dde044ecd9e2cce",

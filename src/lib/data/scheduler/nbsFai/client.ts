@@ -1,5 +1,6 @@
 import type { ObservationPoint } from "../types";
 import { fetchChinaOfficial } from "../chinaOfficialProxy";
+import { NBS_DATA_HEADERS } from "../nbsDataApi";
 import {
   NBS_FAI_ANNUAL_ROOT_ID,
   NBS_FAI_API_BASE,
@@ -16,7 +17,7 @@ import { NBS_FAI_ANNUAL_INTERNET_SUPPLEMENT, NBS_FAI_REVIEWED_ANNUAL_SUPPLEMENTS
 import { mergeNewReleasePoint } from "../nbsPriceRelease/monthlyTable";
 
 export type FaiIndicator = { cid: string; indicatorId: string; label: string; frequency: FaiFrequency; group: string; unit: "%" | "亿元" };
-const headers = { Referer: "https://data.stats.gov.cn/dg/website/page.html", "User-Agent": process.env.NBS_USER_AGENT?.trim() || "finance-site-data-scheduler/1.0" };
+const headers = NBS_DATA_HEADERS;
 const years = (frequency: FaiFrequency, start: number) => frequency === "monthly" ? [`${start}01MM-${new Date().getUTCFullYear() + 1}12MM`] : [`${start}YY-${new Date().getUTCFullYear() + 1}YY`];
 // The official indicator tree still exposes this annual node, but the data
 // endpoint has never published an observation for it. Treat it as an empty

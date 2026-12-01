@@ -6,6 +6,7 @@ import type {
   MacroSeriesCalcConfig,
   MacroSeriesCalcConfigMap,
 } from "@/lib/data/macroPresetTemplates";
+import { SAFE_SECTOR_SHORT_TERM_DEBT_KEYS } from "@/lib/data/scheduler/safeExternal/shortTermDebt";
 
 type SeriesDef = {
   virtualKey: string;
@@ -29,6 +30,12 @@ const mds = (code: string) => `mds:${code}`;
 
 const RESERVE_ASSETS = mds("safe_cn_iip_8d7e57a2760c");
 const EXTERNAL_DEBT = mds("safe_cn_debt_ce941250bdad");
+const [
+  SHORT_DEBT_GOV,
+  SHORT_DEBT_CB,
+  SHORT_DEBT_BANKS,
+  SHORT_DEBT_OTHER,
+] = SAFE_SECTOR_SHORT_TERM_DEBT_KEYS;
 
 export const CN_BALANCE_OF_PAYMENTS_DERIVED: readonly MacroDerivedCalc[] = [
   {
@@ -38,6 +45,38 @@ export const CN_BALANCE_OF_PAYMENTS_DERIVED: readonly MacroDerivedCalc[] = [
     op: "ratio",
     scale: 100,
     name: "储备资产/外债总额（%）",
+  },
+  {
+    id: "cn-bop-short-debt-gov-cb",
+    leftKey: SHORT_DEBT_GOV,
+    rightKey: SHORT_DEBT_CB,
+    op: "add",
+    name: "广义政府+央行短期外债（中间值）",
+    hidden: true,
+  },
+  {
+    id: "cn-bop-short-debt-banks-other",
+    leftKey: SHORT_DEBT_BANKS,
+    rightKey: SHORT_DEBT_OTHER,
+    op: "add",
+    name: "存款公司+其他部门短期外债（中间值）",
+    hidden: true,
+  },
+  {
+    id: "cn-bop-short-term-external-debt",
+    leftKey: "calc:cn-bop-short-debt-gov-cb",
+    rightKey: "calc:cn-bop-short-debt-banks-other",
+    op: "add",
+    name: "全口径短期外债（四部门合计）",
+    hidden: true,
+  },
+  {
+    id: "cn-bop-reserve-assets-to-short-term-debt",
+    leftKey: RESERVE_ASSETS,
+    rightKey: "calc:cn-bop-short-term-external-debt",
+    op: "ratio",
+    scale: 100,
+    name: "储备资产/短期外债（原始期限，%）",
   },
 ];
 
@@ -53,6 +92,10 @@ export const CN_BALANCE_OF_PAYMENTS_SERIES: readonly SeriesDef[] = [
   { virtualKey: mds("safe_cn_iip_d2af2fbaf002"), displayName: "净国际投资头寸", panel: 4, axis: "left", chartType: "line", color: "#3e4d83", calc: NONE_KEEP, lineWidth: 2.4 },
   { virtualKey: RESERVE_ASSETS, displayName: "储备资产（偿债覆盖率输入）", panel: null, axis: "left", chartType: "line", color: "#8f9bab", calc: NONE_KEEP },
   { virtualKey: EXTERNAL_DEBT, displayName: "外债总额（偿债覆盖率输入）", panel: null, axis: "left", chartType: "line", color: "#8f9bab", calc: NONE_KEEP },
+  { virtualKey: SHORT_DEBT_GOV, displayName: "广义政府短期外债", panel: null, axis: "left", chartType: "line", color: "#8f9bab", calc: NONE_KEEP },
+  { virtualKey: SHORT_DEBT_CB, displayName: "中央银行短期外债", panel: null, axis: "left", chartType: "line", color: "#8f9bab", calc: NONE_KEEP },
+  { virtualKey: SHORT_DEBT_BANKS, displayName: "其他接受存款公司短期外债", panel: null, axis: "left", chartType: "line", color: "#8f9bab", calc: NONE_KEEP },
+  { virtualKey: SHORT_DEBT_OTHER, displayName: "其他部门短期外债", panel: null, axis: "left", chartType: "line", color: "#8f9bab", calc: NONE_KEEP },
 ];
 
 const selectedKeys = [
@@ -86,16 +129,32 @@ seriesVisualMap[reserveCoverageKey] = {
   lineWidth: 2,
 };
 
+const shortDebtCoverageKey = "calc:cn-bop-reserve-assets-to-short-term-debt";
+slotAssignment[shortDebtCoverageKey] = 3;
+seriesVisualMap[shortDebtCoverageKey] = {
+  axis: "right",
+  chartType: "dashedLine",
+  color: "#2a9d8f",
+  showEndLabel: true,
+  lineWidth: 2,
+};
+
+for (const calc of CN_BALANCE_OF_PAYMENTS_DERIVED) {
+  if (calc.hidden) {
+    slotAssignment[`calc:${calc.id}`] = null;
+  }
+}
+
 export const BUILTIN_CN_BALANCE_OF_PAYMENTS_OVERVIEW_TEMPLATE: MacroChartTemplate = {
   id: "builtin-cn-balance-of-payments-overview",
   name: "中国国际收支 · 总账、资本流动与外部缓冲",
   description:
-    "把国际收支总账、跨境资金高频体感和外部资产负债表放在同一套四图中：先辨认经常账户盈余来源，再按 BPM6 符号判断金融账户资本净流向，随后用月度结售汇与涉外收付款验证压力，最后以净国际投资头寸和储备资产对外债覆盖率衡量外部缓冲。",
+    "把国际收支总账、跨境资金高频体感和外部资产负债表放在同一套四图中：先辨认经常账户盈余来源，再按 BPM6 符号判断金融账户资本净流向，随后用月度结售汇与涉外收付款验证压力，最后以净国际投资头寸和储备覆盖率衡量外部缓冲。",
   chartIntroNotes: {
     "0": "经常账户差额并不等于货物加服务差额，还包含初次收入与二次收入。货物顺差扩大但经常账户不扩张，通常意味着服务或收入账户拖累；本图金额不与 GDP 比较。",
     "1": "BPM6 标准下，金融账户净额按“净获得金融资产减净发生负债”记录，因此正值表示净资金流出，负值表示净资金流入。直接投资、证券投资和其他投资用于区分资本流动的性质，不能把正值误读为流入。",
     "2": "银行结售汇差额反映境内外汇买卖，银行代客涉外收付款差额反映跨境收付；二者共同转负时，外汇供求压力更可信。两条均为月度流量，不与季度 BOP 机械相加。",
-    "3": "净国际投资头寸观察国家对外净债权规模；储备资产/外债总额衡量存量偿债覆盖缓冲。覆盖率使用季度 IIP 储备资产除以全口径外债总额，不用月度外汇储备替代，也不代表所有外债可由储备直接偿付。",
+    "3": "净国际投资头寸观察国家对外净债权规模。储备/外债总额是广义缓冲；储备/短期外债把四个部门的官方短期外债相加作分母，仍是原始期限口径，不是剩余期限 Guidotti，也不含直接投资公司间贷款。",
   },
   selectedKeys,
   layoutMode: 4,

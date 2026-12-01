@@ -399,7 +399,12 @@ function placementFromMdsCode(code: string): UsCatalogPlacement | null {
   }
   // 海外制造业/服务业景气调查（S&P Global 编制，TE 抓取）——对美股外需传导信号，
   // 与美元指数/BOP 同属对外与汇率维度，非国内数据故不进 US_CATALOG 其余子类。
-  if (code === "caixin_cn_mfg_pmi" || code.startsWith("spgi_")) {
+  if (
+    code === "caixin_cn_mfg_pmi" ||
+    code === "caixin_cn_svc_pmi" ||
+    code === "caixin_cn_composite_pmi" ||
+    code.startsWith("spgi_")
+  ) {
     return p("对外与汇率", "海外PMI");
   }
   return null;

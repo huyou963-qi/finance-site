@@ -61,3 +61,40 @@ test("headline and core PCE share one release package", () => {
   assert.deepEqual(packages.map((pkg) => pkg.id), ["us.bea.pce"]);
   assert.ok(RETIRED_RELEASE_PACKAGE_IDS.includes("us.bea.core_pce"));
 });
+
+test("China real-estate packages split by sourceSeriesKey property vs price", () => {
+  assert.ok(RETIRED_RELEASE_PACKAGE_IDS.includes("cn.nbs.real-estate"));
+  const property = {
+    code: "nbs_cn_realestate_fixture",
+    fredSeriesId: null,
+    sourceSeriesKey: "property|房地产开发投资|yoy",
+  };
+  const price = {
+    code: "nbs_cn_realestate_fixture2",
+    fredSeriesId: null,
+    sourceSeriesKey: "price|70城新建住宅|mom",
+  };
+  assert.equal(
+    RELEASE_PACKAGE_CATALOG.find((pkg) => instrumentMatchesPackageMember(property, pkg.members))?.id,
+    "cn.nbs.real-estate-property",
+  );
+  assert.equal(
+    RELEASE_PACKAGE_CATALOG.find((pkg) => instrumentMatchesPackageMember(price, pkg.members))?.id,
+    "cn.nbs.real-estate-prices",
+  );
+});
+
+test("China industrial enterprise finance and capacity packages use distinct code prefixes", () => {
+  assert.equal(
+    RELEASE_PACKAGE_CATALOG.find((pkg) =>
+      instrumentMatchesPackageMember({ code: "nbs_cn_ie_profit_headline_cyoy", fredSeriesId: null }, pkg.members),
+    )?.id,
+    "cn.nbs.industrial-enterprise-finance",
+  );
+  assert.equal(
+    RELEASE_PACKAGE_CATALOG.find((pkg) =>
+      instrumentMatchesPackageMember({ code: "nbs_cn_caputil_headline_q", fredSeriesId: null }, pkg.members),
+    )?.id,
+    "cn.nbs.industrial-capacity-utilization",
+  );
+});

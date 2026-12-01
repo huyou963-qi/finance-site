@@ -206,6 +206,26 @@ export async function fetchSubscriptionIncremental(
           fetchStart,
         );
       }
+      if (scrapeObj.provider === "tradingeconomics_caixin_svc_pmi") {
+        const { fetchTradingEconomicsCaixinServicesPmiIncremental } = await import(
+          "./adapters/tradingEconomicsCaixinServicesPmiAdapter"
+        );
+        return fetchTradingEconomicsCaixinServicesPmiIncremental(
+          sub.instrument.metadata,
+          sub.instrument.code,
+          fetchStart,
+        );
+      }
+      if (scrapeObj.provider === "tradingeconomics_caixin_composite_pmi") {
+        const { fetchTradingEconomicsCaixinCompositePmiIncremental } = await import(
+          "./adapters/tradingEconomicsCaixinCompositePmiAdapter"
+        );
+        return fetchTradingEconomicsCaixinCompositePmiIncremental(
+          sub.instrument.metadata,
+          sub.instrument.code,
+          fetchStart,
+        );
+      }
       if (scrapeObj.provider === "tradingeconomics_eurozone_composite_pmi") {
         const { fetchTradingEconomicsEuroCompositePmiIncremental } = await import(
           "./adapters/tradingEconomicsEuroCompositePmiAdapter"
@@ -364,6 +384,16 @@ export async function fetchSubscriptionIncremental(
       if (scrapeObj.provider === "nbs_industrial") {
         const { fetchNbsIndustrialIncremental } = await import("./adapters/nbsIndustrialAdapter");
         return fetchNbsIndustrialIncremental(sub.instrument.metadata, sub.instrument.code, fetchStart);
+      }
+      if (scrapeObj.provider === "nbs_industrial_enterprise") {
+        const { fetchNbsIndustrialEnterpriseIncremental } = await import(
+          "./adapters/nbsIndustrialEnterpriseAdapter"
+        );
+        return fetchNbsIndustrialEnterpriseIncremental(
+          sub.instrument.metadata,
+          sub.instrument.code,
+          fetchStart,
+        );
       }
       if (scrapeObj.provider === "nbs_gdp") {
         const { fetchNbsGdpIncremental } = await import("./adapters/nbsGdpAdapter");
