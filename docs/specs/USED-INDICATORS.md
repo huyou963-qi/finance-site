@@ -6,7 +6,7 @@
 > 再生成基线（FRED 部分）：
 > `grep -o 'fredId: "[A-Z0-9_]*"' src/lib/data/*AnalysisLayout.ts | sort -u`
 
-生成日期：2026-07-04（基于当前 main 分支）；2026-07-04 追加「美国货币政策与金融条件」域 15 条；2026-08-10 追加「中国财政」「中国金融条件与流动性」和「中国宏观经济 Overview」域；2026-08-11 追加「中国国际收支」域；2026-08-12 追加「美国国际收支」域（Agent E 验收）
+生成日期：2026-07-04（基于当前 main 分支）；2026-07-04 追加「美国货币政策与金融条件」域 15 条；2026-08-10 追加「中国财政」「中国金融条件与流动性」和「中国宏观经济 Overview」域；2026-08-11 追加「中国国际收支」域；2026-08-12 追加「美国国际收支」域（Agent E 验收）；2026-12-01 追加「中国通胀专题」域 18 条
 
 ## 美国
 
@@ -191,3 +191,20 @@
 | `safe_cn_iip_8d7e57a2760c` / `safe_cn_debt_ce941250bdad` | 储备资产/外债总额 | 国家外汇管理局 | 中国国际收支 ①-4 派生隐藏输入 |
 
 本地派生占用：`calc:cn-bop-reserve-assets-to-external-debt`。该比率按共同季度计算 `100 × 储备资产 ÷ 外债总额`，不是 SAFE 官方序列，也不是短期外债覆盖率；后续维度不得改名重复占用或把它写成 Guidotti–Greenspan 指标。
+
+### 中国通胀专题（2026-12-01，模板落地）
+
+| instrument code / key | 显示名 | 来源 | 占用模板 |
+|-----------------------|--------|------|----------|
+| `nbs_cn_cpi_food_tobacco_yoy` / `nbs_cn_cpi_food_tobacco_mom` | 食品烟酒及在外餐饮同比/环比 | 国家统计局 | 中国通胀 ①-1、①-2 |
+| `nbs_cn_cpi_core_yoy` / `nbs_cn_cpi_core_mom` | 不包括食品和能源同比/环比 | 国家统计局 | 中国通胀 ①-1、①-4 |
+| `nbs_cn_cpi_transport_yoy` | 交通通信同比 | 国家统计局 | 中国通胀 ①-2 |
+| `nbs_cn_ppi_petroleum_coal_yoy` | 石油、煤炭及其他燃料加工业同比 | 国家统计局 | 中国通胀 ①-2 |
+| `nbs_cn_cpi_consumer_goods_yoy` / `nbs_cn_cpi_services_yoy` / `nbs_cn_cpi_residence_yoy` | 消费品/服务/居住同比 | 国家统计局 | 中国通胀 ①-3 |
+| `nbs_cn_cpi_non_food_mom` | 非食品环比 | 国家统计局 | 中国通胀 ①-4 |
+| `nbs_cn_ppi_production_materials_yoy` / `nbs_cn_ppi_consumer_materials_yoy` | 生产资料/生活资料同比 | 国家统计局 | 中国通胀 ②-1 |
+| `nbs_cn_mfg_input_prices` / `nbs_cn_mfg_output_prices` | 制造业 PMI 投入/出厂价格 | 国家统计局 | 中国通胀 ②-2 |
+| `nbs_cn_ppi_oil_gas_mining_yoy` / `nbs_cn_ppi_power_heat_yoy` | 油气开采/电力热力同比 | 国家统计局 | 中国通胀 ②-3 |
+| `nbs_cn_non_mfg_input_prices` / `nbs_cn_non_mfg_sales_prices` | 非制造业 PMI 投入/销售价格 | 国家统计局 | 中国通胀 ②-4 |
+
+引用但不占用：`nbs_cn_cpi_headline_yoy`、`nbs_cn_ppi_headline_yoy`（仍属中国经济 Overview ②-3）。本维度无本地派生序列。

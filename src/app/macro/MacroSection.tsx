@@ -89,6 +89,8 @@ import {
   BUILTIN_CN_ECONOMY_OVERVIEW_GROWTH_TEMPLATE,
   BUILTIN_CN_ECONOMY_OVERVIEW_POLICY_TEMPLATE,
   BUILTIN_CN_BALANCE_OF_PAYMENTS_OVERVIEW_TEMPLATE,
+  BUILTIN_CN_INFLATION_OVERVIEW_TEMPLATE,
+  BUILTIN_CN_INFLATION_PASS_THROUGH_TEMPLATE,
   BUILTIN_GOLD_ANALYSIS_TEMPLATE,
   BUILTIN_COT_REPORT_TEMPLATE,
   BUILTIN_JAPAN_OVERVIEW_TEMPLATE,
@@ -148,6 +150,7 @@ import { CN_FISCAL_VIRTUAL_KEY_LABELS } from "@/lib/data/cnFiscalAnalysisLayout"
 import { CN_FINANCIAL_LIQUIDITY_VIRTUAL_KEY_LABELS } from "@/lib/data/cnFinancialLiquidityAnalysisLayout";
 import { CN_ECONOMY_OVERVIEW_VIRTUAL_KEY_LABELS } from "@/lib/data/cnEconomyOverviewAnalysisLayout";
 import { CN_BALANCE_OF_PAYMENTS_VIRTUAL_KEY_LABELS } from "@/lib/data/cnBalanceOfPaymentsAnalysisLayout";
+import { CN_INFLATION_VIRTUAL_KEY_LABELS } from "@/lib/data/cnInflationAnalysisLayout";
 import { createMacroTemplateFolder, foldersForScope } from "@/lib/macroTemplateFolders";
 import type { MacroSlotAssignment } from "@/lib/macroPartition";
 import type {
@@ -1268,6 +1271,8 @@ export function MacroSection() {
       BUILTIN_CN_ECONOMY_OVERVIEW_GROWTH_TEMPLATE,
       BUILTIN_CN_ECONOMY_OVERVIEW_POLICY_TEMPLATE,
       BUILTIN_CN_BALANCE_OF_PAYMENTS_OVERVIEW_TEMPLATE,
+      BUILTIN_CN_INFLATION_OVERVIEW_TEMPLATE,
+      BUILTIN_CN_INFLATION_PASS_THROUGH_TEMPLATE,
     ];
     const hidden = new Set(hiddenBuiltinTemplateIds);
     const hardcoded = base
@@ -1318,6 +1323,8 @@ export function MacroSection() {
       BUILTIN_CN_ECONOMY_OVERVIEW_GROWTH_TEMPLATE,
       BUILTIN_CN_ECONOMY_OVERVIEW_POLICY_TEMPLATE,
       BUILTIN_CN_BALANCE_OF_PAYMENTS_OVERVIEW_TEMPLATE,
+      BUILTIN_CN_INFLATION_OVERVIEW_TEMPLATE,
+      BUILTIN_CN_INFLATION_PASS_THROUGH_TEMPLATE,
     ];
     return base
       .filter((tpl) => hidden.has(tpl.id))
@@ -1414,6 +1421,7 @@ export function MacroSection() {
       ...CN_FINANCIAL_LIQUIDITY_VIRTUAL_KEY_LABELS,
       ...CN_ECONOMY_OVERVIEW_VIRTUAL_KEY_LABELS,
       ...CN_BALANCE_OF_PAYMENTS_VIRTUAL_KEY_LABELS,
+      ...CN_INFLATION_VIRTUAL_KEY_LABELS,
     ]);
     for (const [k, v] of catalogLabelByKey) {
       if (!m.has(k)) m.set(k, v);
