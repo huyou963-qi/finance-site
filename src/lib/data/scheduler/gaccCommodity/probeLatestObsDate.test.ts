@@ -51,4 +51,14 @@ describe("probeGaccCommodityLatestObsDate", () => {
     assert.ok(calls >= 2, `expected at least 2 fetches, got ${calls}`);
     assert.equal(latest.toISOString(), "2018-12-01T00:00:00.000Z");
   });
+
+  it("does not fall back when current-year fetch fails with HTTP error", async () => {
+    globalThis.fetch = (async () =>
+      new Response("upstream down", { status: 503 })) as typeof fetch;
+
+    await assert.rejects(
+      () => probeGaccCommodityLatestObsDate(new Date("2019-02-01T00:00:00Z")),
+      /HTTP 503/,
+    );
+  });
 });

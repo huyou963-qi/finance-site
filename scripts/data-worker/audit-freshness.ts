@@ -61,7 +61,15 @@ async function main() {
       FROM mds.fetch_run fr JOIN mds.data_subscription ds ON ds.id = fr.subscription_id
       ORDER BY ds.instrument_id, fr.started_at DESC
     `,
-    prisma.schedulerInvocation.findFirst({ where: { job: "data:worker", finishedAt: { not: null } }, orderBy: { finishedAt: "desc" }, select: { finishedAt: true, status: true } }),
+    prisma.schedulerInvocation.findFirst({
+      where: {
+        // 生产 cron 写 data:worker:macro / data:worker:safe；手工全量仍写 data:worker。
+        job: { in: ["data:worker", "data:worker:macro", "data:worker:safe"] },
+        finishedAt: { not: null },
+      },
+      orderBy: { finishedAt: "desc" },
+      select: { finishedAt: true, status: true, job: true },
+    }),
     prisma.schedulerInvocation.findFirst({ where: { job: "data:sync-calendar", finishedAt: { not: null } }, orderBy: { finishedAt: "desc" }, select: { finishedAt: true, status: true } }),
   ]);
   const excludedKeys = new Set(excluded.map((row) => row.catalogKey));
@@ -101,7 +109,9 @@ async function main() {
   const findings = rows.flatMap((row) => inspectFreshnessRow(row, now));
   const schedulerWarnings: string[] = [];
   if (!lastWorker?.finishedAt || now.getTime() - lastWorker.finishedAt.getTime() > 30 * 60_000) {
-    schedulerWarnings.push(`data:worker 最近完成时间 ${lastWorker?.finishedAt?.toISOString() ?? "无"}，超过 30 分钟`);
+    schedulerWarnings.push(
+      `${lastWorker?.job ?? "data:worker"} 最近完成时间 ${lastWorker?.finishedAt?.toISOString() ?? "无"}，超过 30 分钟`,
+    );
   }
   if (!lastCalendar?.finishedAt || now.getTime() - lastCalendar.finishedAt.getTime() > 2 * 3_600_000) {
     schedulerWarnings.push(`data:sync-calendar 最近完成时间 ${lastCalendar?.finishedAt?.toISOString() ?? "无"}，超过 2 小时`);
