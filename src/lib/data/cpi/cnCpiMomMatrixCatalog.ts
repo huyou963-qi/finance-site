@@ -1,16 +1,17 @@
 /**
  * 中国 CPI 分项环比矩阵行定义（对齐美国 BLS Table A 风格表格）。
  *
- * 数据全部复用已入库的国家统计局官方序列：
- * - 环比：`nbs_cn_cpi_*_mom`（上月=100 派生的官方环比，未季调）
- * - 同比：`nbs_cn_cpi_*_yoy`
+ * 数据：
+ * - 环比 / 同比：已入库的 `nbs_cn_cpi_*_mom` / `*_yoy`（官方未季调）
+ * - 权重：国家统计局 2025 基期权数快照（定基），见 `cn-cpi-base-weights-2025.json`；
+ *   同步以 `nbs_cn_cpi_*_base_weight` 写入 MDS（五年一轮，seed 幂等刷新）
  *
- * 不做猪肉等月报细项：官方全历史可回填仅覆盖总项、核心、八大类与消费品/服务等结构项。
- * 不展示权重列：国内无与 BLS relative importance 对等的、可稳定入库的分项权重序列。
+ * 不做猪肉等月报细项价格全历史；非食品/消费品/服务/核心官方未公布基期权数，权重列显示 —。
  *
- * 注意：本文件会被客户端组件导入，不得引用 scheduler / undici 等 Node-only 模块；
- * code 拼装规则与 `nbsCpi/catalog.ts` 的 `nbsCpiCode` 保持一致。
+ * 注意：本文件会被客户端组件导入，不得引用 scheduler / undici 等 Node-only 模块。
  */
+import baseWeightSnapshot from "./cn-cpi-base-weights-2025.json";
+
 export type CnCpiMomMatrixRow = {
   /** 国家统计局 CPI 组件 key（catalog） */
   component: string;
@@ -47,7 +48,30 @@ export function cnCpiYoyKey(component: string): string {
   return `mds:${cnCpiInstrumentCode(component, "yoy")}`;
 }
 
-/** 表格自取数所需的全部 mds key（mom + yoy） */
+/** 表格自取数所需的全部 mds key（mom + yoy）；权重走本地官方快照，不另请求 */
 export const CN_CPI_MOM_MATRIX_SERIES_KEYS: readonly string[] = CN_CPI_MOM_MATRIX_ROWS.flatMap(
   (row) => [cnCpiMomKey(row.component), cnCpiYoyKey(row.component)],
 );
+
+type CnCpiBaseWeightSnapshot = {
+  asOf: string;
+  weightBase: string;
+  source: string;
+  sourceUrl: string;
+  weights: Record<string, { item: string; weight: number; parent?: string }>;
+};
+
+export const CN_CPI_BASE_WEIGHTS = baseWeightSnapshot as CnCpiBaseWeightSnapshot;
+
+/** 取矩阵行对应的官方定基基期权数（%）；无官方公布则 null */
+export function cnCpiBaseWeightForComponent(component: string): number | null {
+  const row = CN_CPI_BASE_WEIGHTS.weights[component];
+  return row && Number.isFinite(row.weight) ? row.weight : null;
+}
+
+export const CN_CPI_WEIGHT_META = {
+  asOf: CN_CPI_BASE_WEIGHTS.asOf,
+  weightBase: CN_CPI_BASE_WEIGHTS.weightBase,
+  source: CN_CPI_BASE_WEIGHTS.source,
+  sourceUrl: CN_CPI_BASE_WEIGHTS.sourceUrl,
+} as const;

@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import {
   CN_CPI_MOM_MATRIX_ROWS,
   CN_CPI_MOM_MATRIX_SERIES_KEYS,
+  CN_CPI_WEIGHT_META,
+  cnCpiBaseWeightForComponent,
   cnCpiMomKey,
   cnCpiYoyKey,
   type CnCpiMomMatrixRow,
@@ -34,6 +36,11 @@ function fmtPct(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "—";
   const s = v.toFixed(1);
   return s === "-0.0" ? "0.0" : s;
+}
+
+function fmtWeight(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return "—";
+  return String(Number(v.toFixed(3)));
 }
 
 function momColorClass(v: number | null | undefined): string {
@@ -235,12 +242,19 @@ export function CnCpiMomMatrixTable() {
               >
                 {tr("同比 %")}
               </th>
+              <th
+                className="border-b border-l border-fs-border bg-fs-elevated px-3 py-2 text-right font-semibold text-fs-text whitespace-nowrap"
+                title={tr("权重 %（{v0} 基期定基）", { v0: CN_CPI_WEIGHT_META.asOf })}
+              >
+                {tr("权重 %")}
+              </th>
             </tr>
           </thead>
           <tbody>
             {CN_CPI_MOM_MATRIX_ROWS.map((row) => {
               const mom = momByRow.get(row.component);
               const yoy = yoyByRow.get(row.component) ?? null;
+              const weight = cnCpiBaseWeightForComponent(row.component);
               return (
                 <tr key={row.component}>
                   <th
@@ -272,6 +286,9 @@ export function CnCpiMomMatrixTable() {
                   >
                     {fmtPct(yoy)}
                   </td>
+                  <td className="border-b border-l border-fs-border px-3 py-1.5 text-right tabular-nums font-medium text-fs-secondary">
+                    {fmtWeight(weight)}
+                  </td>
                 </tr>
               );
             })}
@@ -280,7 +297,8 @@ export function CnCpiMomMatrixTable() {
       </div>
       <p className="px-1 text-[10px] leading-relaxed text-fs-muted">
         {tr(
-          "环比为官方公布口径（未季调）。食品烟酒含在外餐饮与烟酒；交通通信不能写成能源分项。无稳定公开的分项权重序列，故不展示权重列。",
+          "环比为官方公布口径（未季调）。食品烟酒含在外餐饮与烟酒；交通通信不能写成能源分项。权重列为 {v0} 基期定基权数；非食品、消费品、服务与核心官方未公布基期权数。月度环比/同比权数随价格变动，官方未按月公开。",
+          { v0: CN_CPI_WEIGHT_META.asOf },
         )}
       </p>
     </div>

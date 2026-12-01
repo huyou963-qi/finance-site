@@ -202,6 +202,7 @@
 | `nbs_cn_ppi_petroleum_coal_yoy` | 石油、煤炭及其他燃料加工业同比 | 国家统计局 | 中国通胀 ①-2 |
 | `nbs_cn_cpi_consumer_goods_yoy` / `nbs_cn_cpi_services_yoy` / `nbs_cn_cpi_residence_yoy` | 消费品/服务/居住同比 | 国家统计局 | 中国通胀 ①-3 |
 | `nbs_cn_cpi_non_food_mom` | 非食品环比 | 国家统计局 | 中国通胀 ①-4 |
+| `nbs_cn_cpi_*_base_weight`（总项/八大类及食品细项） | 2025 基期定基权数 | 国家统计局城市司基期轮换专访 | 中国通胀 ③ 环比矩阵权重列 |
 | `nbs_cn_ppi_production_materials_yoy` / `nbs_cn_ppi_consumer_materials_yoy` | 生产资料/生活资料同比 | 国家统计局 | 中国通胀 ②-1 |
 | `nbs_cn_mfg_input_prices` / `nbs_cn_mfg_output_prices` | 制造业 PMI 投入/出厂价格 | 国家统计局 | 中国通胀 ②-2 |
 | `nbs_cn_ppi_oil_gas_mining_yoy` / `nbs_cn_ppi_power_heat_yoy` | 油气开采/电力热力同比 | 国家统计局 | 中国通胀 ②-3 |
