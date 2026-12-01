@@ -2004,7 +2004,7 @@ export function StockChartWorkspace({
         layerSeries: [],
       };
       };
-  }, [loading, symbol, source, overlayStructKey, layersStructKey, subParams, program1, program2, preset1, preset2, unsupported1, unsupported2, collapsedPaneBar, subPane1.visible, subPane1.content, subPane2.visible, subPane2.content, interval, priceAdjustment, schedulePaneLayoutMetrics, payload?.pricePrecision, payload?.observationOnly, tx]);
+  }, [loading, symbol, source, overlayStructKey, layersStructKey, subParams, program1, program2, preset1, preset2, unsupported1, unsupported2, collapsedPaneBar, subPane1.visible, subPane1.content, subPane2.visible, subPane2.content, interval, priceAdjustment, schedulePaneLayoutMetrics, payload?.pricePrecision, payload?.observationOnly, historyExhaustedRef, loadMoreHistoryRef, payloadRef, tx]);
 
   /** 可见区间内拉取事件标记并打到主图蜡烛上 */
   const privateEventMarkers = useMemo(
