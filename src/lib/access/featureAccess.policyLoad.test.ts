@@ -52,15 +52,18 @@ test("temporary database errors fail closed and are not cached", async (t) => {
 
   for (const code of ["P1001", "P1002", "P1017", "P2024"]) {
     invalidateFeatureAccessCache();
+    // Initialization errors use errorCode; pool timed-out requests use code.
+    const fields = code === "P2024" ? { code } : { errorCode: code };
     t.mock.method(prisma.featureAccessPolicy, "findUnique", async () => {
-      throw Object.assign(new Error(`db ${code}`), { code });
+      throw Object.assign(new Error(`db ${code}`), fields);
     });
     await assert.rejects(
       () => loadFeatureAccessPolicy(),
-      (error: unknown) =>
-        error instanceof Error &&
-        "code" in error &&
-        (error as { code: string }).code === code,
+      (error: unknown) => {
+        if (!(error instanceof Error)) return false;
+        const record = error as { code?: string; errorCode?: string };
+        return record.code === code || record.errorCode === code;
+      },
     );
   }
 
