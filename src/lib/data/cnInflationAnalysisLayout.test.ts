@@ -11,13 +11,16 @@ const OCCUPIED_BY_OVERVIEW = new Set([
   "mds:nbs_cn_ppi_headline_yoy",
 ]);
 
-test("registers two four-slot China inflation templates", () => {
+test("registers overview, pass-through, and MoM matrix China inflation templates", () => {
   assert.deepEqual(
     BUILTIN_CN_INFLATION_TEMPLATES.map((template) => template.id),
-    ["builtin-cn-inflation-overview", "builtin-cn-inflation-pass-through"],
+    [
+      "builtin-cn-inflation-overview",
+      "builtin-cn-inflation-pass-through",
+      "builtin-cn-inflation-subitems",
+    ],
   );
-  for (const template of BUILTIN_CN_INFLATION_TEMPLATES) {
-    assert.equal(template.layoutMode, 4);
+  for (const template of BUILTIN_CN_INFLATION_TEMPLATES.filter((t) => t.layoutMode === 4)) {
     assert.equal(template.folderId, "folder-builtin-cn-inflation");
     assert.deepEqual(Object.keys(template.chartIntroNotes ?? {}).sort(), ["0", "1", "2", "3"]);
     const occupied = new Set(
@@ -25,6 +28,14 @@ test("registers two four-slot China inflation templates", () => {
     );
     assert.deepEqual([...occupied].sort(), [0, 1, 2, 3]);
   }
+});
+
+test("subitems template is a self-fetching cnCpiMomMatrix slot", () => {
+  const sub = BUILTIN_CN_INFLATION_TEMPLATES.find((t) => t.id === "builtin-cn-inflation-subitems");
+  assert.ok(sub);
+  assert.equal(sub!.layoutMode, 1);
+  assert.deepEqual(sub!.selectedKeys, []);
+  assert.equal(sub!.displayConfig?.slotModes?.[0], "cnCpiMomMatrix");
 });
 
 test("keeps cross-template mds keys unique and avoids Overview headline YoY", () => {

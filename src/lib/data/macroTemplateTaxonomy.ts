@@ -300,6 +300,7 @@ const BUILTIN_PLACEMENT: Record<string, MacroTemplatePlacement> = {
   "builtin-us-oil-diesel-monitor": { scope: "global", dimensionId: "topic" },
   "builtin-cn-inflation-overview": { scope: "CN", dimensionId: "inflation" },
   "builtin-cn-inflation-pass-through": { scope: "CN", dimensionId: "inflation" },
+  "builtin-cn-inflation-subitems": { scope: "CN", dimensionId: "inflation" },
 };
 
 function dimensionFromFolderId(folderId: string | null | undefined): MacroTemplateDimensionId | null {
