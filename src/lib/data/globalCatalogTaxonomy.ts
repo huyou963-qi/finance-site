@@ -37,6 +37,12 @@ function chinaPlacement(item: UnifiedCatalogItem): GlobalCatalogPlacement | null
     return p("国民经济", "工业增加值：总项与门类");
   }
   if (code.startsWith("nbs_cn_gdp_")) return p("国民经济", /支出|最终消费|资本形成|净出口/.test(label) ? "GDP：支出法" : "GDP：生产法与总项");
+  if (code.startsWith("nbs_cn_pop_")) {
+    if (/birth_rate|death_rate|natural_growth_rate/.test(code)) return p("劳动力市场", "人口动态");
+    if (/age_|dependency_/.test(code)) return p("劳动力市场", "年龄结构与抚养比");
+    if (/life_expectancy/.test(code)) return p("劳动力市场", "预期寿命");
+    return p("劳动力市场", "人口规模");
+  }
   if (code.startsWith("nbs_cn_fai_")) return p("国民经济", "固定资产投资");
   if (code.startsWith("nbs_cn_retail_goods_")) return p("国民经济", /粮油|饮料|烟酒|服装|化妆|日用|书报|体育/.test(label) ? "商品零售：日常消费" : "商品零售：耐用及大宗消费");
   if (code.startsWith("nbs_cn_retail_")) return p("国民经济", "社会消费品零售");

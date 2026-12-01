@@ -369,6 +369,10 @@ export async function fetchSubscriptionIncremental(
         const { fetchNbsGdpIncremental } = await import("./adapters/nbsGdpAdapter");
         return fetchNbsGdpIncremental(sub.instrument.metadata, sub.instrument.code, fetchStart);
       }
+      if (scrapeObj.provider === "nbs_population") {
+        const { fetchNbsPopulationIncremental } = await import("./adapters/nbsPopulationAdapter");
+        return fetchNbsPopulationIncremental(sub.instrument.metadata, sub.instrument.code, fetchStart);
+      }
       if (scrapeObj.provider === "nbs_fai") {
         const { fetchNbsFaiIncremental } = await import("./adapters/nbsFaiAdapter");
         return fetchNbsFaiIncremental(sub.instrument.metadata, sub.instrument.code, fetchStart);
