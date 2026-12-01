@@ -5,17 +5,21 @@ import { backoffFailedPackage } from "./packageFailureBackoff";
 import type { SubscriptionWithRelations } from "./runSubscription";
 
 function mockPrisma(options: {
-  siblings?: Array<{ id: string; code: string }>;
+  siblings?: Array<{ id: string; code: string; sourceSeriesKey?: string }>;
   excludedKeys?: string[];
   previousNextRunAt?: Date | null;
 }) {
   const siblingWrites: Array<{ where: unknown; data: Record<string, unknown> }> = [];
   const writes: Array<{ nextRunAt?: Date }> = [];
-  const siblings = options.siblings ?? [{ id: "sib-1", code: "alive" }];
+  const siblings = options.siblings ?? [{ id: "sib-1", code: "alive", sourceSeriesKey: "alive" }];
   const p = {
     dataSubscription: {
       update: async (q: { data: { nextRunAt: Date } }) => { writes.push(q.data); },
-      findMany: async () => siblings.map((row) => ({ id: row.id, instrument: { code: row.code } })),
+      findMany: async () => siblings.map((row) => ({
+        id: row.id,
+        sourceSeriesKey: row.sourceSeriesKey ?? row.code,
+        instrument: { code: row.code },
+      })),
       updateMany: async (q: { where: unknown; data: Record<string, unknown> }) => {
         siblingWrites.push(q);
         writes.push(q.data as { nextRunAt?: Date });
@@ -70,4 +74,19 @@ test("catalog-excluded siblings are not stamped with package-member failures", a
   assert.equal(siblingWrites.length, 1);
   assert.deepEqual(siblingWrites[0]?.where, { id: { in: ["alive"] } });
   assert.match(String(siblingWrites[0]?.data.lastError), /package member nbs_cn_industrial_nonmetal_products_cyoy failed/);
+});
+
+test("fred-tombstoned siblings are not stamped with package-member failures", async () => {
+  const { p, siblingWrites } = mockPrisma({
+    siblings: [
+      { id: "alive", code: "sched_fred_CPIAUCSL", sourceSeriesKey: "CPIAUCSL" },
+      { id: "tombstone", code: "sched_fred_TEDRATE", sourceSeriesKey: "TEDRATE" },
+    ],
+    excludedKeys: ["fred:TEDRATE"],
+  });
+  const sub = { id: "failed", releasePackageId: "us.bls.cpi", retryCount: 0,
+    instrument: { code: "sched_fred_CPIAUCSL" } } as SubscriptionWithRelations;
+  await backoffFailedPackage(p, sub, "HTTP 500", new Date("2026-11-27T12:00Z"));
+  assert.equal(siblingWrites.length, 1);
+  assert.deepEqual(siblingWrites[0]?.where, { id: { in: ["alive"] } });
 });

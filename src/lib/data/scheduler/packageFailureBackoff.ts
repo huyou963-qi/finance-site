@@ -22,10 +22,13 @@ export async function backoffFailedPackage(
   const excluded = await loadExcludedCatalogKeys(prisma);
   const siblings = await prisma.dataSubscription.findMany({
     where: { releasePackageId: sub.releasePackageId, id: { not: sub.id }, enabled: true },
-    select: { id: true, instrument: { select: { code: true } } },
+    select: { id: true, sourceSeriesKey: true, instrument: { select: { code: true } } },
   });
+  // Match runSubscription / packageRunState: both mds:<code> and fred:<series> tombstones.
   const siblingIds = siblings
-    .filter((row) => !excluded.has(`mds:${row.instrument.code}`))
+    .filter((row) =>
+      !excluded.has(`mds:${row.instrument.code}`) &&
+      !excluded.has(`fred:${row.sourceSeriesKey}`))
     .map((row) => row.id);
   // A source-pending member keeps its own lastError, so the package still
   // cannot consume this period. Its healthy siblings did fetch the period;
