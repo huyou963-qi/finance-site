@@ -68,7 +68,8 @@ async function main() {
 
   const probedAt = new Date().toISOString();
   const rule = defaultReleaseRuleForGranularity(DataGranularity.ANNUAL);
-  const nextRunAt = computeNextRunAt(rule, new Date());
+  // 年频人口修订窗口需覆盖上年及更早普查/抽样修订；默认 3 个月会丢掉上一年 1 月 1 日观测。
+  const revisionLookback = 1200;
 
   for (const item of NBS_POPULATION_SERIES) {
     const previous = await prisma.instrument.findUnique({ where: { code: item.code } });
@@ -140,29 +141,25 @@ async function main() {
         metadata: metadata as object,
       },
     });
+    // create 才写 nextRunAt；update 保留 worker/日历推进的到期时间，避免 data:apply 每次把 168h probe 往后推。
+    const subscription = {
+      sourceId: NBS_POPULATION_SOURCE.id,
+      sourceSeriesKey: `${item.group}:${item.code}`,
+      fetchMethod: DataFetchMethod.API,
+      granularity: DataGranularity.ANNUAL,
+      releaseRule: rule as object,
+      revisionLookback,
+      enabled: true,
+      priority: 45,
+    };
     await prisma.dataSubscription.upsert({
       where: { instrumentId: instrument.id },
       create: {
         instrumentId: instrument.id,
-        sourceId: NBS_POPULATION_SOURCE.id,
-        sourceSeriesKey: `${item.group}:${item.code}`,
-        fetchMethod: DataFetchMethod.API,
-        granularity: DataGranularity.ANNUAL,
-        releaseRule: rule as object,
-        nextRunAt,
-        enabled: true,
-        priority: 45,
+        ...subscription,
+        nextRunAt: computeNextRunAt(rule, new Date()) ?? new Date(),
       },
-      update: {
-        sourceId: NBS_POPULATION_SOURCE.id,
-        sourceSeriesKey: `${item.group}:${item.code}`,
-        fetchMethod: DataFetchMethod.API,
-        granularity: DataGranularity.ANNUAL,
-        releaseRule: rule as object,
-        nextRunAt,
-        enabled: true,
-        priority: 45,
-      },
+      update: subscription,
     });
   }
   console.log(`[data:seed-nbs-population] 完成：${NBS_POPULATION_SERIES.length} 条官方人口订阅`);
