@@ -7,6 +7,7 @@ import { useMacroDrawings } from "@/hooks/useMacroDrawings";
 import { useMacroPageSync } from "@/hooks/useMacroPageSync";
 import { useMacroCatalog } from "@/hooks/useMacroCatalog";
 import { useMacroExtractFetch } from "@/hooks/useMacroExtractFetch";
+import { useMacroTemplateWorkspace } from "@/hooks/useMacroTemplateWorkspace";
 import {
   useMacroLayoutChrome,
   type ChartSidePanelTab,
@@ -80,9 +81,7 @@ import {
   HARDCODED_BUILTIN_TEMPLATE_IDS,
   resolveBuiltinTemplate,
   type MacroDerivedCalc,
-  type MacroSeriesCalcConfig,
   type MacroSeriesCalcConfigMap,
-  type MacroSeriesCalcOp,
   type MacroChartTemplate,
   type MacroTemplateFolder,
 } from "@/lib/data/macroPresetTemplates";
@@ -97,16 +96,8 @@ import {
   mdsRangeTextFromMetadata,
   seriesRange,
 } from "@/lib/data/macroExtractMeta";
-import {
-  DEFAULT_SERIES_CALC_CONFIG,
-  collectAlignedPeriodKeys,
-  deriveSeries,
-  applyUnitAdjust,
-  resampleSeries,
-  resolveSeriesCalcConfig,
-  seriesToAlignedValueMap,
-  type SeriesWorking,
-} from "@/lib/data/macroSeriesWorking";
+import { resolveSeriesCalcConfig } from "@/lib/data/macroSeriesWorking";
+import { buildMacroDisplayPayload } from "@/lib/data/buildMacroDisplayPayload";
 import {
   estimateTableTextWidthUnits,
   tableCellDisplayText,
@@ -137,17 +128,9 @@ import {
   effectiveMacroSeriesUnit,
 } from "@/lib/macroSeriesDisplayName";
 import {
-  applyMacroSeriesSteps,
-  evaluateAdvancedMacroCalculation,
-  sortMacroDerivedCalculations,
-  type MacroCalculationSeries,
-} from "@/lib/macroCalculationEngine";
-import { trailingMean } from "@/lib/macroRolling";
-import {
   compareMacroPeriodLabels,
   formatMacroPeriodDisplay,
 } from "@/lib/macroPeriodLabel";
-import { applyMacroSeriesOp } from "@/lib/data/macroSeriesTransform";
 import {
   createDividerItem,
   displayKeysFromListItems,
@@ -886,74 +869,25 @@ export function MacroSection() {
     [],
   );
 
-  const persistBuiltinTemplateOverrides = useCallback(
-    async (next: Record<string, BuiltinTemplateOverride>) => {
-      const res = await fetch("/api/tools/macro-chart-prefs", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ builtinTemplateOverrides: next }),
-      });
-      if (!res.ok) {
-        const j = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(j.error ?? tx("保存失败 ({status})", { status: res.status }));
-      }
-      const j = (await res.json()) as {
-        builtinTemplateOverrides?: Record<string, BuiltinTemplateOverride>;
-      };
-      if (j.builtinTemplateOverrides) {
-        setBuiltinTemplateOverrides(j.builtinTemplateOverrides);
-      } else {
-        setBuiltinTemplateOverrides(next);
-      }
-    },
-    [tx],
-  );
-
-  const persistSystemTemplateData = useCallback(
-    async (patch: {
-      builtinTemplateOverrides?: Record<string, BuiltinTemplateOverride>;
-      customBuiltinTemplates?: MacroChartTemplate[];
-      hiddenBuiltinTemplateIds?: string[];
-      builtinTemplateFolderIds?: Record<string, string | null>;
-    }) => {
-      if (!isAdmin) {
-        throw new Error(tx("仅管理员可修改系统模板"));
-      }
-      const res = await fetch("/api/tools/macro-chart-prefs", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemMacroChartPrefs: {
-            version: 1,
-            ...patch,
-          },
-        }),
-      });
-      if (!res.ok) {
-        const j = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(j.error ?? tx("保存系统模板失败 ({status})", { status: res.status }));
-      }
-      const j = (await res.json()) as {
-        builtinTemplateOverrides?: Record<string, BuiltinTemplateOverride>;
-        customBuiltinTemplates?: MacroChartTemplate[];
-        hiddenBuiltinTemplateIds?: string[];
-        builtinTemplateFolderIds?: Record<string, string | null>;
-      };
-      if (j.builtinTemplateOverrides !== undefined) {
-        setBuiltinTemplateOverrides(j.builtinTemplateOverrides);
-      }
-      if (j.customBuiltinTemplates !== undefined) {
-        setCustomBuiltinTemplates(j.customBuiltinTemplates);
-      }
-      if (j.hiddenBuiltinTemplateIds !== undefined) {
-        setHiddenBuiltinTemplateIds(j.hiddenBuiltinTemplateIds);
-      }
-      if (j.builtinTemplateFolderIds !== undefined) {
-        setBuiltinTemplateFolderIds(j.builtinTemplateFolderIds);
-      }
-    },
-    [isAdmin, tx],
-  );
+  const {
+    persistBuiltinTemplateOverrides,
+    persistSystemTemplateData,
+    deleteSystemTemplate,
+    restoreSystemTemplate,
+  } = useMacroTemplateWorkspace({
+    isAdmin,
+    tx,
+    activeTemplateId,
+    setActiveTemplateId,
+    builtinTemplateOverrides,
+    setBuiltinTemplateOverrides,
+    customBuiltinTemplates,
+    setCustomBuiltinTemplates,
+    hiddenBuiltinTemplateIds,
+    setHiddenBuiltinTemplateIds,
+    builtinTemplateFolderIds,
+    setBuiltinTemplateFolderIds,
+  });
 
   const saveCurrentAsSystemTemplate = useCallback(
     async (nameInput: string, folderId?: string | null) => {
@@ -1264,52 +1198,6 @@ export function MacroSection() {
     setTemplateNameDraft("");
   }, []);
 
-  const deleteSystemTemplate = useCallback(
-    async (tpl: MacroChartTemplate) => {
-      if (!tpl.builtIn) return;
-      if (!isAdmin) {
-        window.alert(tx("仅管理员可删除系统模板"));
-        return;
-      }
-      const isHardcoded = HARDCODED_BUILTIN_TEMPLATE_IDS.has(tpl.id);
-      const msg = isHardcoded
-        ? tx("从系统模板列表中移除「{name}」？（内置模板将从全员列表隐藏，管理员覆盖配置一并清除）", { name: tpl.name })
-        : tx("删除系统模板「{name}」？删除后所有用户将无法再加载。", { name: tpl.name });
-      if (!window.confirm(msg)) return;
-
-      const nextFolderIds = { ...builtinTemplateFolderIds };
-      delete nextFolderIds[tpl.id];
-
-      try {
-        if (tpl.id.startsWith("builtin-custom-")) {
-          const nextCustom = customBuiltinTemplates.filter((t) => t.id !== tpl.id);
-          setCustomBuiltinTemplates(nextCustom);
-          setBuiltinTemplateFolderIds(nextFolderIds);
-          await persistSystemTemplateData({
-            customBuiltinTemplates: nextCustom,
-            builtinTemplateFolderIds: nextFolderIds,
-          });
-        } else {
-          const nextOverrides = { ...builtinTemplateOverrides };
-          delete nextOverrides[tpl.id];
-          const nextHidden = [...new Set([...hiddenBuiltinTemplateIds, tpl.id])];
-          setBuiltinTemplateOverrides(nextOverrides);
-          setHiddenBuiltinTemplateIds(nextHidden);
-          setBuiltinTemplateFolderIds(nextFolderIds);
-          await persistSystemTemplateData({
-            builtinTemplateOverrides: nextOverrides,
-            hiddenBuiltinTemplateIds: nextHidden,
-            builtinTemplateFolderIds: nextFolderIds,
-          });
-        }
-        if (activeTemplateId === tpl.id) setActiveTemplateId(null);
-      } catch (e) {
-        window.alert(e instanceof Error ? e.message : tx("删除系统模板失败"));
-      }
-    },
-    [activeTemplateId, builtinTemplateFolderIds, builtinTemplateOverrides, customBuiltinTemplates, hiddenBuiltinTemplateIds, isAdmin, persistSystemTemplateData, tx],
-  );
-
   const deleteActiveTemplate = useCallback(() => {
     if (!activeTemplate) return;
     if (activeTemplate.builtIn) {
@@ -1320,24 +1208,6 @@ export function MacroSection() {
     setSavedTemplates((prev) => prev.filter((x) => x.id !== activeTemplate.id));
     setActiveTemplateId(null);
   }, [activeTemplate, deleteSystemTemplate, tx]);
-
-  const restoreSystemTemplate = useCallback(
-    async (templateId: string) => {
-      if (!isAdmin) {
-        window.alert(tx("仅管理员可恢复系统模板"));
-        return;
-      }
-      const nextHidden = hiddenBuiltinTemplateIds.filter((id) => id !== templateId);
-      setHiddenBuiltinTemplateIds(nextHidden);
-      try {
-        await persistSystemTemplateData({ hiddenBuiltinTemplateIds: nextHidden });
-      } catch (e) {
-        setHiddenBuiltinTemplateIds(hiddenBuiltinTemplateIds);
-        window.alert(e instanceof Error ? e.message : tx("恢复系统模板失败"));
-      }
-    },
-    [hiddenBuiltinTemplateIds, isAdmin, persistSystemTemplateData, tx],
-  );
 
   useEffect(() => {
     if (!catalogAllowlist) return;
@@ -1410,187 +1280,31 @@ export function MacroSection() {
     [derivedCalcs, mdsUnitByKey, selectedKeyOptions, seriesCalcConfigMap],
   );
 
-  const displayPayload = useMemo<MacroPayload | null>(() => {
-    if (!rawPayload) return null;
-
-    // unified API 会把 `mds:key::variant` 去重为基础 key；在展示层按模板选中的
-    // 变体键复制同一原始序列，再分别执行期末/年度等重采样配置。
-    const rawSeriesInputs = [...rawPayload.series];
-    const rawByKey = new Map(
-      rawPayload.series
-        .map((series) => [series.key?.trim() ?? "", series] as const)
-        .filter(([key]) => Boolean(key)),
-    );
-    const inputKeys = new Set(rawSeriesInputs.map((series) => series.key?.trim() ?? ""));
-    for (const selectedKey of selectedKeys) {
-      const variantAt = selectedKey.indexOf("::");
-      if (variantAt < 0 || inputKeys.has(selectedKey)) continue;
-      const baseKey = selectedKey.slice(0, variantAt);
-      const baseSeries = rawByKey.get(baseKey);
-      if (!baseSeries) continue;
-      rawSeriesInputs.push({ ...baseSeries, key: selectedKey });
-      inputKeys.add(selectedKey);
-    }
-
-    const work: SeriesWorking[] = rawSeriesInputs
-      .map((s) => {
-        const key = s.key?.trim();
-        if (!key) return null;
-        const cfg = resolveSeriesCalcConfig(key, seriesCalcConfigMap);
-        const scaled = s.data.map((v) => {
-          const adjusted = applyUnitAdjust(v, cfg.unit);
-          return adjusted == null ? null : adjusted * (cfg.scale ?? 1);
-        });
-        // v2 运算链按用户排列顺序执行；没有 steps 的历史模板继续走原有固定管线。
-        // 历史管线保持“滚动均值 → 重采样 → 变换”的语义，避免旧模板结果漂移。
-        let outCategories = rawPayload.categories;
-        let transformed: (number | null)[];
-        if (cfg.steps?.length) {
-          const stepped = applyMacroSeriesSteps(outCategories, scaled, cfg.steps);
-          outCategories = stepped.categories;
-          transformed = stepped.data;
-        } else {
-          let outValues = cfg.rollingWindow
-            ? trailingMean(scaled, cfg.rollingWindow)
-            : scaled;
-          if (cfg.frequency !== "keep") {
-            const sampled = resampleSeries(
-              outCategories,
-              outValues,
-              cfg.frequency,
-              cfg.resampleMethod,
-            );
-            outCategories = sampled.categories;
-            outValues = sampled.data;
-          }
-          transformed = applyMacroSeriesOp(outCategories, outValues, cfg.op);
-        }
-        const label = resolveSeriesLabel(key) || catalogLabelByKey.get(key) || s.name;
-        const suffix = buildMacroSeriesCalcSuffix(cfg);
-        const baseName = suffix ? `${label}（${suffix}）` : label;
-        const unit = effectiveMacroSeriesUnit(key, cfg, mdsUnitByKey);
-        const axis = effectiveSeriesVisualMap[key]?.axis;
-        return {
-          key,
-          name: decorateMacroSeriesDisplayName(baseName, { unit, axis }),
-          categories: outCategories,
-          data: transformed,
-          unit,
-        } as SeriesWorking;
-      })
-      .filter((x): x is SeriesWorking => Boolean(x));
-
-    if (work.length === 0) {
-      return { ...rawPayload, categories: [], series: [] };
-    }
-
-    const byKey = new Map(work.map((x) => [x.key, x]));
-    const rawInputByKey = new Map(
-      rawSeriesInputs
-        .map((series) => {
-          const key = series.key?.trim();
-          return key
-            ? [key, {
-                key,
-                name: series.name,
-                categories: rawPayload.categories,
-                data: series.data,
-                unit: effectiveMacroSeriesUnit(key, DEFAULT_SERIES_CALC_CONFIG, mdsUnitByKey),
-              }] as const
-            : null;
-        })
-        .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry)),
-    );
-    const derivedSeries: SeriesWorking[] = [];
-    const calculationGraph = sortMacroDerivedCalculations(derivedCalcs);
-    for (const calc of calculationGraph.ordered) {
-      const key = `calc:${calc.id}`;
-      let derived: SeriesWorking | null = null;
-      if (calc.single) {
-        const source = calc.single.inputKey.startsWith("calc:")
-          ? byKey.get(calc.single.inputKey)
-          : rawInputByKey.get(calc.single.inputKey);
-        if (!source) continue;
-        const result = applyMacroSeriesSteps(source.categories, source.data, calc.single.steps);
-        const unit = calc.unitLabel ?? effectiveMacroSeriesUnit(
-          calc.single.inputKey,
-          { ...DEFAULT_SERIES_CALC_CONFIG, steps: calc.single.steps },
-          mdsUnitByKey,
-        ) ?? source.unit ?? null;
-        derived = {
-          key,
-          name: calc.name,
-          categories: result.categories,
-          data: result.data,
-          unit,
-        };
-      } else if (calc.advanced) {
-        const result = evaluateAdvancedMacroCalculation(
-          calc.advanced,
-          byKey as Map<string, MacroCalculationSeries>,
-        );
-        if (!result.diagnostics.error) {
-          derived = { key, name: calc.name, categories: result.categories, data: result.data, unit: calc.unitLabel ?? result.diagnostics.outputUnit ?? null };
-        }
-      } else {
-        const left = byKey.get(calc.leftKey);
-        const right = byKey.get(calc.rightKey);
-        if (!left || !right) continue;
-        derived = deriveSeries(left, right, calc.op, calc.name, key, {
-          leftScale: calc.leftScale,
-          rightScale: calc.rightScale,
-          scale: calc.scale,
-        });
-        if (calc.postOp) derived.data = applyMacroSeriesOp(derived.categories, derived.data, calc.postOp);
-      }
-      if (!derived) continue;
-      if (calc.unitLabel) derived.unit = calc.unitLabel;
-      // 允许后续 calc 引用前序 calc，支持 (A+B)−(C+D) 这类多步公式。
-      byKey.set(key, derived);
-      derived.name = decorateMacroSeriesDisplayName(calc.name, {
-        unit: derived.unit,
-        axis: effectiveSeriesVisualMap[key]?.axis,
-      });
-      if (!calc.hidden && !calc.disabled) derivedSeries.push(derived);
-    }
-
-    // “提取数据”必须保留所有已选指标；未分配到图表（null）只影响图表分组，
-    // 不能把指标从提取结果中移除。
-    const unorderedSeries = [...work, ...derivedSeries];
-    const seriesOrder = new Map(orderedDisplayKeys.map((key, index) => [key, index]));
-    const allSeries = unorderedSeries
-      .map((series, index) => ({ series, index }))
-      .sort((a, b) => {
-        const aOrder = seriesOrder.get(a.series.key) ?? Number.MAX_SAFE_INTEGER;
-        const bOrder = seriesOrder.get(b.series.key) ?? Number.MAX_SAFE_INTEGER;
-        return aOrder - bOrder || a.index - b.index;
-      })
-      .map(({ series }) => series);
-    const allCategories = collectAlignedPeriodKeys(allSeries);
-    const finalSeries = allSeries.map((s) => {
-      const m = seriesToAlignedValueMap(s.categories, s.data);
-      return {
-        key: s.key,
-        name: s.name,
-        data: allCategories.map((c) => m.get(c) ?? null),
-      };
-    });
-    return {
-      ...rawPayload,
-      categories: allCategories,
-      series: finalSeries,
-    };
-  }, [
-    catalogLabelByKey,
-    derivedCalcs,
-    mdsUnitByKey,
-    orderedDisplayKeys,
-    selectedKeys,
-    rawPayload,
-    resolveSeriesLabel,
-    seriesCalcConfigMap,
-    effectiveSeriesVisualMap,
-  ]);
+  const displayPayload = useMemo(
+    () =>
+      buildMacroDisplayPayload({
+        rawPayload,
+        selectedKeys,
+        seriesCalcConfigMap,
+        derivedCalcs,
+        catalogLabelByKey,
+        mdsUnitByKey,
+        orderedDisplayKeys,
+        resolveSeriesLabel,
+        effectiveSeriesVisualMap,
+      }),
+    [
+      catalogLabelByKey,
+      derivedCalcs,
+      mdsUnitByKey,
+      orderedDisplayKeys,
+      selectedKeys,
+      rawPayload,
+      resolveSeriesLabel,
+      seriesCalcConfigMap,
+      effectiveSeriesVisualMap,
+    ],
+  );
 
   /** CPI 环比表槽位自拉数据，允许无 selectedKeys 时仍进入图表区 */
   const chartsAllowEmptyPayload = useMemo(() => {
