@@ -6,6 +6,8 @@
 # Optional Slack: DATA_LAG_SLACK_WEBHOOK_URL or CHINA_PROXY_SLACK_WEBHOOK_URL
 set -euo pipefail
 
+# Env (Slack webhook / proxy URL) comes from `npm run data:check-china-proxy`
+# → `dotenv -e .env.local`. Bare bash invocations must export vars themselves.
 PROXY_URL="${CHINA_OFFICIAL_PROXY_URL:-http://127.0.0.1:18080}"
 TIMEOUT_SEC="${CHINA_PROXY_CHECK_TIMEOUT_SEC:-25}"
 HOSTS=(

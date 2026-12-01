@@ -22,6 +22,7 @@ UPSTREAM_CONF="${UPSTREAM_CONF:-/etc/nginx/conf.d/finance-site-upstream.conf}"
 NGINX_SITE="${NGINX_SITE:-/etc/nginx/sites-enabled/finance-site}"
 
 WORKER_LOCK=/tmp/finance-data-worker.lock
+WORKER_SAFE_LOCK=/tmp/finance-data-worker-safe.lock
 CALENDAR_LOCK=/tmp/finance-sync-calendar.lock
 SECTOR_LOCK=/tmp/finance-sector-daily-disclosures.lock
 BILLING_LOCK=/tmp/finance-billing.lock
@@ -313,9 +314,11 @@ if [ -f scripts/ops/prune-worker-releases.sh ]; then
 fi
 
 # --- 3) 拿锁后再 migrate / data:apply / 切换 worker 检出（旧站仍在服务）---
-log "等待 worker/calendar/sector/billing 锁..."
+log "等待 worker/safe-worker/calendar/sector/billing 锁..."
 exec 8>"$WORKER_LOCK"
 flock -w 1800 8 || die "等待 data-worker 锁超时"
+exec 5>"$WORKER_SAFE_LOCK"
+flock -w 1800 5 || die "等待 data-worker-safe 锁超时"
 exec 9>"$CALENDAR_LOCK"
 flock -w 1800 9 || die "等待 sync-calendar 锁超时"
 exec 7>"$SECTOR_LOCK"

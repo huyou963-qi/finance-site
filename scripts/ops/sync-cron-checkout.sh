@@ -5,6 +5,7 @@ set -eu
 SRC_PATH="${1:-/opt/finance-site}"
 JP_PATH="${2:-/opt/finance-site-jp-data}"
 WORKER_LOCK=/tmp/finance-data-worker.lock
+WORKER_SAFE_LOCK=/tmp/finance-data-worker-safe.lock
 CALENDAR_LOCK=/tmp/finance-sync-calendar.lock
 RELEASE_ROOT="${JP_PATH}-releases"
 log() { echo "[sync-cron-checkout] $*"; }
@@ -16,9 +17,10 @@ log() { echo "[sync-cron-checkout] $*"; }
 command -v flock >/dev/null 2>&1 || { log "flock is required" >&2; exit 1; }
 
 # 部署调用方必须在替换网站共享依赖之前拿锁；手动调用也必须等待锁。
-# 超时立即失败，绝不降级为无锁覆盖。
+# 超时立即失败，绝不降级为无锁覆盖。macro + SAFE 分锁后须两把都拿到。
 if [ "${SYNC_CRON_CHECKOUT_LOCKED:-}" != "1" ]; then
   exec env SYNC_CRON_CHECKOUT_LOCKED=1 flock -w 1800 "$WORKER_LOCK" \
+    flock -w 1800 "$WORKER_SAFE_LOCK" \
     flock -w 1800 "$CALENDAR_LOCK" sh "$0" "$SRC_PATH" "$JP_PATH"
 fi
 
