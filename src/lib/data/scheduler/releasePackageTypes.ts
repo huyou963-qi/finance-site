@@ -13,6 +13,11 @@ export type ReleasePackageMemberRule = {
   instrumentCodes?: string[];
   /** 后缀 `*` 表示前缀匹配，如 `sched_fred_JTS` */
   instrumentCodePatterns?: string[];
+  /**
+   * 匹配 DataSubscription.sourceSeriesKey 前缀（如 `property|` / `price|`）。
+   * 与 instrumentCodePatterns 同时存在时须两者都命中，用于同 code 前缀、不同发布源的拆包。
+   */
+  sourceSeriesKeyPrefixes?: string[];
 };
 
 export type ReleasePackageDef = {

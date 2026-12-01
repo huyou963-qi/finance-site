@@ -17,12 +17,59 @@ const HTML = `
   <tr>${"<td>9:30</td>".repeat(12)}</tr>
 </table>`;
 
-test("mixed real-estate package waits for housing AND macro release, not 09:30 alone", () => {
+test("split real-estate packages follow their own official titles", () => {
   const releases = parseNbsOfficialCalendarPage(HTML);
   const macro = releases.find((r) => r.releaseMonth === 10 && r.title === "国民经济运行情况")!;
-  const housing = { ...macro, title: "商品住宅销售价格指数月度报告", releaseAt: new Date("2026-10-19T01:30:00Z"), releaseHour: 9, releaseMinute: 30 };
-  const all = [...releases, housing].sort((a,b) => a.releaseAt.getTime()-b.releaseAt.getTime());
-  assert.equal(nextNbsOfficialReleaseForPackage(all, "cn.nbs.real-estate", new Date("2026-10-10Z"))?.releaseAt.toISOString(), "2026-10-19T02:00:00.000Z");
+  const housing = {
+    ...macro,
+    title: "商品住宅销售价格指数月度报告",
+    releaseAt: new Date("2026-10-19T01:30:00Z"),
+    releaseHour: 9,
+    releaseMinute: 30,
+  };
+  const all = [...releases, housing].sort((a, b) => a.releaseAt.getTime() - b.releaseAt.getTime());
+  assert.equal(
+    nextNbsOfficialReleaseForPackage(all, "cn.nbs.real-estate-property", new Date("2026-10-10Z"))
+      ?.releaseAt.toISOString(),
+    "2026-10-19T02:00:00.000Z",
+  );
+  assert.equal(
+    nextNbsOfficialReleaseForPackage(all, "cn.nbs.real-estate-prices", new Date("2026-10-10Z"))
+      ?.releaseAt.toISOString(),
+    "2026-10-19T01:30:00.000Z",
+  );
+});
+
+test("industrial enterprise finance and capacity packages match official calendar titles", () => {
+  const releases = parseNbsOfficialCalendarPage(HTML);
+  const finance = {
+    ...releases[0]!,
+    title: "工业经济效益月度报告",
+    releaseMonth: 11,
+    releaseDay: 27,
+    releaseAt: new Date("2026-11-27T01:30:00Z"),
+  };
+  const capacity = {
+    ...releases[0]!,
+    title: "全国工业产能利用率季度报告",
+    releaseMonth: 10,
+    releaseDay: 19,
+    releaseAt: new Date("2026-10-19T02:00:00Z"),
+  };
+  const all = [...releases, finance, capacity];
+  assert.equal(
+    nextNbsOfficialReleaseForPackage(all, "cn.nbs.industrial-enterprise-finance", new Date("2026-11-01Z"))
+      ?.title,
+    "工业经济效益月度报告",
+  );
+  assert.equal(
+    nextNbsOfficialReleaseForPackage(
+      all,
+      "cn.nbs.industrial-capacity-utilization",
+      new Date("2026-10-01Z"),
+    )?.title,
+    "全国工业产能利用率季度报告",
+  );
 });
 
 test("parses official NBS Beijing dates, rowspans, and two PMI releases in March", () => {

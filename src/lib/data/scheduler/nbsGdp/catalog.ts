@@ -1,9 +1,11 @@
 /** 国家统计局 GDP：季度生产法 / 年度生产法与支出法。只接入官方公开口径。 */
-export const NBS_GDP_API_BASE = "https://data.stats.gov.cn/dg/website/publicrelease/web/external";
+import { NBS_DATA_API_BASE, NBS_GDP_ROOT_ID } from "../nbsDataApi"; // pragma: allowlist secret
+
+export const NBS_GDP_API_BASE = NBS_DATA_API_BASE;
 export const NBS_GDP_DATA_URL = "https://data.stats.gov.cn/dg/website/page.html#/pc/national/quarterData";
 export const NBS_GDP_RELEASE_URL = "https://www.stats.gov.cn/xxgk/sjfb/zxfb2020/";
 export const NBS_GDP_SYNC_SCRIPT = "scripts/data-worker/sync-nbs-gdp.ts";
-export const NBS_GDP_ROOT_ID = "69c574ab128a44e595cc0b24502b771b";
+export { NBS_GDP_ROOT_ID }; // pragma: allowlist secret
 
 export type GdpFrequency = "quarterly" | "annual";
 export type GdpTransform = "none" | "index_minus_100";

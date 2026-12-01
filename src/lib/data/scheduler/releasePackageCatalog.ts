@@ -35,6 +35,8 @@ import { mergedUsovFredMap } from "./usovFredMap";
 import { NBS_CPI_INSTRUMENT_CODES } from "./nbsCpi/catalog";
 import { US_BOP_INTERNATIONAL_TRANSACTIONS_FRED_IDS } from "./usBalanceOfPaymentsFredSeedCatalog";
 import { CAIXIN_PMI_INSTRUMENT_CODE } from "./tradingEconomicsIndicator/caixinPmiCatalog";
+import { CAIXIN_SERVICES_PMI_INSTRUMENT_CODE } from "./tradingEconomicsIndicator/caixinServicesPmiCatalog";
+import { CAIXIN_COMPOSITE_PMI_INSTRUMENT_CODE } from "./tradingEconomicsIndicator/caixinCompositePmiCatalog";
 import { EURO_COMPOSITE_PMI_INSTRUMENT_CODE } from "./tradingEconomicsIndicator/euroCompositePmiCatalog";
 import { ECB_CORE_SERIES, ECB_KEY_RATE_PROBE_HOURS, EUROSTAT_CORE_SERIES, EUROSTAT_FAST_PROBE_HOURS, EUROSTAT_REVISION_PROBE_HOURS } from "./europeCore/catalog";
 import { MANHEIM_MUVVI_CODE, MANHEIM_MUVVI_PACKAGE_ID } from "./manheimMuvvi/catalog";
@@ -695,6 +697,46 @@ export const RELEASE_PACKAGE_CATALOG: readonly ReleasePackageDef[] = [
       instrumentCodes: [CAIXIN_PMI_INSTRUMENT_CODE],
     },
   }),
+  pkg("cn.spglobal.services-pmi", "中国服务业PMI（民间口径）", {
+    labelEn: "China General Services PMI (S&P Global, private survey)",
+    countryCode: "CN",
+    granularity: "MONTHLY",
+    sortOrder: 255,
+    calendar: {
+      countryCodes: ["CN"],
+      keywords: [
+        "ratingdog services pmi",
+        "ratingdog china services pmi",
+        "ratingdog general services pmi",
+        "caixin services pmi",
+        "china general services pmi",
+      ],
+      excludeKeywords: ["composite", "manufacturing", "flash"],
+    },
+    members: {
+      instrumentCodes: [CAIXIN_SERVICES_PMI_INSTRUMENT_CODE],
+    },
+  }),
+  pkg("cn.spglobal.composite-pmi", "中国综合PMI（民间口径）", {
+    labelEn: "China General Composite PMI (S&P Global, private survey)",
+    countryCode: "CN",
+    granularity: "MONTHLY",
+    sortOrder: 255,
+    calendar: {
+      countryCodes: ["CN"],
+      keywords: [
+        "ratingdog composite pmi",
+        "ratingdog china composite pmi",
+        "ratingdog general composite pmi",
+        "caixin composite pmi",
+        "china general composite pmi",
+      ],
+      excludeKeywords: ["services", "manufacturing", "flash", "euro"],
+    },
+    members: {
+      instrumentCodes: [CAIXIN_COMPOSITE_PMI_INSTRUMENT_CODE],
+    },
+  }),
   pkg("eu.spglobal.composite-pmi", "欧元区综合PMI", {
     labelEn: "Eurozone Composite PMI (S&P Global)",
     countryCode: "EU",
@@ -763,6 +805,40 @@ export const RELEASE_PACKAGE_CATALOG: readonly ReleasePackageDef[] = [
     calendar: { countryCodes: ["CN"], keywords: ["china industrial production", "chinese industrial production"], excludeKeywords: ["pmi", "ppi"] },
     members: { instrumentCodePatterns: ["nbs_cn_industrial_*"] },
   }),
+  pkg("cn.nbs.industrial-enterprise-finance", "中国规模以上工业企业利润与存货", {
+    labelEn: "China Industrial Enterprise Profits and Inventories",
+    countryCode: "CN",
+    agencyId: "cn-nbs",
+    granularity: "MONTHLY",
+    sortOrder: 136,
+    calendar: {
+      countryCodes: ["CN"],
+      keywords: [
+        "china industrial profits",
+        "chinese industrial profits",
+        "china industrial enterprise profits",
+      ],
+      excludeKeywords: ["pmi", "capacity"],
+    },
+    members: { instrumentCodePatterns: ["nbs_cn_ie_*"] },
+  }),
+  pkg("cn.nbs.industrial-capacity-utilization", "中国工业产能利用率", {
+    labelEn: "China Industrial Capacity Utilization",
+    countryCode: "CN",
+    agencyId: "cn-nbs",
+    granularity: "QUARTERLY",
+    sortOrder: 136,
+    calendar: {
+      countryCodes: ["CN"],
+      keywords: [
+        "china capacity utilization",
+        "chinese capacity utilization",
+        "china industrial capacity utilization",
+      ],
+      excludeKeywords: ["pmi", "profits"],
+    },
+    members: { instrumentCodePatterns: ["nbs_cn_caputil_*"] },
+  }),
   pkg("cn.nbs.gdp", "中国国内生产总值", {
     labelEn: "China Gross Domestic Product",
     countryCode: "CN",
@@ -781,17 +857,37 @@ export const RELEASE_PACKAGE_CATALOG: readonly ReleasePackageDef[] = [
     calendar: { countryCodes: ["CN"], keywords: ["china fixed asset investment", "chinese fixed asset investment", "china fixed investment"], excludeKeywords: ["real estate price"] },
     members: { instrumentCodePatterns: ["nbs_cn_fai_*"] },
   }),
-  pkg("cn.nbs.real-estate", "中国房地产开发与70城住房价格", {
-    labelEn: "China Property Investment and Home Prices",
+  // 开发投资随国民经济运行稿；70城房价另有价格指数月报。混合包要等两份同月
+  // 都出齐才推进，且任一成员失败会污染整包数百序列——拆成两个发布包。
+  pkg("cn.nbs.real-estate-property", "中国房地产开发与销售", {
+    labelEn: "China Real Estate Development and Sales",
     countryCode: "CN",
     agencyId: "cn-nbs",
     granularity: "MONTHLY",
     sortOrder: 139,
     calendar: {
       countryCodes: ["CN"],
-      keywords: ["China House Price Index", "China Property Investment"],
+      keywords: ["China Property Investment", "China Real Estate Investment"],
     },
-    members: { instrumentCodePatterns: ["nbs_cn_realestate_*"] },
+    members: {
+      instrumentCodePatterns: ["nbs_cn_realestate_*"],
+      sourceSeriesKeyPrefixes: ["property|"],
+    },
+  }),
+  pkg("cn.nbs.real-estate-prices", "中国70城住房价格", {
+    labelEn: "China 70-City Residential Prices",
+    countryCode: "CN",
+    agencyId: "cn-nbs",
+    granularity: "MONTHLY",
+    sortOrder: 139,
+    calendar: {
+      countryCodes: ["CN"],
+      keywords: ["China House Price Index", "China Residential Property Prices"],
+    },
+    members: {
+      instrumentCodePatterns: ["nbs_cn_realestate_*"],
+      sourceSeriesKeyPrefixes: ["price|"],
+    },
   }),
   pkg("cn.mofcom.trade", "中国货物贸易", {
     labelEn: "China Merchandise Trade",
@@ -1518,27 +1614,38 @@ export const RELEASE_PACKAGE_CATALOG: readonly ReleasePackageDef[] = [
 ] as const;
 
 /** 已合并且必须由 seed 从数据库删除的旧发布包。 */
-export const RETIRED_RELEASE_PACKAGE_IDS = ["us.bea.core_pce"] as const;
+export const RETIRED_RELEASE_PACKAGE_IDS = [
+  "us.bea.core_pce",
+  "cn.nbs.real-estate",
+] as const;
 
 export function instrumentMatchesPackageMember(
-  inst: { code: string; fredSeriesId: string | null },
+  inst: { code: string; fredSeriesId: string | null; sourceSeriesKey?: string | null },
   rule: ReleasePackageMemberRule,
 ): boolean {
   const fred = inst.fredSeriesId?.toUpperCase() ?? "";
-  if (rule.fredSeriesIds?.some((id) => id.toUpperCase() === fred)) return true;
-  if (rule.instrumentCodes?.includes(inst.code)) return true;
+  let codeMatched = false;
+  if (rule.fredSeriesIds?.some((id) => id.toUpperCase() === fred)) codeMatched = true;
+  if (rule.instrumentCodes?.includes(inst.code)) codeMatched = true;
   for (const pat of rule.instrumentCodePatterns ?? []) {
     if (pat.endsWith("*")) {
-      if (inst.code.startsWith(pat.slice(0, -1))) return true;
+      if (inst.code.startsWith(pat.slice(0, -1))) codeMatched = true;
     } else if (inst.code === pat || inst.code.startsWith(`${pat}_`)) {
-      return true;
+      codeMatched = true;
     }
   }
-  return false;
+  if (!codeMatched && (rule.fredSeriesIds || rule.instrumentCodes || rule.instrumentCodePatterns)) {
+    return false;
+  }
+  if (rule.sourceSeriesKeyPrefixes?.length) {
+    const key = inst.sourceSeriesKey ?? "";
+    if (!rule.sourceSeriesKeyPrefixes.some((prefix) => key.startsWith(prefix))) return false;
+  }
+  return codeMatched || Boolean(rule.sourceSeriesKeyPrefixes?.length && inst.sourceSeriesKey);
 }
 
 export function findPackageForInstrument(
-  inst: { code: string; fredSeriesId: string | null },
+  inst: { code: string; fredSeriesId: string | null; sourceSeriesKey?: string | null },
   catalog: readonly ReleasePackageDef[] = RELEASE_PACKAGE_CATALOG,
 ): ReleasePackageDef | null {
   for (const def of catalog) {

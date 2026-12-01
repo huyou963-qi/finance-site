@@ -1,11 +1,13 @@
 /** 国家统计局固定资产投资：月度累计同比、年度名义值/同比；环比仅官方发布总项。 */
-export const NBS_FAI_API_BASE = "https://data.stats.gov.cn/dg/website/publicrelease/web/external";
+import { NBS_DATA_API_BASE, NBS_MONTHLY_ROOT_ID } from "../nbsDataApi"; // pragma: allowlist secret
+
+export const NBS_FAI_API_BASE = NBS_DATA_API_BASE;
 export const NBS_FAI_DATA_URL = "https://data.stats.gov.cn/dg/website/page.html#/pc/national/monthData";
 export const NBS_FAI_RELEASE_INDEX_URL = "https://www.stats.gov.cn/sj/zxfb/";
 export const NBS_FAI_RELEASE_URL = "https://www.stats.gov.cn/sj/zxfb/202607/t20260715_1964124.html";
 export const NBS_FAI_SYNC_SCRIPT = "scripts/data-worker/sync-nbs-fai.ts";
-export const NBS_FAI_MONTHLY_ROOT_ID = "fc982599aa684be7969d7b90b1bd0e84";
-export const NBS_FAI_ANNUAL_ROOT_ID = "884c062607104a91967b22742537f44f";
+export const NBS_FAI_MONTHLY_ROOT_ID = NBS_MONTHLY_ROOT_ID; // pragma: allowlist secret
+export const NBS_FAI_ANNUAL_ROOT_ID = "884c062607104a91967b22742537f44f"; // pragma: allowlist secret
 
 // Scoped, source-evidenced supplement; never substitute a broad service-sector
 // rate for an unpublished detailed industry. New years continue through the

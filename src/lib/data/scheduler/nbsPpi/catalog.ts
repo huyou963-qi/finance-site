@@ -1,8 +1,8 @@
 /** 国家统计局中国 PPI：官方国家数据 JSON（全国、月频）。 */
 
-export const NBS_DATA_API_BASE =
-  "https://data.stats.gov.cn/dg/website/publicrelease/web/external";
-export const NBS_MONTHLY_ROOT_ID = "fc982599aa684be7969d7b90b1bd0e84";
+import { NBS_DATA_API_BASE, NBS_MONTHLY_ROOT_ID } from "../nbsDataApi"; // pragma: allowlist secret
+
+export { NBS_DATA_API_BASE, NBS_MONTHLY_ROOT_ID }; // pragma: allowlist secret
 export const NBS_PPI_INDEX_URL = "https://data.stats.gov.cn/easyquery.htm?cn=A01";
 export const NBS_PPI_SYNC_SCRIPT = "scripts/data-worker/sync-nbs-ppi.ts";
 
