@@ -848,6 +848,16 @@ export const RELEASE_PACKAGE_CATALOG: readonly ReleasePackageDef[] = [
     calendar: { countryCodes: ["CN"], keywords: ["china gdp", "chinese gdp", "china gross domestic product"], excludeKeywords: ["pmi", "ppi"] },
     members: { instrumentCodePatterns: ["nbs_cn_gdp_*"] },
   }),
+  // 年度人口随统计公报/国民经济运行情况发布，无稳定 TE 预告；168h probe 捕获年更与修订。
+  probePkg("cn.nbs.population", "中国人口", {
+    labelEn: "China Population",
+    countryCode: "CN",
+    agencyId: "cn-nbs",
+    granularity: "ANNUAL",
+    intervalHours: 168,
+    sortOrder: 137,
+    members: { instrumentCodePatterns: ["nbs_cn_pop_*"] },
+  }),
   pkg("cn.nbs.fixed-asset-investment", "中国固定资产投资", {
     labelEn: "China Fixed Asset Investment",
     countryCode: "CN",
