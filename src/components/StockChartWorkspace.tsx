@@ -14,7 +14,6 @@ import {
   createSeriesMarkers,
   CrosshairMode,
   HistogramSeries,
-  isBusinessDay,
   LineSeries,
   LineType,
   type CandlestickData,
@@ -22,7 +21,6 @@ import {
   type LineData,
   type IChartApi,
   type IPriceLine,
-  type PriceFormat,
   type ISeriesApi,
   type SeriesMarker,
   type Time,
@@ -30,20 +28,21 @@ import {
 } from "lightweight-charts";
 import { ChartTimeRangeBrush } from "@/components/chart/ChartTimeRangeBrush";
 import { ChartEventMarkersToolbar } from "@/components/chart/ChartEventMarkersToolbar";
-import { SubPaneIndicatorSettings } from "@/components/chart/SubPaneIndicatorSettings";
-import { FormulaIndicatorDialog } from "@/components/chart/FormulaIndicatorDialog";
+import {
+  StockChartEmptyState,
+  StockChartErrorState,
+  StockChartLoadingState,
+  StockChartSubPaneChrome,
+} from "@/components/chart/StockChartSubPaneChrome";
 import { compileIndicatorFormula, type IndicatorProgram } from "@/lib/chart/indicatorFormula";
 import {
   FORMULA_PRESETS,
-  formulaOutputColor,
-  formulaOutputData,
   formulaVolumes,
-  isFormulaIndicator,
   loadSavedFormulas,
   saveFormulas,
   type FormulaIndicatorId,
-  type SavedFormula,
   type FormulaPreset,
+  type SavedFormula,
 } from "@/lib/chart/formulaIndicators";
 import {
   CLASSIC_INDICATORS,
@@ -59,6 +58,7 @@ import { classifyChartSymbol } from "@/lib/data/chartSymbolProfile";
 import { ChartLayersPanel } from "@/components/chart/ChartLayersPanel";
 import { drawingPointAtPixel, drawingDragPixel, pauseDrawingNavigation } from "@/lib/chart/drawingPointer";
 import { useMarketDrawings } from "@/hooks/useMarketDrawings";
+import { useKlinePayload, KLINE_INITIAL_LIMIT } from "@/hooks/useKlinePayload";
 import { MarketDrawingToolbar } from "@/components/chart/MarketDrawingToolbar";
 import { createDrawing, pointCount, updateDrawingPoint, type DrawingTool, type MarketDrawing } from "@/lib/chart/marketDrawings";
 import { useChartLayers } from "@/hooks/useChartLayers";
@@ -82,17 +82,10 @@ import { localCompanyEventMarkers, type CompanyMilestone } from "@/lib/equity/co
 import { unixSecToContextDate } from "@/lib/data/marketEvents";
 import { KlineRangeStatsPanel } from "@/components/chart/KlineRangeStatsPanel";
 import {
-  computeKlineRangeStats,
   computeRangeOverlayPx,
   rangeBarIndexAtPixel,
   computeVisibleRangeExtrema,
-  type KlineRangeStatsResult,
 } from "@/lib/chart/klineRangeStats";
-import {
-  computeAllLayerRangeStats,
-  type LayerRangeSeriesInput,
-  type LayerRangeStatsResult,
-} from "@/lib/chart/layerRangeStats";
 import {
   pickDrawingAt,
   type DrawingHitTarget,
@@ -102,13 +95,8 @@ import {
   klineDebugLog,
   logCandleSeriesReport,
 } from "@/lib/data/klineDebug";
-import { mergeKlinePayload } from "@/lib/data/klineMerge";
-import type { KlinePayload } from "@/lib/data/types";
 import {
   bollinger,
-  kdj,
-  macd,
-  rsi,
   sma,
 } from "@/lib/chart/technicalIndicators";
 import {
@@ -128,7 +116,6 @@ import {
   loadKlineCandleColorMode,
   saveKlineCandleColorMode,
   type KlineCandleColorMode,
-  type KlineCandleColors,
 } from "@/lib/chart/klineColorScheme";
 import {
   peLineFromQuarterlyPe,
@@ -149,35 +136,40 @@ import {
   barMsForInterval,
   isKlineDateInterval,
   isKlineInterval,
-  KLINE_PAGE_SIZE,
-  klineExclusiveCutBeforeOldest,
   type KlineInterval,
 } from "@/lib/data/klineShared";
 import { randomUUID } from "@/lib/randomId";
 import { KLINE, SITE } from "@/lib/siteTheme";
 import { useTr } from "@/i18n/TextProvider";
-import type { Tr } from "@/i18n/text";
 import { useLocale } from "next-intl";
-import { formatCompactNumber } from "@/lib/i18n/format";
-
-/** 首屏与每次向左追加的条数（与 /api/data/klines?limit= 一致） */
-const KLINE_INITIAL_LIMIT = KLINE_PAGE_SIZE;
-
-/**
- * 将 lightweight-charts 横轴 `Time`（UTCTimestamp / BusinessDay / ISO 串）统一为 Unix 秒。
- * 日/周 K 的 `getVisibleRange().from` 常为 BusinessDay，若用 `typeof === "number"` 判断会永远为 false，导致向左预取历史从不触发。
- */
-function horzTimeToUnixSec(t: Time): number | null {
-  if (typeof t === "number" && Number.isFinite(t)) return t;
-  if (typeof t === "string") {
-    const ms = Date.parse(t);
-    return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
-  }
-  if (isBusinessDay(t)) {
-    return Math.floor(Date.UTC(t.year, t.month - 1, t.day) / 1000);
-  }
-  return null;
-}
+import {
+  chartTimeFormatter,
+  formatBarTimeLabel,
+  fmtPriceCompact,
+  fmtVolumeZh,
+  horzTimeToUnixSec,
+} from "@/lib/chart/stockChartFormat";
+import {
+  appendSubPaneSeries,
+  applySubPaneToolbarScaleMargins,
+  COLLAPSED_SUB_PANE_BAR_PX,
+  emptySubPanes,
+  SUB_PANE_TOOLBAR_PX,
+  updateSubPaneSeriesData,
+  writeToolbarTopCssVars,
+  type SubPaneHandles,
+  type SubPaneIndicatorParams,
+  type SubPaneSlot,
+} from "@/lib/chart/subPaneSeries";
+import {
+  buildRangeStatEntry,
+  derivedToLayerRangeInputs,
+  RANGE_PALETTE,
+  rangePanelTitle,
+  serializeRangeEntriesToWire,
+  wireSpecsToRangeEntries,
+  type RangeStatEntry,
+} from "@/lib/chart/rangeStatWire";
 
 /** 可见逻辑索引左缘小于等于该值时尝试加载更早 K 线（与柱数无关，略放大以减少漏触发） */
 const LOGICAL_PREFETCH_EDGE = 240;
@@ -258,14 +250,11 @@ export type StockChartWorkspaceProps = {
 
 /** 单个副图：成交量或振荡指标之一 */
 type SubPaneState = { visible: boolean; content: SubPaneContent };
-type SubPaneSlot = 1 | 2;
-type SubPaneHandles = { content: SubPaneContent; program?: IndicatorProgram; unsupported: boolean; series: SubPaneSeriesApi[] };
 const FORMULA_PANE_PREFS_KEY = "market-formula-pane-selection-v1";
 const DEFAULT_SUB_PANES: Record<SubPaneSlot, SubPaneState> = {
   1: { visible: false, content: "volume" },
   2: { visible: false, content: "kdj" },
 };
-const emptySubPanes = (): Record<SubPaneSlot, SubPaneHandles | undefined> => ({ 1: undefined, 2: undefined });
 
 function panePreferenceKey(slot: SubPaneSlot, preview: boolean): string {
   return preview ? FORMULA_PANE_PREFS_KEY + slot : `market-indicator-pane-selection-v1-${slot}`;
@@ -287,266 +276,11 @@ function readPanePreference(slot: SubPaneSlot, formulas: SavedFormula[], preview
   return DEFAULT_SUB_PANES[slot];
 }
 
-/** 副图指标参数（KDJ / MACD / RSI 由用户设置面板调节） */
-type SubPaneIndicatorParams = Pick<IndicatorSettings, "kdj" | "macd" | "rsi">;
-
 export type PersistedDrawing = MarketDrawing;
 
 const EMPTY_VOLUMES: number[] = [];
 
-type SubPaneScaleKey = "a" | "b";
-
-/** 副图顶栏高度（px）；scaleMargins 同步预留，避免压在成交量柱/指标线上 */
-const SUB_PANE_TOOLBAR_PX = 46;
-
-/** 收起的副图共用时间轴下方的一行恢复入口。 */
-const COLLAPSED_SUB_PANE_BAR_PX = 46;
-
 const KLINE_CHART_TEXT_COLOR = KLINE.text;
-
-/**
- * 顶栏 top 写入 chart 容器 CSS 变量，与测量同一时刻生效。
- * 若只用 React `style={{ top: n }}`，setState 可能晚于绘制提交，拖分界时副图2 顶栏会慢一拍，点按钮再渲染才对齐。
- */
-function writeToolbarTopCssVars(
-  area: HTMLElement,
-  slot1: { top: number } | null,
-  slot2: { top: number } | null,
-): void {
-  if (slot1) {
-    area.style.setProperty("--kline-sp1-top", `${slot1.top}px`);
-  } else {
-    area.style.removeProperty("--kline-sp1-top");
-  }
-  if (slot2) {
-    area.style.setProperty("--kline-sp2-top", `${slot2.top}px`);
-  } else {
-    area.style.removeProperty("--kline-sp2-top");
-  }
-}
-
-/** 按当前 pane 高度把顶栏换算进 scaleMargins，使绘制区始终在该条带之下 */
-function applySubPaneToolbarScaleMargins(
-  chart: IChartApi,
-  toolbarPx: number,
-  subPane1: { visible: boolean; content: SubPaneContent },
-  subPane2: { visible: boolean; content: SubPaneContent },
-): void {
-  const panes = chart.panes();
-  let index = 1;
-  for (const [slot, pane] of [["a", subPane1], ["b", subPane2]] as const) {
-    if (!pane.visible) continue;
-    const paneIndex = index++;
-    const height = panes[paneIndex]?.getHeight();
-    if (!height) continue;
-    const top = Math.max(pane.content === "macd" ? 0.3 : 0.12, Math.min(0.82, toolbarPx / height));
-    const scales = pane.content === "volume" ? [`vol_${slot}`]
-      : pane.content === "macd" ? [`macd_${slot}`, "right"] : ["right"];
-    for (const scale of scales) {
-      chart.priceScale(scale, paneIndex).applyOptions({ scaleMargins: { top, bottom: 0 } });
-    }
-  }
-}
-
-type SubPaneSeriesApi = ISeriesApi<"Line" | "Histogram", Time>;
-
-function indicatorPriceFormat(format: FormulaPreset["format"]): PriceFormat | undefined {
-  if (format === "percent") return { type: "percent", precision: 2, minMove: 0.01 };
-  if (format === "volume") return { type: "volume", precision: 0, minMove: 1 };
-  if (format === "multiple") return { type: "custom", minMove: 0.01, formatter: value => `${value.toFixed(2)}×` };
-}
-
-function subPaneVolumeData(candles: CandlestickData[], volumes: number[], colors: KlineCandleColors) {
-  return candles.map((candle, i) => {
-    const value = volumes[i];
-    if (!Number.isFinite(value)) return { time: candle.time };
-    return { time: candle.time, value, color: candle.close >= candle.open ? colors.volumeUp : colors.volumeDown };
-  });
-}
-
-function appendSubPaneSeries(
-  chart: IChartApi,
-  candles: CandlestickData[],
-  volumes: number[],
-  paneIndex: number,
-  content: SubPaneContent,
-  scaleKey: SubPaneScaleKey,
-  ttmPeLine: LineData[],
-  params: SubPaneIndicatorParams,
-  candleColors: KlineCandleColors,
-  program: IndicatorProgram | undefined,
-  actualVolumes: readonly number[] | undefined,
-  preset: FormulaPreset | undefined,
-  unsupported: boolean,
-): SubPaneSeriesApi[] {
-  if (!candles.length) return [];
-  if (unsupported && content !== "volume" && content !== "macd") return [chart.addSeries(LineSeries, { priceLineVisible: false }, paneIndex)];
-  if (program) {
-    const points = formulaOutputData(program, candles, actualVolumes, candleColors);
-    const priceFormat = indicatorPriceFormat(preset?.format);
-    return program.outputs.map((output, i) => {
-      const options = {
-        color: formulaOutputColor(output, i),
-        title: i === 0 && preset?.id === "formula:atrp" ? preset.name : output.name,
-        priceLineVisible: false,
-        ...(priceFormat ? { priceFormat } : {}),
-      };
-      const series = output.plot === "line"
-        ? chart.addSeries(LineSeries, { ...options, lineWidth: 1 }, paneIndex)
-        : chart.addSeries(HistogramSeries, options, paneIndex);
-      series.setData(points[i]!);
-      return series;
-    });
-  }
-  if (content === "volume") {
-    const sid = `vol_${scaleKey}`;
-    const vol = chart.addSeries(
-      HistogramSeries,
-      {
-        title: "成交量",
-        priceFormat: { type: "volume" },
-        priceScaleId: sid,
-      },
-      paneIndex,
-    );
-    chart.priceScale(sid, paneIndex).applyOptions({
-      scaleMargins: { top: 0.14, bottom: 0 },
-    });
-    vol.setData(subPaneVolumeData(candles, volumes, candleColors));
-    return [vol];
-  }
-  if (content === "kdj") {
-    const { k, d, j } = kdj(candles, params.kdj.n, params.kdj.m1, params.kdj.m2);
-    const ks = chart.addSeries(
-      LineSeries,
-      { title: "K", color: "#fbbf24", lineWidth: 1 },
-      paneIndex,
-    );
-    const ds = chart.addSeries(
-      LineSeries,
-      { title: "D", color: "#60a5fa", lineWidth: 1 },
-      paneIndex,
-    );
-    const js = chart.addSeries(
-      LineSeries,
-      { title: "J", color: "#f472b6", lineWidth: 1 },
-      paneIndex,
-    );
-    ks.setData(k);
-    ds.setData(d);
-    js.setData(j);
-    return [ks, ds, js];
-  }
-  if (content === "macd") {
-    const { dif, dea, hist } = macd(
-      unsupported ? [] : candles,
-      params.macd.fast,
-      params.macd.slow,
-      params.macd.signal,
-    );
-    const sid = `macd_${scaleKey}`;
-    const difs = chart.addSeries(
-      LineSeries,
-      { title: "DIF", color: "#fbbf24", lineWidth: 1 },
-      paneIndex,
-    );
-    const deas = chart.addSeries(
-      LineSeries,
-      { title: "DEA", color: "#60a5fa", lineWidth: 1 },
-      paneIndex,
-    );
-    const hi = chart.addSeries(
-      HistogramSeries,
-      { title: "MACD", color: candleColors.volumeUp, priceScaleId: sid },
-      paneIndex,
-    );
-    chart.priceScale(sid, paneIndex).applyOptions({
-      scaleMargins: { top: 0.3, bottom: 0 },
-    });
-    difs.setData(dif);
-    deas.setData(dea);
-    hi.setData(hist);
-    return [difs, deas, hi];
-  }
-  if (content === "rsi") {
-    const r = rsi(candles, params.rsi.period);
-    const rs = chart.addSeries(
-      LineSeries,
-      { title: "RSI", color: "#a78bfa", lineWidth: 1 },
-      paneIndex,
-    );
-    rs.setData(r);
-    return [rs];
-  }
-  if (content === "ttmpe") {
-    const rs = chart.addSeries(
-      LineSeries,
-      {
-        title: "TTM PE",
-        priceFormat: indicatorPriceFormat("multiple"),
-        color: "#22d3ee",
-        lineWidth: 1,
-        priceLineVisible: false,
-        lastValueVisible: true,
-      },
-      paneIndex,
-    );
-    if (ttmPeLine.length) rs.setData(ttmPeLine);
-    return [rs];
-  }
-  // 保持公式切换与数据可用性变化中的窗格顺序。
-  return [chart.addSeries(LineSeries, { priceLineVisible: false }, paneIndex)];
-}
-
-function updateSubPaneSeriesData(
-  handles: SubPaneHandles | undefined,
-  content: SubPaneContent,
-  candles: CandlestickData[],
-  volumes: number[],
-  ttmPeLine: LineData[],
-  params: SubPaneIndicatorParams,
-  candleColors: KlineCandleColors,
-  program: IndicatorProgram | undefined,
-  actualVolumes: readonly number[] | undefined,
-): void {
-  if (!handles || handles.unsupported || handles.content !== content || handles.program !== program || !candles.length) return;
-  const apis = handles.series;
-  if (program) {
-    const points = formulaOutputData(program, candles, actualVolumes, candleColors);
-    apis.forEach((api, i) => api.setData(points[i]!));
-    return;
-  }
-  if (content === "volume" && apis[0]) {
-    apis[0].setData(subPaneVolumeData(candles, volumes, candleColors));
-    return;
-  }
-  if (content === "kdj" && apis.length >= 3) {
-    const { k, d, j } = kdj(candles, params.kdj.n, params.kdj.m1, params.kdj.m2);
-    apis[0]!.setData(k);
-    apis[1]!.setData(d);
-    apis[2]!.setData(j);
-    return;
-  }
-  if (content === "macd" && apis.length >= 3) {
-    const { dif, dea, hist } = macd(
-      candles,
-      params.macd.fast,
-      params.macd.slow,
-      params.macd.signal,
-    );
-    apis[0]!.setData(dif);
-    apis[1]!.setData(dea);
-    apis[2]!.setData(hist);
-    return;
-  }
-  if (content === "rsi" && apis[0]) {
-    apis[0].setData(rsi(candles, params.rsi.period));
-    return;
-  }
-  if (content === "ttmpe" && apis[0]) {
-    apis[0].setData(ttmPeLine);
-  }
-}
 
 /** 十字光标当前柱 OHLCV（图内浮动框） */
 type CrosshairOhlcv = {
@@ -601,213 +335,8 @@ function valueAtTime(
   return null;
 }
 
-/** 十字光标 / 时间轴统一日期：YYYY/MM/DD（UTC 日历日） */
-function formatYyyyMmDdUtc(sec: number): string {
-  const d = new Date(sec * 1000);
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(d.getUTCDate()).padStart(2, "0");
-  return `${y}/${m}/${day}`;
-}
-
-function formatBarTimeLabel(t: Time, intervalRaw: string, intradayOffsetSec = 0): string {
-  const sec = horzTimeToUnixSec(t);
-  if (sec == null) return String(t);
-  const iv = intervalRaw;
-  if (iv === "15m" || iv === "1h" || iv === "4h") {
-    const localSec = sec + intradayOffsetSec;
-    const d = new Date(localSec * 1000);
-    const h = String(d.getUTCHours()).padStart(2, "0");
-    const mi = String(d.getUTCMinutes()).padStart(2, "0");
-    return `${formatYyyyMmDdUtc(localSec)} ${h}:${mi}`;
-  }
-  return formatYyyyMmDdUtc(sec);
-}
-
-function chartTimeFormatter(t: Time): string {
-  const sec = horzTimeToUnixSec(t);
-  if (sec == null) return "";
-  return formatYyyyMmDdUtc(sec);
-}
-
-function fmtPriceCompact(x: number): string {
-  if (!Number.isFinite(x)) return "—";
-  const a = Math.abs(x);
-  if (a >= 1000) return x.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
-  if (a >= 1) return x.toLocaleString("zh-CN", { maximumFractionDigits: 4 });
-  return x.toLocaleString("zh-CN", { maximumFractionDigits: 6 });
-}
-
-function fmtVolumeZh(v: number, locale: string): string {
-  if (!Number.isFinite(v) || v < 0) return "—";
-  if (locale === "en") return formatCompactNumber(v, "en", 2);
-  if (v >= 1e8) return `${(v / 1e8).toFixed(2)} 亿`;
-  if (v >= 1e4) return `${(v / 1e4).toFixed(2)} 万`;
-  return v.toLocaleString("zh-CN", { maximumFractionDigits: 0 });
-}
-
 /** 与 lightweight-charts 内部 MIN_PANE_HEIGHT 一致 */
 const MIN_PANE_PX = 30;
-
-/** 多区间统计：每条区间独立颜色（竖线与弹窗标题同色） */
-const RANGE_PALETTE = [
-  "#f59e0b",
-  "#22d3ee",
-  "#a78bfa",
-  "#fb7185",
-  "#84cc16",
-  "#fb923c",
-];
-
-type RangeStatEntry = {
-  id: string;
-  color: string;
-  i0: number;
-  i1: number;
-  stats: KlineRangeStatsResult;
-  /** 叠加资产 / 运算层在同区间内的统计 */
-  layerStats: LayerRangeStatsResult[];
-};
-
-function derivedToLayerRangeInputs(
-  derived: { label: string; color: string; points: { time: unknown; value: number }[] }[],
-): LayerRangeSeriesInput[] {
-  return derived.map((d) => ({
-    label: d.label,
-    color: d.color,
-    points: d.points
-      .map((p) => {
-        const time =
-          typeof p.time === "number"
-            ? p.time
-            : typeof p.time === "string"
-              ? Math.floor(Date.parse(p.time) / 1000)
-              : NaN;
-        return { time, value: p.value };
-      })
-      .filter((p) => Number.isFinite(p.time) && Number.isFinite(p.value)),
-  }));
-}
-
-function candlesToTimedBars(
-  candles: CandlestickData[],
-): { time: number }[] {
-  const out: { time: number }[] = [];
-  for (const c of candles) {
-    const t =
-      typeof c.time === "number"
-        ? c.time
-        : typeof c.time === "string"
-          ? Math.floor(Date.parse(c.time) / 1000)
-          : null;
-    out.push({ time: t != null && Number.isFinite(t) ? t : Number.NaN });
-  }
-  return out;
-}
-
-function buildRangeStatEntry(
-  candles: CandlestickData[],
-  volumes: number[],
-  i0: number,
-  i1: number,
-  interval: string,
-  color: string,
-  layerInputs: LayerRangeSeriesInput[],
-  id?: string,
-): RangeStatEntry | null {
-  const stats = computeKlineRangeStats(candles, volumes, i0, i1, interval);
-  if (!stats) return null;
-  return {
-    id: id ?? randomUUID(),
-    color,
-    i0,
-    i1,
-    stats,
-    layerStats: computeAllLayerRangeStats(
-      candlesToTimedBars(candles),
-      i0,
-      i1,
-      layerInputs,
-    ),
-  };
-}
-
-function nearestBarIndexForTime(
-  candles: CandlestickData[],
-  targetTime: number,
-): number {
-  if (!candles.length) return 0;
-  let bestI = 0;
-  let bestD = Infinity;
-  for (let i = 0; i < candles.length; i++) {
-    const tt = candles[i].time as number;
-    const d = Math.abs(tt - targetTime);
-    if (d < bestD) {
-      bestD = d;
-      bestI = i;
-    }
-  }
-  return bestI;
-}
-
-function mapTimePairToBarIndices(
-  candles: CandlestickData[],
-  fromTime: number,
-  toTime: number,
-): { i0: number; i1: number } | null {
-  if (!candles.length) return null;
-  let f = fromTime;
-  let t = toTime;
-  if (f > t) [f, t] = [t, f];
-  let i0 = nearestBarIndexForTime(candles, f);
-  let i1 = nearestBarIndexForTime(candles, t);
-  if (i0 > i1) [i0, i1] = [i1, i0];
-  return { i0, i1 };
-}
-
-function serializeRangeEntriesToWire(
-  entries: RangeStatEntry[],
-  candles: CandlestickData[],
-): RangeStatWireSegment[] {
-  const out: RangeStatWireSegment[] = [];
-  for (const r of entries) {
-    const t0 = candles[r.i0]?.time;
-    const t1 = candles[r.i1]?.time;
-    if (typeof t0 !== "number" || typeof t1 !== "number") continue;
-    out.push({ color: r.color, fromTime: t0, toTime: t1 });
-  }
-  return out;
-}
-
-function wireSpecsToRangeEntries(
-  specs: RangeStatWireSegment[],
-  candles: CandlestickData[],
-  volumes: number[],
-  interval: string,
-  layerInputs: LayerRangeSeriesInput[] = [],
-): RangeStatEntry[] {
-  const out: RangeStatEntry[] = [];
-  for (const s of specs) {
-    const m = mapTimePairToBarIndices(candles, s.fromTime, s.toTime);
-    if (!m) continue;
-    const entry = buildRangeStatEntry(
-      candles,
-      volumes,
-      m.i0,
-      m.i1,
-      interval,
-      s.color,
-      layerInputs,
-    );
-    if (!entry) continue;
-    out.push(entry);
-  }
-  return out;
-}
-
-function rangePanelTitle(index: number, tr: Tr): string {
-  return index === 0 ? tr("区间统计") : tr("区间统计{n}", { n: index + 1 });
-}
 
 /** 指标设置弹层内的紧凑数字输入 */
 function IndicatorNumField({
@@ -958,14 +487,21 @@ export function StockChartWorkspace({
     layerSeries: [],
   });
 
-  const [payload, setPayload] = useState<KlinePayload | null>(null);
-  const payloadRef = useRef<KlinePayload | null>(null);
-  payloadRef.current = payload;
-  const historyExhaustedRef = useRef(true);
-  const loadingOlderRef = useRef(false);
-  const [hint, setHint] = useState<string | null>(null);
-  const [klineError, setKlineError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const {
+    payload,
+    payloadRef,
+    loading,
+    klineError,
+    historyExhaustedRef,
+    loadMoreHistoryRef,
+  } = useKlinePayload({
+    symbol,
+    interval,
+    source,
+    priceAdjustment,
+    onKlineLoadSuccess,
+    onAttributionChange,
+  });
   const [tool, setTool] = useState<DrawingTool>("cursor");
   const toolRef = useRef<DrawingTool>("cursor");
   /**
@@ -1171,8 +707,6 @@ export function StockChartWorkspace({
   onLocalVisibleTimeRangeRef.current = onLocalVisibleTimeRange;
   onVisibleTimeRangeChangeRef.current = onVisibleTimeRangeChange;
   onLocalCrosshairTimeRef.current = onLocalCrosshairTime;
-  const onKlineLoadSuccessRef = useRef(onKlineLoadSuccess);
-  onKlineLoadSuccessRef.current = onKlineLoadSuccess;
   useEffect(() => {
     pageSyncEnabledRef.current = Boolean(pageSyncEnabled);
   }, [pageSyncEnabled]);
@@ -1190,112 +724,6 @@ export function StockChartWorkspace({
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [overlayMenuOpen]);
-
-  useEffect(() => {
-    onAttributionChange?.(hint);
-  }, [hint, onAttributionChange]);
-
-  useEffect(() => {
-    return () => {
-      onAttributionChange?.(null);
-    };
-  }, [onAttributionChange]);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (!symbol.trim()) {
-      setLoading(false);
-      setPayload(null);
-      setHint(null);
-      setKlineError(null);
-      historyExhaustedRef.current = true;
-      return;
-    }
-    historyExhaustedRef.current = false;
-    setLoading(true);
-    setPayload(null);
-    setHint(null);
-    setKlineError(null);
-    const qs = new URLSearchParams({
-      source,
-      symbol,
-      interval,
-      limit: String(KLINE_INITIAL_LIMIT),
-      adjust: priceAdjustment,
-    });
-    fetch(`/api/data/klines?${qs.toString()}`)
-      .then(async (r) => {
-        if (!r.ok) {
-          const j = (await r.json().catch(() => ({}))) as {
-            error?: string;
-            klineDebugTrace?: Array<{
-              scope: string;
-              phase: string;
-              payload: Record<string, unknown>;
-              at: string;
-            }>;
-          };
-          if (j.klineDebugTrace?.length) {
-            klineDebugLog("client", "initial_load.server_trace", {
-              symbol,
-              source,
-              trace: j.klineDebugTrace,
-            });
-          }
-          throw new Error(j.error ?? `${r.status}`);
-        }
-        return r.json() as Promise<KlinePayload>;
-      })
-      .then((p) => {
-        if (cancelled) return;
-        setPayload(p);
-        setHint(p.attribution ?? null);
-        setKlineError(null);
-        /**
-         * 首屏柱数 < limit 时常仍有更早历史（仅窗口内凑不满一页）；勿仅因 hasMoreOlder:false 锁死。
-         */
-        if (p.candles.length === 0) {
-          historyExhaustedRef.current = true;
-        } else if (p.source === "eastmoney" && p.hasMoreOlder === false) {
-          historyExhaustedRef.current = true;
-        } else if (p.candles.length < KLINE_INITIAL_LIMIT) {
-          historyExhaustedRef.current = false;
-        } else if (p.hasMoreOlder === false) {
-          historyExhaustedRef.current = true;
-        } else {
-          historyExhaustedRef.current = false;
-        }
-        logCandleSeriesReport("client", "initial_load", p.candles, interval, {
-          symbol,
-          source,
-          adjust: priceAdjustment,
-          payloadSource: p.source,
-          hasMoreOlder: p.hasMoreOlder,
-          historyExhausted: historyExhaustedRef.current,
-        });
-        if (p.candles.length > 0) onKlineLoadSuccessRef.current?.();
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        klineDebugLog("client", "initial_load.error", {
-          symbol,
-          source,
-          interval,
-          message: e instanceof Error ? e.message : String(e),
-        });
-        setPayload(null);
-        setHint(null);
-        setKlineError(
-          e instanceof Error ? e.message : tx("K 线接口请求失败"),
-        );
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [symbol, interval, source, priceAdjustment, tx]);
 
   useEffect(() => { setSelectedDrawingId(null); setPlotDraft(null); }, [symbol, source, priceAdjustment]);
 
@@ -1421,142 +849,6 @@ export function StockChartWorkspace({
       },
     };
   }, [candles, loading, overlayLayoutTick, tx]);
-
-  const loadMoreHistory = useCallback(async () => {
-    if (loading || loadingOlderRef.current) {
-      klineDebugLog("client",  "loadMore.skip", {
-        reason: loading ? "main_loading" : "older_in_flight",
-        loading,
-        loadingOlder: loadingOlderRef.current,
-      });
-      return;
-    }
-    if (historyExhaustedRef.current) {
-      klineDebugLog("client",  "loadMore.skip", { reason: "history_exhausted" });
-      return;
-    }
-    const p = payloadRef.current;
-    if (!p?.candles.length) {
-      klineDebugLog("client",  "loadMore.skip", { reason: "no_payload_candles" });
-      return;
-    }
-    if (p.hasMoreOlder === false) {
-      historyExhaustedRef.current = true;
-      klineDebugLog("client",  "loadMore.skip", {
-        reason: "payload_hasMoreOlder_false",
-        hasMoreOlder: p.hasMoreOlder,
-      });
-      return;
-    }
-    if (
-      p.hasMoreOlder === undefined &&
-      p.candles.length < KLINE_INITIAL_LIMIT
-    ) {
-      historyExhaustedRef.current = true;
-      klineDebugLog("client",  "loadMore.skip", {
-        reason: "short_first_page_undefined_older",
-        n: p.candles.length,
-        KLINE_INITIAL_LIMIT,
-      });
-      return;
-    }
-    /** 最早柱时间；日线 before 用「该 UTC 日次日 0 点」作 cut，避免漏掉楔内下一交易日 */
-    const oldestBarSec = p.candles[0]!.time as number;
-    const beforeCut = klineExclusiveCutBeforeOldest(oldestBarSec, interval);
-    loadingOlderRef.current = true;
-    const qs = new URLSearchParams({
-      source,
-      symbol,
-      interval,
-      limit: String(KLINE_PAGE_SIZE),
-      before: String(beforeCut),
-      adjust: priceAdjustment,
-    });
-    const url = `/api/data/klines?${qs.toString()}`;
-    klineDebugLog("client", "loadMore.fetch", {
-      url,
-      oldestBarSec,
-      oldestBarIso: new Date(oldestBarSec * 1000).toISOString(),
-      beforeCutSec: beforeCut,
-      beforeCutIso: new Date(beforeCut * 1000).toISOString(),
-      source,
-      symbol,
-      interval,
-      hasMoreOlder: p.hasMoreOlder,
-      loadedBars: p.candles.length,
-    });
-    try {
-      const r = await fetch(url);
-      if (!r.ok) {
-        const errText = await r.text().catch(() => "");
-        klineDebugLog("client", "loadMore.response_error", {
-          status: r.status,
-          bodySlice: errText.slice(0, 300),
-        });
-        return;
-      }
-      const chunk = (await r.json()) as KlinePayload;
-      if (chunk.cache?.state === "stale") {
-        setHint(chunk.attribution ?? tx("部分历史行情正在更新，暂用缓存"));
-      }
-      logCandleSeriesReport("client", "loadMore.chunk", chunk.candles, interval, {
-        chunkSource: chunk.source,
-        chunkHasMoreOlder: chunk.hasMoreOlder,
-        beforeCutSec: beforeCut,
-      });
-      if (!chunk.candles?.length) {
-        historyExhaustedRef.current = true;
-        klineDebugLog("client", "loadMore.empty_chunk", {
-          chunkHasMoreOlder: chunk.hasMoreOlder,
-          beforeCutSec: beforeCut,
-        });
-        return;
-      }
-      setPayload((prev) => {
-        if (!prev) return chunk;
-        const beforeLen = prev.candles.length;
-        const merged = mergeKlinePayload(prev, chunk, {
-          interval,
-          beforeSec: beforeCut,
-        });
-        /** 向左追加未增加任何柱（时间全部重叠）时视为已无更早数据，防止 IB 等源误判导致死循环 */
-        if (merged.candles.length === beforeLen) {
-          historyExhaustedRef.current = true;
-          klineDebugLog("client", "loadMore.merge_no_growth", {
-            beforeLen,
-            chunkBars: chunk.candles.length,
-            beforeCutSec: beforeCut,
-          });
-        } else {
-          logCandleSeriesReport("client", "loadMore.merged", merged.candles, interval, {
-            beforeLen,
-            afterLen: merged.candles.length,
-            chunkBars: chunk.candles.length,
-            chunkHasMoreOlder: chunk.hasMoreOlder,
-            mergedHasMoreOlder: merged.hasMoreOlder,
-          });
-          klineDebugLog("client", "loadMore.merge_ok", {
-            beforeLen,
-            afterLen: merged.candles.length,
-            chunkBars: chunk.candles.length,
-          });
-        }
-        return merged;
-      });
-      if (chunk.hasMoreOlder === false) historyExhaustedRef.current = true;
-    } catch (e) {
-      klineDebugLog("client", "loadMore.fetch_throw", {
-        message: e instanceof Error ? e.message : String(e),
-      });
-    } finally {
-      loadingOlderRef.current = false;
-    }
-  }, [loading, interval, source, symbol, priceAdjustment, tx]);
-
-  const loadMoreHistoryRef = useRef<() => void>(() => {});
-  loadMoreHistoryRef.current = () => {
-    void loadMoreHistory();
-  };
 
   const candlesRef = useRef(candles);
   const volumesRef = useRef(volumes);
@@ -3178,52 +2470,15 @@ export function StockChartWorkspace({
   }, []);
 
   if (!symbol.trim()) {
-    return (
-      <div
-        className={`flex flex-col items-center justify-center gap-3 rounded-lg border border-fs-border px-6 text-center ${
-          fillHeight ? "min-h-[50dvh] flex-1" : "h-[560px]"
-        }`}
-        style={{
-          backgroundColor: KLINE.background,
-          backgroundImage: `linear-gradient(to right, ${KLINE.grid} 1px, transparent 1px), linear-gradient(to bottom, ${KLINE.grid} 1px, transparent 1px)`,
-          backgroundSize: "80px 64px",
-          backgroundPosition: "center",
-        }}
-      >
-        <p className="text-sm text-fs-muted">{tx("尚未选择标的")}</p>
-        <p className="max-w-md text-xs leading-relaxed text-fs-secondary">{tx("在上方输入框输入代码或公司名称，从联想列表中选择；也可输入完整代码后按 Enter 加载 K 线。")}</p>
-      </div>
-    );
+    return <StockChartEmptyState fillHeight={fillHeight} />;
   }
 
   if (klineError) {
-    return (
-      <div
-        className={
-          fillHeight
-            ? "flex min-h-[50dvh] flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-rose-900/50 bg-fs-bg px-6 py-8 text-center"
-            : "flex h-[560px] flex-col items-center justify-center gap-3 rounded-lg border border-rose-900/50 bg-fs-bg px-6 py-8 text-center"
-        }
-      >
-        <p className="text-sm font-medium text-rose-200">{tx("行情接口失败")}</p>
-        <p className="max-w-lg whitespace-pre-wrap font-mono text-xs leading-relaxed text-rose-100/90">
-          {klineError}
-        </p>
-        <p className="max-w-lg text-left text-[11px] leading-relaxed text-fs-muted">{tx("行情来自 Yahoo Finance（美股，免密钥）；日/周线由服务端按拆股事件与现金分红精确复权，可能因代码无效或网络波动失败。")}</p>
-      </div>
-    );
+    return <StockChartErrorState fillHeight={fillHeight} klineError={klineError} />;
   }
 
   if (loading || !payload) {
-    return (
-      <div
-        className={
-          fillHeight
-            ? "flex min-h-[50dvh] flex-1 items-center justify-center text-sm text-fs-muted"
-            : "flex h-[560px] items-center justify-center text-sm text-fs-muted"
-        }
-      >{tx("正在加载行情…")}</div>
-    );
+    return <StockChartLoadingState fillHeight={fillHeight} />;
   }
 
   const libraryIndicators: SubPaneIndicator[] = [...CLASSIC_INDICATORS.map(item => ({
@@ -3260,69 +2515,6 @@ export function StockChartWorkspace({
       savePresetSettings(settings);
     }
     return true;
-  }
-
-  function renderSubPaneControls(slot: SubPaneSlot) {
-    const pane = slotPanes[slot];
-    const label = indicatorName(pane.content);
-    const parameters = indicatorParameters(pane.content);
-    const title = parameters.length ? `${label}(${parameters.map(parameter => parameter.value).join(", ")})` : label;
-    const handles = nativeHandlesRef.current.subPaneSeries[slot];
-    const crosshairTime = crosshairOhlcv?.time ?? candles.at(-1)?.time;
-    const pointIndex = crosshairTime == null ? null : chartRef.current?.timeScale().timeToIndex(crosshairTime);
-    const message = slotUnavailable[slot] ?? (pane.content === "ttmpe" && ttmPeError ? tx("当前行情无有效值") : undefined);
-    const actionClass = "min-h-11 shrink-0 rounded px-2 text-xs font-medium text-fs-secondary hover:bg-fs-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-fs-accent";
-    return (
-      <>
-        <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 lg:flex-row lg:items-center lg:justify-start lg:gap-2">
-          <div className="flex min-w-0 items-center gap-1.5 lg:max-w-[55%] lg:shrink-0">
-            <span className="shrink-0 text-[11px] text-fs-muted">{tx("副图 {slot}", { slot })}</span>
-            <strong className="min-w-0 truncate text-xs text-fs-text" title={title}>{title}</strong>
-          </div>
-          <div className="min-w-0 overflow-x-auto whitespace-nowrap text-xs tabular-nums [scrollbar-width:none] lg:flex-1" role="group" tabIndex={0} aria-label={tx("指标读数")}>
-            {message ? <span className="text-fs-muted">{message}</span> : (
-              handles?.content === pane.content && handles.series.map((series, index) => {
-                const options = series.options();
-                if (!options.title) return null;
-                const point = pointIndex == null ? null : series.dataByIndex(pointIndex);
-                const value = point && "value" in point && typeof point.value === "number" && Number.isFinite(point.value)
-                  ? series.priceFormatter().format(point.value)
-                  : "—";
-                const color = point && "color" in point && typeof point.color === "string" ? point.color : options.color;
-                const seriesLabel = tx(options.title);
-                return (
-                  <span className="mr-2 inline-block whitespace-nowrap text-fs-secondary" key={index}>
-                    <span className="mr-1 inline-block size-1.5 rounded-full align-middle" style={{ background: color }} />
-                    {seriesLabel} {value}
-                  </span>
-                );
-              })
-            )}
-          </div>
-        </div>
-        <div className="hidden shrink-0 items-center gap-0.5 lg:flex" aria-label={tx("常用指标")}>
-          {CLASSIC_INDICATORS.filter(item => item.quick).map(item => (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={pane.content === item.id}
-              disabled={Boolean(indicatorUnavailable(item.id))}
-              onClick={() => changeSubPane(slot, { content: item.id, visible: true })}
-              className={`${actionClass} disabled:opacity-40 ${pane.content === item.id ? "bg-fs-accent-soft text-fs-accent-text" : ""}`}
-            >{tx(item.name)}</button>
-          ))}
-        </div>
-        <button type="button" aria-label={tx("副图 {slot} · 指标库", { slot })} className={`${actionClass} text-fs-accent-text`} onClick={() => setFormulaDialogSlot(slot)}>
-          {tx("指标库")}
-        </button>
-        {parameters.length ? (
-          <button type="button" aria-label={tx("副图 {slot} · 设置", { slot })} className={actionClass} onClick={() => setPaneSettingsSlot(slot)}>{tx("设置")}</button>
-        ) : null}
-        <button type="button" aria-label={tx("收起副图 {slot}", { slot })} className={actionClass} onClick={() => changeSubPane(slot, { ...pane, visible: false })}>
-          {tx("收起")}
-        </button>
-      </>
-    );
   }
 
   function applyIndicator(id: SubPaneContent) {
@@ -3571,78 +2763,35 @@ export function StockChartWorkspace({
             ))}
           </div>
         ) : null}
-        {formulaDialogSlot != null ? (
-          <FormulaIndicatorDialog
-            slot={formulaDialogSlot}
-            selected={slotPanes[formulaDialogSlot].content}
-            formulas={allowFormulas ? savedFormulas : []}
-            indicators={libraryIndicators}
-            allowCustom={allowFormulas}
-            candles={candles}
-            volumes={actualVolumes}
-            onApply={applyIndicator}
-            onSave={storeFormula}
-            onRemove={removeFormula}
-            onClose={() => setFormulaDialogSlot(null)}
-          />
-        ) : null}
-        {paneSettingsSlot != null ? (
-          <SubPaneIndicatorSettings
-            name={indicatorName(slotPanes[paneSettingsSlot].content)}
-            parameters={indicatorParameters(slotPanes[paneSettingsSlot].content)}
-            onSave={values => savePaneParameters(slotPanes[paneSettingsSlot].content, values)}
-            onClose={() => setPaneSettingsSlot(null)}
-          />
-        ) : null}
-        {([1, 2] as const).map(slot => {
-          const geometry = slot === 1 ? subPaneToolbarGeom.slot1 : subPaneToolbarGeom.slot2;
-          if (!slotPanes[slot].visible || !geometry) return null;
-          return (
-            <div
-              key={slot}
-              className="pointer-events-auto absolute inset-x-0 z-[25] flex items-center gap-1 border-b border-fs-border bg-white/95 px-2 backdrop-blur-[2px]"
-              style={{ top: `var(--kline-sp${slot}-top, 0px)`, height: SUB_PANE_TOOLBAR_PX }}
-            >
-              {slot === 2 && splitterY?.sep12 != null ? (
-                <div
-                  role="separator"
-                  aria-orientation="horizontal"
-                  title={tx("上下拖动：调节副图1与副图2高度（仅顶部窄条）")}
-                  className="absolute inset-x-0 -top-1 z-[30] h-2 cursor-ns-resize touch-none border-t border-amber-500/45 hover:bg-amber-500/25"
-                  onPointerDown={attachPaneSplitterDrag("12")}
-                />
-              ) : null}
-              {renderSubPaneControls(slot)}
-            </div>
-          );
-        })}
-        {collapsedPaneBar ? (
-          <div
-            className="absolute inset-x-0 bottom-0 z-[25] flex items-center gap-1 overflow-hidden border-t border-fs-border bg-white px-2"
-            style={{ height: COLLAPSED_SUB_PANE_BAR_PX }}
-          >
-            {([1, 2] as const).filter(slot => !slotPanes[slot].visible).map(slot => {
-              const pane = slotPanes[slot];
-              const label = indicatorName(pane.content);
-              return (
-                <div key={slot} className="flex min-w-0 max-w-full items-center gap-0.5">
-                  <button
-                    type="button"
-                    className="min-h-11 min-w-0 truncate rounded px-2 text-xs text-fs-secondary hover:bg-fs-elevated"
-                    title={tx("展开副图 {slot} · {name}", { slot, name: label })}
-                    onClick={() => changeSubPane(slot, { ...pane, visible: true })}
-                  >{tx("展开副图 {slot} · {name}", { slot, name: label })}</button>
-                  <button
-                    type="button"
-                    className="min-h-11 shrink-0 rounded px-2 text-xs font-medium text-fs-accent-text hover:bg-fs-accent-soft"
-                    aria-label={tx("副图 {slot} · 指标库", { slot })}
-                    onClick={() => setFormulaDialogSlot(slot)}
-                  >{tx("指标库")}</button>
-                </div>
-              );
-            })}
-          </div>
-        ) : null}
+        <StockChartSubPaneChrome
+          slotPanes={slotPanes}
+          slotUnavailable={slotUnavailable}
+          subPaneToolbarGeom={subPaneToolbarGeom}
+          splitterY={splitterY}
+          collapsedPaneBar={collapsedPaneBar}
+          formulaDialogSlot={formulaDialogSlot}
+          paneSettingsSlot={paneSettingsSlot}
+          libraryIndicators={libraryIndicators}
+          allowFormulas={allowFormulas}
+          savedFormulas={savedFormulas}
+          candles={candles}
+          volumes={actualVolumes}
+          crosshairTime={crosshairOhlcv?.time ?? candles.at(-1)?.time}
+          chart={chartRef.current}
+          subPaneSeries={nativeHandlesRef.current.subPaneSeries}
+          ttmPeError={ttmPeError}
+          indicatorName={indicatorName}
+          indicatorParameters={indicatorParameters}
+          indicatorUnavailable={indicatorUnavailable}
+          onChangeSubPane={changeSubPane}
+          onOpenFormulaDialog={setFormulaDialogSlot}
+          onOpenPaneSettings={setPaneSettingsSlot}
+          onApplyIndicator={applyIndicator}
+          onSaveFormula={storeFormula}
+          onRemoveFormula={removeFormula}
+          onSavePaneParameters={savePaneParameters}
+          onAttachPaneSplitterDrag={attachPaneSplitterDrag}
+        />
         <div
           className="pointer-events-none absolute left-0 right-0 z-10 overflow-hidden"
           style={{

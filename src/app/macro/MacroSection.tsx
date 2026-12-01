@@ -1,16 +1,32 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { useMacroDrawings } from "@/hooks/useMacroDrawings";
+import { useMacroPageSync } from "@/hooks/useMacroPageSync";
+import { useMacroCatalog } from "@/hooks/useMacroCatalog";
+import { useMacroExtractFetch } from "@/hooks/useMacroExtractFetch";
+import { useMacroTemplateWorkspace } from "@/hooks/useMacroTemplateWorkspace";
 import {
-  MacroChartIndicatorAssignment,
-  type MacroChartPropsTab,
-} from "@/components/MacroChartIndicatorAssignment";
-import { MacroTemplateFolderSection } from "@/components/MacroTemplateFolderSection";
+  useMacroLayoutChrome,
+  type ChartSidePanelTab,
+  SIDEBAR_DEFAULT_PX,
+  SIDEBAR_MAX_PX,
+} from "@/hooks/useMacroLayoutChrome";
 import { MacroChartDrawingToolbar } from "@/components/MacroChartDrawingToolbar";
 import { MacroMultiChartGrid } from "@/components/MacroMultiChartGrid";
 import { MacroCalculationWorkbench } from "@/components/macro/MacroCalculationWorkbench";
+import { MacroChartSidePanelBody } from "@/components/macro/MacroChartSidePanelBody";
+import { MacroDesktopChartsPane, MacroFiscalChartStatus } from "@/components/macro/MacroDesktopChartsPane";
+import { MacroDesktopSelectedExtractPane } from "@/components/macro/MacroDesktopSelectedExtractPane";
+import { MacroExtractedDataBody } from "@/components/macro/MacroExtractedDataBody";
+import {
+  MacroHiddenBuiltinRestore,
+  MacroTemplatesTab,
+} from "@/components/macro/MacroTemplatesTab";
+import { MacroTemplateNameDialog } from "@/components/macro/MacroTemplateNameDialog";
+import { MacroUserTemplatesPanel } from "@/components/macro/MacroUserTemplatesPanel";
 import {
   MacroMobileLayout,
   type MacroMobileTab,
@@ -29,38 +45,19 @@ import {
 import { MobileSheet } from "@/components/mobile/MobileSheet";
 import { IconCalendar, IconInfo } from "@/components/mobile/mobileIcons";
 import { useIsMobile } from "@/hooks/useIsMobile";
-import { EventChartSidePanel } from "@/components/events/EventChartSidePanel";
 import { MacroMainToolbar } from "@/components/macro/MacroMainToolbar";
-import { MacroSystemTemplateBrowser } from "@/components/macro/MacroSystemTemplateBrowser";
 import { MacroTemplateIntroPanel } from "@/components/macro/MacroTemplateIntroPanel";
 import { useUsFiscalViews } from "@/components/macro/UsFiscalAnalysisView";
 import { fiscalChartTimeline, fiscalChartVisuals } from "@/lib/data/usFiscalChartAdapter";
 import type { UsFiscalView } from "@/lib/data/usFiscalViewTypes";
 import { sanitizeMacroIntroHtml, templateIntroSnapshot } from "@/lib/data/macroIntroHtml";
-import type {
-  MacroDrawing,
-  MacroDrawingStyle,
-  MacroDrawingTool,
-} from "@/lib/macroChartDrawing";
-import {
-  DEFAULT_MACRO_DRAWING_STYLE,
-  patchDrawing,
-} from "@/lib/macroChartDrawing";
-import { copyElementScreenshotToClipboard } from "@/lib/copyElementScreenshot";
 import {
   contextDateFromTimeLabel,
   extractCountriesFromMacroKeys,
 } from "@/lib/data/marketEvents";
 import {
-  usrecSeriesToBands,
-  type NberRecessionBand,
-} from "@/lib/data/nberRecessionBands";
-import {
   MACRO_REGIME_OVERLAY,
-  type MacroRegimeBand,
 } from "@/lib/data/macroRegimeBands";
-import { SelectedIndicatorsList } from "@/components/SelectedIndicatorsList";
-import { MacroExtractedDataTable } from "@/components/MacroExtractedDataTable";
 import { UnifiedMacroSidebar } from "@/components/UnifiedMacroSidebar";
 import type { MacroPayload } from "@/lib/data/types";
 import {
@@ -69,7 +66,6 @@ import {
   MACRO_MAX_SERIES,
   resolveMacroSeriesLabel,
   serializeUnifiedKeys,
-  type UnifiedCatalogCountry,
 } from "@/lib/data/macroCatalog";
 import {
   fredCatalogBaseKey,
@@ -79,85 +75,35 @@ import {
 import type { BuiltinTemplateOverride, MacroChartPrefs } from "@/lib/data/macroChartPrefs";
 import { mergeBuiltinTemplateOverride } from "@/lib/data/macroChartPrefs";
 import {
-  BUILTIN_DEBT_CAPACITY_TEMPLATE,
   BUILTIN_CHINA_OVERVIEW_TEMPLATE,
-  BUILTIN_CN_FISCAL_EXPENDITURE_TEMPLATE,
-  BUILTIN_CN_FISCAL_OVERVIEW_TEMPLATE,
-  BUILTIN_CN_FISCAL_REVENUE_TEMPLATE,
-  BUILTIN_CN_FINANCIAL_LIQUIDITY_CREDIT_TEMPLATE,
-  BUILTIN_CN_FINANCIAL_LIQUIDITY_FUNDING_TEMPLATE,
-  BUILTIN_CN_ECONOMY_OVERVIEW_GROWTH_TEMPLATE,
-  BUILTIN_CN_ECONOMY_OVERVIEW_POLICY_TEMPLATE,
-  BUILTIN_CN_BALANCE_OF_PAYMENTS_OVERVIEW_TEMPLATE,
-  BUILTIN_CN_INFLATION_OVERVIEW_TEMPLATE,
-  BUILTIN_CN_INFLATION_PASS_THROUGH_TEMPLATE,
-  BUILTIN_CN_INFLATION_SUBITEMS_TEMPLATE,
-  BUILTIN_CN_CONSUMPTION_SPENDING_TEMPLATE,
-  BUILTIN_CN_CONSUMPTION_CAPACITY_TEMPLATE,
-  BUILTIN_CN_HOUSING_ACTIVITY_TEMPLATE,
-  BUILTIN_CN_HOUSING_PRICE_FINANCE_TEMPLATE,
-  BUILTIN_GOLD_ANALYSIS_TEMPLATE,
-  BUILTIN_COT_REPORT_TEMPLATE,
   BUILTIN_JAPAN_OVERVIEW_TEMPLATE,
-  BUILTIN_US_CPI_DRIVERS_TEMPLATE,
-  BUILTIN_US_CPI_OVERVIEW_TEMPLATE,
-  BUILTIN_US_CPI_SUBITEMS_TEMPLATE,
-  BUILTIN_US_ECON_DEMAND_TEMPLATE,
-  BUILTIN_US_ECON_OVERVIEW_TEMPLATE,
-  BUILTIN_US_FISCAL_HIGHFREQ_TEMPLATE,
-  BUILTIN_US_FISCAL_OVERVIEW_TEMPLATE,
-  BUILTIN_US_FISCAL_STRUCTURE_TEMPLATE,
-  BUILTIN_US_LABOR_DRIVERS_TEMPLATE,
-  BUILTIN_US_LABOR_OVERVIEW_TEMPLATE,
-  BUILTIN_US_MONETARY_CONDITIONS_TEMPLATE,
-  BUILTIN_US_MONETARY_OVERVIEW_TEMPLATE,
-  BUILTIN_US_HOUSING_ACTIVITY_TEMPLATE,
-  BUILTIN_US_HOUSING_PRICE_FINANCE_TEMPLATE,
-  BUILTIN_US_CYCLE_RISK_SIGNALS_TEMPLATE,
-  BUILTIN_US_CYCLE_RISK_MOMENTUM_TEMPLATE,
-  BUILTIN_US_REGIME_TEMPLATE,
-  BUILTIN_US_CONSUMER_BALANCE_SPENDING_TEMPLATE,
-  BUILTIN_US_CONSUMER_BALANCE_SHEET_TEMPLATE,
-  BUILTIN_US_EXTERNAL_DOLLAR_OVERVIEW_TEMPLATE,
-  BUILTIN_US_EXTERNAL_DOLLAR_BALANCE_TEMPLATE,
-  BUILTIN_US_BALANCE_OF_PAYMENTS_OVERVIEW_TEMPLATE,
-  BUILTIN_US_INDUSTRY_INVENTORY_ORDERS_TEMPLATE,
-  BUILTIN_US_INDUSTRY_INVENTORY_CYCLE_TEMPLATE,
-  BUILTIN_US_OIL_DIESEL_TEMPLATE,
   BUILTIN_US_OVERVIEW_TEMPLATE,
   HARDCODED_BUILTIN_TEMPLATE_IDS,
   resolveBuiltinTemplate,
   type MacroDerivedCalc,
-  type MacroDerivedCalcOp,
-  type MacroFrequencyAdjust,
-  type MacroResampleMethod,
-  type MacroSeriesCalcConfig,
   type MacroSeriesCalcConfigMap,
-  type MacroSeriesCalcOp,
   type MacroChartTemplate,
   type MacroTemplateFolder,
-  type MacroUnitAdjust,
 } from "@/lib/data/macroPresetTemplates";
-import { CPI_VIRTUAL_KEY_LABELS } from "@/lib/data/cpiAnalysisLayout";
-import { FISCAL_VIRTUAL_KEY_LABELS } from "@/lib/data/fiscalAnalysisLayout";
-import { LABOR_VIRTUAL_KEY_LABELS } from "@/lib/data/laborAnalysisLayout";
-import { OVERVIEW_VIRTUAL_KEY_LABELS } from "@/lib/data/overviewAnalysisLayout";
-import { MONETARY_VIRTUAL_KEY_LABELS } from "@/lib/data/monetaryAnalysisLayout";
-import { HOUSING_VIRTUAL_KEY_LABELS } from "@/lib/data/housingAnalysisLayout";
-import { CYCLE_RISK_VIRTUAL_KEY_LABELS } from "@/lib/data/cycleRiskAnalysisLayout";
-import { REGIME_VIRTUAL_KEY_LABELS } from "@/lib/data/regimeAnalysisLayout";
-import { CONSUMER_BALANCE_VIRTUAL_KEY_LABELS } from "@/lib/data/consumerBalanceAnalysisLayout";
-import { EXTERNAL_DOLLAR_VIRTUAL_KEY_LABELS } from "@/lib/data/externalDollarAnalysisLayout";
-import { US_BALANCE_OF_PAYMENTS_VIRTUAL_KEY_LABELS } from "@/lib/data/usBalanceOfPaymentsAnalysisLayout";
-import { INDUSTRY_INVENTORY_VIRTUAL_KEY_LABELS } from "@/lib/data/industryInventoryAnalysisLayout";
-import { OIL_DIESEL_VIRTUAL_KEY_LABELS } from "@/lib/data/oilDieselAnalysisLayout";
-import { CN_FISCAL_VIRTUAL_KEY_LABELS } from "@/lib/data/cnFiscalAnalysisLayout";
-import { CN_FINANCIAL_LIQUIDITY_VIRTUAL_KEY_LABELS } from "@/lib/data/cnFinancialLiquidityAnalysisLayout";
-import { CN_ECONOMY_OVERVIEW_VIRTUAL_KEY_LABELS } from "@/lib/data/cnEconomyOverviewAnalysisLayout";
-import { CN_BALANCE_OF_PAYMENTS_VIRTUAL_KEY_LABELS } from "@/lib/data/cnBalanceOfPaymentsAnalysisLayout";
-import { CN_INFLATION_VIRTUAL_KEY_LABELS } from "@/lib/data/cnInflationAnalysisLayout";
-import { CN_CONSUMPTION_VIRTUAL_KEY_LABELS } from "@/lib/data/cnConsumptionAnalysisLayout";
-import { CN_HOUSING_VIRTUAL_KEY_LABELS } from "@/lib/data/cnHousingAnalysisLayout";
+import { MACRO_VIRTUAL_KEY_LABELS } from "@/lib/data/macroVirtualKeyLabels";
+import { HARDCODED_BUILTIN_TEMPLATE_LIST } from "@/lib/data/hardcodedBuiltinTemplates";
+import { buildBuiltinOverrideFromTemplate } from "@/lib/data/macroBuiltinOverride";
+import {
+  buildMacroSectionExtractQuery,
+  countryNameByCode,
+  fmtIsoDate,
+  inferFrequencyFromLabels,
+  mdsRangeTextFromMetadata,
+  seriesRange,
+} from "@/lib/data/macroExtractMeta";
+import { resolveSeriesCalcConfig } from "@/lib/data/macroSeriesWorking";
+import { buildMacroDisplayPayload } from "@/lib/data/buildMacroDisplayPayload";
+import {
+  estimateTableTextWidthUnits,
+  tableCellDisplayText,
+  tableColumnWidthPx,
+} from "@/lib/macroExtractTableLayout";
+import { readMacroReplaceKey } from "@/lib/macroReplaceKey";
 import { createMacroTemplateFolder, foldersForScope } from "@/lib/macroTemplateFolders";
 import type { MacroSlotAssignment } from "@/lib/macroPartition";
 import type {
@@ -171,15 +117,6 @@ import {
   isSelfFetchingSlotMode,
 } from "@/lib/macroChartOption";
 import {
-  getOrCreateMacroSyncTabId,
-  MACRO_PAGE_SYNC_CHANNEL,
-  type MacroSyncMessage,
-} from "@/lib/macroPageSyncChannel";
-import {
-  PAGE_SYNC_CHANNEL,
-  type PageSyncMessage,
-} from "@/lib/pageSyncChannel";
-import {
   buildMacroExportMatrix,
   downloadMacroCsv,
   downloadMacroXlsx,
@@ -190,23 +127,10 @@ import {
   decorateMacroSeriesDisplayName,
   effectiveMacroSeriesUnit,
 } from "@/lib/macroSeriesDisplayName";
-import { applyMacroDerivedValue } from "@/lib/macroDerivedCalc";
-import {
-  applyMacroSeriesSteps,
-  evaluateAdvancedMacroCalculation,
-  sortMacroDerivedCalculations,
-  type MacroCalculationSeries,
-} from "@/lib/macroCalculationEngine";
-import { trailingMean } from "@/lib/macroRolling";
-import { formatMacroDisplayNumber } from "@/lib/formatMacroValue";
 import {
   compareMacroPeriodLabels,
   formatMacroPeriodDisplay,
-  macroAlignPeriodKey,
-  macroPeriodKeyFromDateLabel,
-  sortMacroPeriodLabels,
 } from "@/lib/macroPeriodLabel";
-import { applyMacroSeriesOp } from "@/lib/data/macroSeriesTransform";
 import {
   createDividerItem,
   displayKeysFromListItems,
@@ -219,7 +143,6 @@ import {
   type MacroSelectedListItem,
 } from "@/lib/macroSelectedList";
 import { useTr } from "@/i18n/TextProvider";
-import { localizeCatalogItems, localizeMacroPayload } from "@/i18n/dataLabels";
 import { useDataLabel } from "@/i18n/useDataLabel";
 
 type MainTab = "selected" | "charts" | "templates";
@@ -229,46 +152,7 @@ type ChartRangeCache = {
   range: { start: number; end: number };
 };
 
-type ChartSidePanelTab = "settings" | "events" | "intro";
-
 const INTRO_WORKSPACE_TEMPLATE_ID = "__workspace__";
-
-function buildBuiltinOverrideFromTemplate(
-  tpl: MacroChartTemplate,
-  patch: Partial<BuiltinTemplateOverride> = {},
-): BuiltinTemplateOverride {
-  return {
-    name: tpl.name,
-    description: tpl.description,
-    introText: tpl.introText,
-    introHtml: tpl.introHtml,
-    selectedKeys: [...tpl.selectedKeys],
-    selectedListItems: tpl.selectedListItems,
-    layoutMode: tpl.layoutMode,
-    slotAssignment: { ...tpl.slotAssignment },
-    seriesVisualMap: { ...tpl.seriesVisualMap },
-    displayConfig: tpl.displayConfig,
-    seriesCalcConfigMap: tpl.seriesCalcConfigMap,
-    derivedCalcs: tpl.derivedCalcs,
-    chartIntroNotes: tpl.chartIntroNotes,
-    indicatorIntroNotes: tpl.indicatorIntroNotes,
-    updatedAtIso: new Date().toISOString(),
-    ...patch,
-  };
-}
-
-const CHART_SETTINGS_MIN_PX = 200;
-const CHART_SETTINGS_MAX_FRAC = 0.65;
-
-const SIDEBAR_DEFAULT_PX = 320;
-const SIDEBAR_MIN_PX = 200;
-const SIDEBAR_MAX_PX = 520;
-
-/** 已选指标 / 提取数据 上下分栏 */
-const SELECTED_PANE_DEFAULT_FRAC = 0.5;
-const SELECTED_PANE_MIN_PX = 120;
-const EXTRACT_PANE_MIN_PX = 120;
-const SELECTED_EXTRACT_SPLITTER_PX = 6;
 
 const EMPTY_MACRO_PAYLOAD: MacroPayload = {
   title: "",
@@ -286,287 +170,6 @@ type MdsIndicatorAttrs = {
   range: string;
 };
 
-/** 收起侧栏的竖排标签：中文逐字竖排，英文用竖排文字 */
-function VerticalTabLabel({ text }: { text: string }) {
-  const tr = useTr();
-  const shown = tr(text);
-  if (shown === text) {
-    return (
-      <>
-        {Array.from(text).map((char, i) => (
-          <span key={i}>{char}</span>
-        ))}
-      </>
-    );
-  }
-  return <span className="[writing-mode:vertical-rl]">{shown}</span>;
-}
-
-const COUNTRY_ZH_BY_CODE: Record<string, string> = {
-  CN: "中国",
-  US: "美国",
-  JP: "日本",
-  DE: "德国",
-  GB: "英国",
-  FR: "法国",
-  IN: "印度",
-  BR: "巴西",
-  KR: "韩国",
-  RU: "俄罗斯",
-  IT: "意大利",
-  CA: "加拿大",
-  AU: "澳大利亚",
-  ES: "西班牙",
-  MX: "墨西哥",
-};
-
-function parseDateLabelToUtcMs(label: string): number | null {
-  if (/^\d{4}$/.test(label)) return Date.UTC(Number(label), 0, 1);
-  if (/^\d{4}-\d{2}$/.test(label)) {
-    const y = Number(label.slice(0, 4));
-    const m = Number(label.slice(5, 7)) - 1;
-    return Date.UTC(y, m, 1);
-  }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(label)) {
-    const y = Number(label.slice(0, 4));
-    const m = Number(label.slice(5, 7)) - 1;
-    const d = Number(label.slice(8, 10));
-    return Date.UTC(y, m, d);
-  }
-  return null;
-}
-
-function inferFrequencyFromLabels(labels: string[]): "日" | "周" | "月" | "季度" | "年" {
-  if (labels.length < 2) return "月";
-  const stamps = labels
-    .map(parseDateLabelToUtcMs)
-    .filter((v): v is number => v !== null)
-    .sort((a, b) => a - b);
-  if (stamps.length < 2) return "月";
-  const days: number[] = [];
-  for (let i = 1; i < stamps.length; i++) {
-    days.push((stamps[i] - stamps[i - 1]) / 86_400_000);
-  }
-  if (days.length === 0) return "月";
-  const median = days[Math.floor(days.length / 2)];
-  if (median <= 2) return "日";
-  if (median <= 10) return "周";
-  if (median <= 45) return "月";
-  if (median <= 135) return "季度";
-  return "年";
-}
-
-function buildExtractQueryFromKeys(
-  keys: string[],
-  allowlist: Set<string> | null,
-): string {
-  const fromAllowlist = serializeUnifiedKeys(new Set(keys), allowlist);
-  if (fromAllowlist) return fromAllowlist;
-  const prefixed = [
-    ...new Set(
-      keys
-        .map((k) => k.trim())
-        .filter((k) => /^(fred:|wb:|mds:)/.test(k)),
-    ),
-  ].slice(0, MACRO_MAX_SERIES);
-  return prefixed.join(",");
-}
-
-function seriesRange(categories: string[], values: (number | null)[]): string {
-  let first = -1;
-  let last = -1;
-  for (let i = 0; i < values.length; i++) {
-    const v = values[i];
-    if (v !== null && Number.isFinite(v)) {
-      if (first < 0) first = i;
-      last = i;
-    }
-  }
-  if (first < 0 || last < 0) return "-";
-  const start = categories[first] ?? "-";
-  const end = categories[last] ?? "-";
-  return `${start} ~ ${end}`;
-}
-
-function fmtIsoDate(input: string | null | undefined): string {
-  if (!input) return "-";
-  const t = Date.parse(input);
-  if (!Number.isFinite(t)) return input.slice(0, 10);
-  return new Date(t).toLocaleDateString("zh-CN");
-}
-
-function countryNameByCode(code: string | null | undefined): string {
-  if (!code) return "-";
-  const normalized = code.trim().toUpperCase();
-  return COUNTRY_ZH_BY_CODE[normalized] ?? normalized;
-}
-
-function mdsRangeTextFromMetadata(meta: Record<string, unknown>): string {
-  const tr = meta.timeRange;
-  if (tr && typeof tr === "object" && !Array.isArray(tr)) {
-    const start = typeof (tr as { start?: unknown }).start === "string" ? (tr as { start: string }).start : "";
-    const end = typeof (tr as { end?: unknown }).end === "string" ? (tr as { end: string }).end : "";
-    if (start || end) return `${start || "-"} ~ ${end || "-"}`;
-  }
-  return "-";
-}
-
-const DEFAULT_SERIES_CALC_CONFIG: MacroSeriesCalcConfig = {
-  op: "none",
-  frequency: "keep",
-  unit: "keep",
-  resampleMethod: "end",
-};
-
-/**
- * `fred:<ID>::yoy` / `::mom` 变体键在 **无显式 calc** 时的默认变换。
- * 目录里以「同比 / 环比」形态呈现的条目（如 CPI 分项）靠此在选中后即算同比，
- * 而非退回原始指数。模板里显式配置了 calc 的键不受影响（显式优先）。
- */
-function inferVariantCalc(key: string): Partial<MacroSeriesCalcConfig> | null {
-  if (!key.includes("::")) return null;
-  const variant = key.split("::").pop()?.trim().toLowerCase();
-  if (variant === "yoy") return { op: "yoy", frequency: "month" };
-  if (variant === "mom" || variant === "pct" || variant === "pctchange") {
-    return { op: "pctChange", frequency: "month" };
-  }
-  return null;
-}
-
-function resolveSeriesCalcConfig(
-  key: string,
-  map: MacroSeriesCalcConfigMap,
-): MacroSeriesCalcConfig {
-  const explicit = map[key];
-  if (explicit) return { ...DEFAULT_SERIES_CALC_CONFIG, ...explicit };
-  const inferred = inferVariantCalc(key);
-  if (inferred) return { ...DEFAULT_SERIES_CALC_CONFIG, ...inferred };
-  return { ...DEFAULT_SERIES_CALC_CONFIG };
-}
-
-function applyUnitAdjust(value: number | null, unit: MacroUnitAdjust): number | null {
-  if (value == null || !Number.isFinite(value)) return null;
-  if (unit === "x0.01") return value * 0.01;
-  if (unit === "x100") return value * 100;
-  return value;
-}
-
-function resampleSeries(
-  categories: string[],
-  data: (number | null)[],
-  target: MacroFrequencyAdjust,
-  method: MacroResampleMethod,
-): { categories: string[]; data: (number | null)[] } {
-  if (target === "keep") return { categories: [...categories], data: [...data] };
-  const buckets = new Map<string, number[]>();
-  for (let i = 0; i < categories.length; i++) {
-    const v = data[i];
-    if (v == null || !Number.isFinite(v)) continue;
-    const bucket = macroPeriodKeyFromDateLabel(categories[i]!, target);
-    const arr = buckets.get(bucket) ?? [];
-    arr.push(v);
-    buckets.set(bucket, arr);
-  }
-  const outCats = sortMacroPeriodLabels([...buckets.keys()]);
-  return {
-    categories: outCats,
-    data: outCats.map((x) => {
-      const vals = buckets.get(x) ?? [];
-      if (vals.length === 0) return null;
-      if (method === "start") return vals[0] ?? null;
-      if (method === "end") return vals[vals.length - 1] ?? null;
-      if (method === "sum") return vals.reduce((acc, n) => acc + n, 0);
-      if (method === "min") return Math.min(...vals);
-      if (method === "max") return Math.max(...vals);
-      if (method === "avg") {
-        const sum = vals.reduce((acc, n) => acc + n, 0);
-        return sum / vals.length;
-      }
-      return vals[vals.length - 1] ?? null;
-    }),
-  };
-}
-
-function seriesToAlignedValueMap(
-  categories: string[],
-  data: (number | null)[],
-): Map<string, number | null> {
-  const m = new Map<string, number | null>();
-  for (let i = 0; i < categories.length; i++) {
-    const v = data[i];
-    if (v == null || !Number.isFinite(v)) continue;
-    m.set(macroAlignPeriodKey(categories[i]!), v);
-  }
-  return m;
-}
-
-function collectAlignedPeriodKeys(seriesList: SeriesWorking[]): string[] {
-  const keys = new Set<string>();
-  for (const s of seriesList) {
-    for (let i = 0; i < s.categories.length; i++) {
-      const v = s.data[i];
-      if (v == null || !Number.isFinite(v)) continue;
-      keys.add(macroAlignPeriodKey(s.categories[i]!));
-    }
-  }
-  return sortMacroPeriodLabels([...keys]);
-}
-
-/** 估算文本在 12px 表格中的显示宽度（CJK 计 2 单位，其余 1 单位） */
-function estimateTableTextWidthUnits(text: string): number {
-  let units = 0;
-  for (const ch of text) {
-    units += /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/.test(ch) ? 2 : 1;
-  }
-  return units;
-}
-
-function tableCellDisplayText(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return "";
-  return formatMacroDisplayNumber(value);
-}
-
-function tableColumnWidthPx(units: number, minPx = 72, maxPx = 360): number {
-  const px = Math.ceil(units * 6.5) + 16;
-  return Math.min(maxPx, Math.max(minPx, px));
-}
-
-type SeriesWorking = {
-  key: string;
-  name: string;
-  categories: string[];
-  data: (number | null)[];
-  unit?: string | null;
-};
-
-function deriveSeries(
-  left: SeriesWorking,
-  right: SeriesWorking,
-  op: MacroDerivedCalcOp,
-  name: string,
-  key: string,
-  options?: { leftScale?: number; rightScale?: number; scale?: number },
-): SeriesWorking {
-  const leftMap = seriesToAlignedValueMap(left.categories, left.data);
-  const rightMap = seriesToAlignedValueMap(right.categories, right.data);
-  const cats = collectAlignedPeriodKeys([left, right]);
-  const vals = cats.map((c) => {
-    const a = leftMap.get(c) ?? null;
-    const b = rightMap.get(c) ?? null;
-    if (a == null || b == null || !Number.isFinite(a) || !Number.isFinite(b)) return null;
-    return applyMacroDerivedValue(a, b, op, options);
-  });
-  return { key, name, categories: cats, data: vals };
-}
-
-function readMacroReplaceKey(): string | null {
-  if (typeof window === "undefined") return null;
-  const params = new URLSearchParams(window.location.search);
-  if (params.get("replace") !== "1") return null;
-  const key = params.get("key")?.trim();
-  return key || null;
-}
-
 export function MacroSection() {
   const tr = useTr();
   const tx = useTr();
@@ -576,159 +179,62 @@ export function MacroSection() {
 
   const [mainTab, setMainTab] = useState<MainTab>("selected");
   const [layoutMode, setLayoutMode] = useState<1 | 2 | 3 | 4 | 5 | 6>(1);
-  const [macroDrawTool, setMacroDrawTool] = useState<MacroDrawingTool>("cursor");
-  const [macroDrawStyle, setMacroDrawStyle] = useState<MacroDrawingStyle>(
-    DEFAULT_MACRO_DRAWING_STYLE,
-  );
-  const [macroDrawingsBySlot, setMacroDrawingsBySlot] = useState<
-    Record<number, MacroDrawing[]>
-  >({});
-  const [selectedDrawingBySlot, setSelectedDrawingBySlot] = useState<
-    Record<number, string | null>
-  >({});
-  const [activeDrawSlot, setActiveDrawSlot] = useState(0);
+  const {
+    macroDrawTool,
+    setMacroDrawTool,
+    macroDrawStyle,
+    setMacroDrawStyle,
+    macroDrawingsBySlot,
+    selectedDrawingBySlot,
+    onMacroDrawingsChange,
+    onMacroSelectDrawing,
+    onMacroDrawInteraction,
+    selectedMacroDrawing,
+    onMacroSelectedStyleChange,
+    onMacroSelectedTextChange,
+    deleteSelectedMacroDrawing,
+    clearMacroDrawings,
+    chartCaptureRef,
+    screenshotBusy,
+    screenshotHint,
+    onMacroScreenshot,
+  } = useMacroDrawings({ mainTab, tx });
 
-  const onMacroDrawingsChange = useCallback((slotIndex: number, drawings: MacroDrawing[]) => {
-    setMacroDrawingsBySlot((prev) => ({ ...prev, [slotIndex]: drawings }));
-  }, []);
-
-  const onMacroSelectDrawing = useCallback((slotIndex: number, id: string | null) => {
-    setActiveDrawSlot(slotIndex);
-    setSelectedDrawingBySlot((prev) =>
-      prev[slotIndex] === id ? prev : { ...prev, [slotIndex]: id },
-    );
-  }, []);
-
-  const onMacroDrawInteraction = useCallback((slotIndex: number) => {
-    setActiveDrawSlot(slotIndex);
-  }, []);
-
-  const selectedMacroDrawing = useMemo(() => {
-    const id = selectedDrawingBySlot[activeDrawSlot];
-    if (!id) return null;
-    return (macroDrawingsBySlot[activeDrawSlot] ?? []).find((d) => d.id === id) ?? null;
-  }, [selectedDrawingBySlot, activeDrawSlot, macroDrawingsBySlot]);
-
-  const onMacroSelectedStyleChange = useCallback(
-    (patch: Partial<MacroDrawingStyle>) => {
-      const id = selectedDrawingBySlot[activeDrawSlot];
-      if (!id) return;
-      const drawings = macroDrawingsBySlot[activeDrawSlot] ?? [];
-      onMacroDrawingsChange(
-        activeDrawSlot,
-        patchDrawing(drawings, id, { style: patch } as Partial<MacroDrawing>),
-      );
-    },
-    [selectedDrawingBySlot, activeDrawSlot, macroDrawingsBySlot, onMacroDrawingsChange],
-  );
-
-  const onMacroSelectedTextChange = useCallback(
-    (text: string) => {
-      const id = selectedDrawingBySlot[activeDrawSlot];
-      if (!id) return;
-      const drawings = macroDrawingsBySlot[activeDrawSlot] ?? [];
-      onMacroDrawingsChange(
-        activeDrawSlot,
-        patchDrawing(drawings, id, { text } as Partial<MacroDrawing>),
-      );
-    },
-    [selectedDrawingBySlot, activeDrawSlot, macroDrawingsBySlot, onMacroDrawingsChange],
-  );
-
-  const deleteSelectedMacroDrawing = useCallback(() => {
-    const id = selectedDrawingBySlot[activeDrawSlot];
-    if (!id) return;
-    const drawings = macroDrawingsBySlot[activeDrawSlot] ?? [];
-    onMacroDrawingsChange(
-      activeDrawSlot,
-      drawings.filter((d) => d.id !== id),
-    );
-    setSelectedDrawingBySlot((prev) => ({ ...prev, [activeDrawSlot]: null }));
-  }, [selectedDrawingBySlot, activeDrawSlot, macroDrawingsBySlot, onMacroDrawingsChange]);
-
-  const clearMacroDrawings = useCallback(() => {
-    setMacroDrawingsBySlot({});
-    setSelectedDrawingBySlot({});
-  }, []);
-
-  const chartCaptureRef = useRef<HTMLDivElement | null>(null);
-  const [screenshotBusy, setScreenshotBusy] = useState(false);
-  const [screenshotHint, setScreenshotHint] = useState<string | null>(null);
-  const screenshotHintTimerRef = useRef<number | null>(null);
-
-  const onMacroScreenshot = useCallback(async () => {
-    const el = chartCaptureRef.current;
-    if (!el || screenshotBusy) return;
-    if (screenshotHintTimerRef.current != null) {
-      window.clearTimeout(screenshotHintTimerRef.current);
-      screenshotHintTimerRef.current = null;
-    }
-    setScreenshotBusy(true);
-    setScreenshotHint(null);
-    try {
-      await copyElementScreenshotToClipboard(el, { backgroundColor: "#ffffff" });
-      setScreenshotHint(tx("已复制"));
-      screenshotHintTimerRef.current = window.setTimeout(() => {
-        setScreenshotHint(null);
-        screenshotHintTimerRef.current = null;
-      }, 1800);
-    } catch (e) {
-      window.alert(e instanceof Error ? e.message : tx("截图失败"));
-    } finally {
-      setScreenshotBusy(false);
-    }
-  }, [screenshotBusy, tx]);
-
-  useEffect(() => {
-    return () => {
-      if (screenshotHintTimerRef.current != null) {
-        window.clearTimeout(screenshotHintTimerRef.current);
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (mainTab !== "charts") return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Delete" && e.key !== "Backspace") return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target?.tagName === "INPUT" ||
-        target?.tagName === "TEXTAREA" ||
-        target?.tagName === "SELECT" ||
-        target?.isContentEditable
-      ) {
-        return;
-      }
-      if (!selectedDrawingBySlot[activeDrawSlot]) return;
-      deleteSelectedMacroDrawing();
-      e.preventDefault();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [mainTab, activeDrawSlot, selectedDrawingBySlot, deleteSelectedMacroDrawing]);
-
-  /** 图表页右侧：图形设置 / 事件记录 */
-  const [chartSettingsOpen, setChartSettingsOpen] = useState(false);
-  const [chartSidePanelTab, setChartSidePanelTab] = useState<ChartSidePanelTab>("settings");
-  const [chartPropsTab, setChartPropsTab] = useState<MacroChartPropsTab>("global");
-  const [chartSettingsWidthPx, setChartSettingsWidthPx] = useState<number | null>(null);
-  const chartSplitRowRef = useRef<HTMLDivElement | null>(null);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [sidebarWidthPx, setSidebarWidthPx] = useState<number | null>(null);
-  const macroLayoutRowRef = useRef<HTMLDivElement | null>(null);
-  const [selectedPaneHeightPx, setSelectedPaneHeightPx] = useState<number | null>(null);
-  const selectedExtractSplitRef = useRef<HTMLDivElement | null>(null);
-  const [macroCrosshairTimeLabel, setMacroCrosshairTimeLabel] = useState<string | null>(null);
-  const [macroVisibleFromLabel, setMacroVisibleFromLabel] = useState<string | null>(null);
-  const [macroVisibleToLabel, setMacroVisibleToLabel] = useState<string | null>(null);
+  const {
+    chartSettingsOpen,
+    setChartSettingsOpen,
+    chartSidePanelTab,
+    setChartSidePanelTab,
+    chartPropsTab,
+    setChartPropsTab,
+    chartSettingsWidthPx,
+    chartSplitRowRef,
+    sidebarCollapsed,
+    setSidebarCollapsed,
+    sidebarWidthPx,
+    macroLayoutRowRef,
+    selectedPaneHeightPx,
+    selectedExtractSplitRef,
+    macroCrosshairTimeLabel,
+    setMacroCrosshairTimeLabel,
+    macroVisibleFromLabel,
+    setMacroVisibleFromLabel,
+    macroVisibleToLabel,
+    setMacroVisibleToLabel,
+    mobileSubTab,
+    setMobileSubTab,
+    mobileCalcOpen,
+    setMobileCalcOpen,
+    mobileChartSettingsOpen,
+    setMobileChartSettingsOpen,
+    mobileDateRangeOpen,
+    setMobileDateRangeOpen,
+    startSidebarResize,
+    startSelectedExtractResize,
+    startChartSettingsResize,
+  } = useMacroLayoutChrome();
   /** 手机模式（< 768px）：底部标签布局；桌面渲染路径不变 */
   const isMobile = useIsMobile();
-  /** 手机底部标签「指标 / 已选 / 数据」三者共用 mainTab="selected" */
-  const [mobileSubTab, setMobileSubTab] = useState<"tree" | "selected" | "data">("selected");
-  const [mobileCalcOpen, setMobileCalcOpen] = useState(false);
-  const [mobileChartSettingsOpen, setMobileChartSettingsOpen] = useState(false);
-  const [mobileDateRangeOpen, setMobileDateRangeOpen] = useState(false);
 
   const [selectedListItems, setSelectedListItems] = useState<MacroSelectedListItem[]>(() => {
     // useSearchParams 在服务端与首次客户端渲染中提供同一份 URL；不能在这里读 window。
@@ -766,6 +272,29 @@ export function MacroSection() {
     () => ({ ...displayConfig, showRegimeShading: regimeShadingEnabled }),
     [displayConfig, regimeShadingEnabled],
   );
+
+  const {
+    payload,
+    setPayload,
+    loading,
+    setLoading,
+    error,
+    setError,
+    requestedQuery,
+    setRequestedQuery,
+    setExtractNonce,
+    requestedMdsInstruments,
+    setRequestedMdsInstruments,
+    extractedSet,
+    setExtractedSet,
+    recessionBands,
+    regimeBands,
+  } = useMacroExtractFetch({
+    showRecessionShading: Boolean(displayConfig.showRecessionShading),
+    regimeShadingEnabled,
+    pickLabel,
+    tx,
+  });
   const [savedTemplates, setSavedTemplates] = useState<MacroChartTemplate[]>([]);
   const [templateFolders, setTemplateFolders] = useState<MacroTemplateFolder[]>([]);
   const [systemBuiltinFolders, setSystemBuiltinFolders] = useState<MacroTemplateFolder[]>([]);
@@ -789,30 +318,19 @@ export function MacroSection() {
   >({});
   const [customBuiltinTemplates, setCustomBuiltinTemplates] = useState<MacroChartTemplate[]>([]);
   const [hiddenBuiltinTemplateIds, setHiddenBuiltinTemplateIds] = useState<string[]>([]);
-  const [pageSyncEnabled, setPageSyncEnabled] = useState(false);
-  const [recessionBands, setRecessionBands] = useState<NberRecessionBand[]>([]);
-  const [regimeBands, setRegimeBands] = useState<MacroRegimeBand[]>([]);
-  const [remoteCrosshairTimeLabel, setRemoteCrosshairTimeLabel] = useState<string | null>(null);
-  const [remoteCrosshairVersion, setRemoteCrosshairVersion] = useState(0);
-  const [remoteVisibleRange, setRemoteVisibleRange] = useState<{
-    startPct: number;
-    endPct: number;
-    fromLabel: string | null;
-    toLabel: string | null;
-  } | null>(null);
-  const [remoteVisibleRangeVersion, setRemoteVisibleRangeVersion] = useState(0);
+  const {
+    pageSyncEnabled,
+    setPageSyncEnabled,
+    remoteCrosshairTimeLabel,
+    remoteCrosshairVersion,
+    remoteVisibleRange,
+    remoteVisibleRangeVersion,
+    onLocalCrosshairTimeLabel,
+    onLocalVisibleRange,
+  } = useMacroPageSync();
 
-  const [payload, setPayload] = useState<MacroPayload | null>(null);
   /** 仅保留当前已加载图表的时间窗；切换工作区标签时可恢复，加载新图时丢弃。 */
   const [chartRangeCache, setChartRangeCache] = useState<ChartRangeCache | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [requestedQuery, setRequestedQuery] = useState<string | null>(null);
-  /** 每次提取递增，保证同一 query 也会重新拉取（替代「先置 null 再 setTimeout」） */
-  const [extractNonce, setExtractNonce] = useState(0);
-  /** URL `?mds=` 或程序化加载本地库序列时使用 */
-  const [requestedMdsInstruments, setRequestedMdsInstruments] = useState<string | null>(null);
-  const [extractedSet, setExtractedSet] = useState<Set<string>>(new Set());
   const [tableTimeSort, setTableTimeSort] = useState<"asc" | "desc">("desc");
   const toggleTableTimeSort = useCallback(() => {
     setTableTimeSort((prev) => (prev === "asc" ? "desc" : "asc"));
@@ -822,10 +340,16 @@ export function MacroSection() {
     setSidebarLocateKey(null);
   }, []);
 
-  const [catalogCountries, setCatalogCountries] = useState<UnifiedCatalogCountry[] | null>(null);
-  const [catalogLabelExtras, setCatalogLabelExtras] = useState<Record<string, string>>({});
-  const [catalogAllowlist, setCatalogAllowlist] = useState<Set<string> | null>(null);
-  const [catalogLoadError, setCatalogLoadError] = useState<string | null>(null);
+  const {
+    catalogCountries,
+    catalogLabelExtras,
+    catalogAllowlist,
+    catalogLoadError,
+    refreshCatalog,
+    expandAllowlistForKey,
+    expandAllowlistMany,
+  } = useMacroCatalog({ tx, pickLabel });
+
   const [mdsAttrsByKey, setMdsAttrsByKey] = useState<Map<string, MdsIndicatorAttrs>>(new Map());
   const [prefsHydrated, setPrefsHydrated] = useState(false);
   const saveTimerRef = useRef<number | null>(null);
@@ -839,153 +363,6 @@ export function MacroSection() {
     | { kind: "custom"; templates: MacroChartTemplate[] }
     | null
   >(null);
-  const tabId = useMemo(() => getOrCreateMacroSyncTabId(), []);
-  const syncChannelRef = useRef<BroadcastChannel | null>(null);
-  /** 跨页面桥接通道（宏观↔行情），以归一化日期为货币 */
-  const pageChannelRef = useRef<BroadcastChannel | null>(null);
-  const pageSyncEnabledRef = useRef(false);
-
-  useEffect(() => {
-    pageSyncEnabledRef.current = pageSyncEnabled;
-  }, [pageSyncEnabled]);
-
-  useEffect(() => {
-    syncChannelRef.current = new BroadcastChannel(MACRO_PAGE_SYNC_CHANNEL);
-    return () => {
-      syncChannelRef.current?.close();
-      syncChannelRef.current = null;
-    };
-  }, []);
-
-  useEffect(() => {
-    pageChannelRef.current = new BroadcastChannel(PAGE_SYNC_CHANNEL);
-    return () => {
-      pageChannelRef.current?.close();
-      pageChannelRef.current = null;
-    };
-  }, []);
-
-  // 跨页桥接：仅处理来自「非宏观页」（行情页）的消息。收到的 YYYY-MM-DD 直接作为
-  // 时间标签交给 indexForTimeLabel，向下取整到所在类目（月初/季初/年初）。
-  useEffect(() => {
-    const ch = pageChannelRef.current;
-    if (!ch) return;
-    const onMsg = (ev: MessageEvent<PageSyncMessage>) => {
-      const msg = ev.data;
-      if (!msg || msg.v !== 1) return;
-      if (msg.tabId === tabId || msg.kind === "macro") return;
-      if (!pageSyncEnabledRef.current) return;
-      if (msg.type === "crosshair") {
-        setRemoteCrosshairTimeLabel(msg.isoDate);
-        setRemoteCrosshairVersion((v) => v + 1);
-      }
-      if (msg.type === "visible-range") {
-        setRemoteVisibleRange({
-          startPct: 0,
-          endPct: 100,
-          fromLabel: msg.fromIso,
-          toLabel: msg.toIso,
-        });
-        setRemoteVisibleRangeVersion((v) => v + 1);
-      }
-    };
-    ch.addEventListener("message", onMsg);
-    return () => ch.removeEventListener("message", onMsg);
-  }, [tabId]);
-
-  useEffect(() => {
-    const ch = syncChannelRef.current;
-    if (!ch) return;
-    const onMsg = (ev: MessageEvent<MacroSyncMessage>) => {
-      const msg = ev.data;
-      if (!msg || msg.v !== 1) return;
-      if (msg.tabId === tabId) return;
-      if (!pageSyncEnabledRef.current) return;
-      if (msg.type === "crosshair") {
-        setRemoteCrosshairTimeLabel(msg.timeLabel);
-        setRemoteCrosshairVersion((v) => v + 1);
-      }
-      if (msg.type === "visible-range") {
-        setRemoteVisibleRange({
-          startPct: msg.startPct,
-          endPct: msg.endPct,
-          fromLabel: msg.fromLabel,
-          toLabel: msg.toLabel,
-        });
-        setRemoteVisibleRangeVersion((v) => v + 1);
-      }
-    };
-    ch.addEventListener("message", onMsg);
-    return () => ch.removeEventListener("message", onMsg);
-  }, [tabId]);
-
-  const onLocalCrosshairTimeLabel = useCallback(
-    (timeLabel: string | null) => {
-      if (!pageSyncEnabledRef.current) return;
-      const ch = syncChannelRef.current;
-      if (ch) {
-        const msg: MacroSyncMessage = {
-          v: 1,
-          type: "crosshair",
-          tabId,
-          timeLabel,
-        };
-        ch.postMessage(msg);
-      }
-      // 跨页：把类目标签折算成归一化日期广播给行情页
-      const page = pageChannelRef.current;
-      if (page) {
-        const pageMsg: PageSyncMessage = {
-          v: 1,
-          type: "crosshair",
-          tabId,
-          kind: "macro",
-          isoDate: contextDateFromTimeLabel(timeLabel),
-        };
-        page.postMessage(pageMsg);
-      }
-    },
-    [tabId],
-  );
-
-  const onLocalVisibleRange = useCallback(
-    (payload: {
-      startPct: number;
-      endPct: number;
-      fromLabel: string | null;
-      toLabel: string | null;
-    }) => {
-      if (!pageSyncEnabledRef.current) return;
-      const ch = syncChannelRef.current;
-      if (ch) {
-        const msg: MacroSyncMessage = {
-          v: 1,
-          type: "visible-range",
-          tabId,
-          startPct: payload.startPct,
-          endPct: payload.endPct,
-          fromLabel: payload.fromLabel,
-          toLabel: payload.toLabel,
-        };
-        ch.postMessage(msg);
-      }
-      // 跨页：把首尾类目标签折算成归一化日期区间广播给行情页
-      const page = pageChannelRef.current;
-      if (page) {
-        const pageMsg: PageSyncMessage = {
-          v: 1,
-          type: "visible-range",
-          tabId,
-          kind: "macro",
-          fromIso: contextDateFromTimeLabel(payload.fromLabel),
-          toIso: contextDateFromTimeLabel(payload.toLabel),
-        };
-        page.postMessage(pageMsg);
-      }
-    },
-    [tabId],
-  );
-
   useEffect(() => {
     let cancelled = false;
     fetch("/api/auth/me", { cache: "no-store" })
@@ -1238,54 +615,7 @@ export function MacroSection() {
   );
 
   const builtInTemplates = useMemo<MacroChartTemplate[]>(() => {
-    const base = [
-      BUILTIN_DEBT_CAPACITY_TEMPLATE,
-      BUILTIN_US_OVERVIEW_TEMPLATE,
-      BUILTIN_CHINA_OVERVIEW_TEMPLATE,
-      BUILTIN_JAPAN_OVERVIEW_TEMPLATE,
-      BUILTIN_GOLD_ANALYSIS_TEMPLATE,
-      BUILTIN_COT_REPORT_TEMPLATE,
-      BUILTIN_US_ECON_OVERVIEW_TEMPLATE,
-      BUILTIN_US_ECON_DEMAND_TEMPLATE,
-      BUILTIN_US_CPI_OVERVIEW_TEMPLATE,
-      BUILTIN_US_CPI_DRIVERS_TEMPLATE,
-      BUILTIN_US_CPI_SUBITEMS_TEMPLATE,
-      BUILTIN_US_LABOR_OVERVIEW_TEMPLATE,
-      BUILTIN_US_LABOR_DRIVERS_TEMPLATE,
-      BUILTIN_US_FISCAL_OVERVIEW_TEMPLATE,
-      BUILTIN_US_FISCAL_STRUCTURE_TEMPLATE,
-      BUILTIN_US_FISCAL_HIGHFREQ_TEMPLATE,
-      BUILTIN_US_MONETARY_OVERVIEW_TEMPLATE,
-      BUILTIN_US_MONETARY_CONDITIONS_TEMPLATE,
-      BUILTIN_US_HOUSING_ACTIVITY_TEMPLATE,
-      BUILTIN_US_HOUSING_PRICE_FINANCE_TEMPLATE,
-      BUILTIN_US_CYCLE_RISK_SIGNALS_TEMPLATE,
-      BUILTIN_US_CYCLE_RISK_MOMENTUM_TEMPLATE,
-      BUILTIN_US_REGIME_TEMPLATE,
-      BUILTIN_US_CONSUMER_BALANCE_SPENDING_TEMPLATE,
-      BUILTIN_US_CONSUMER_BALANCE_SHEET_TEMPLATE,
-      BUILTIN_US_EXTERNAL_DOLLAR_OVERVIEW_TEMPLATE,
-      BUILTIN_US_EXTERNAL_DOLLAR_BALANCE_TEMPLATE,
-      BUILTIN_US_BALANCE_OF_PAYMENTS_OVERVIEW_TEMPLATE,
-      BUILTIN_US_INDUSTRY_INVENTORY_ORDERS_TEMPLATE,
-      BUILTIN_US_INDUSTRY_INVENTORY_CYCLE_TEMPLATE,
-      BUILTIN_US_OIL_DIESEL_TEMPLATE,
-      BUILTIN_CN_FISCAL_OVERVIEW_TEMPLATE,
-      BUILTIN_CN_FISCAL_REVENUE_TEMPLATE,
-      BUILTIN_CN_FISCAL_EXPENDITURE_TEMPLATE,
-      BUILTIN_CN_FINANCIAL_LIQUIDITY_FUNDING_TEMPLATE,
-      BUILTIN_CN_FINANCIAL_LIQUIDITY_CREDIT_TEMPLATE,
-      BUILTIN_CN_ECONOMY_OVERVIEW_GROWTH_TEMPLATE,
-      BUILTIN_CN_ECONOMY_OVERVIEW_POLICY_TEMPLATE,
-      BUILTIN_CN_BALANCE_OF_PAYMENTS_OVERVIEW_TEMPLATE,
-      BUILTIN_CN_INFLATION_OVERVIEW_TEMPLATE,
-      BUILTIN_CN_INFLATION_PASS_THROUGH_TEMPLATE,
-      BUILTIN_CN_INFLATION_SUBITEMS_TEMPLATE,
-      BUILTIN_CN_CONSUMPTION_SPENDING_TEMPLATE,
-      BUILTIN_CN_CONSUMPTION_CAPACITY_TEMPLATE,
-      BUILTIN_CN_HOUSING_ACTIVITY_TEMPLATE,
-      BUILTIN_CN_HOUSING_PRICE_FINANCE_TEMPLATE,
-    ];
+    const base = HARDCODED_BUILTIN_TEMPLATE_LIST;
     const hidden = new Set(hiddenBuiltinTemplateIds);
     const hardcoded = base
       .map((tpl) => mergeBuiltinTemplateOverride(tpl, builtinTemplateOverrides[tpl.id]))
@@ -1295,54 +625,7 @@ export function MacroSection() {
 
   const hiddenHardcodedBuiltinTemplates = useMemo(() => {
     const hidden = new Set(hiddenBuiltinTemplateIds);
-    const base = [
-      BUILTIN_DEBT_CAPACITY_TEMPLATE,
-      BUILTIN_US_OVERVIEW_TEMPLATE,
-      BUILTIN_CHINA_OVERVIEW_TEMPLATE,
-      BUILTIN_JAPAN_OVERVIEW_TEMPLATE,
-      BUILTIN_GOLD_ANALYSIS_TEMPLATE,
-      BUILTIN_COT_REPORT_TEMPLATE,
-      BUILTIN_US_ECON_OVERVIEW_TEMPLATE,
-      BUILTIN_US_ECON_DEMAND_TEMPLATE,
-      BUILTIN_US_CPI_OVERVIEW_TEMPLATE,
-      BUILTIN_US_CPI_DRIVERS_TEMPLATE,
-      BUILTIN_US_CPI_SUBITEMS_TEMPLATE,
-      BUILTIN_US_LABOR_OVERVIEW_TEMPLATE,
-      BUILTIN_US_LABOR_DRIVERS_TEMPLATE,
-      BUILTIN_US_FISCAL_OVERVIEW_TEMPLATE,
-      BUILTIN_US_FISCAL_STRUCTURE_TEMPLATE,
-      BUILTIN_US_FISCAL_HIGHFREQ_TEMPLATE,
-      BUILTIN_US_MONETARY_OVERVIEW_TEMPLATE,
-      BUILTIN_US_MONETARY_CONDITIONS_TEMPLATE,
-      BUILTIN_US_HOUSING_ACTIVITY_TEMPLATE,
-      BUILTIN_US_HOUSING_PRICE_FINANCE_TEMPLATE,
-      BUILTIN_US_CYCLE_RISK_SIGNALS_TEMPLATE,
-      BUILTIN_US_CYCLE_RISK_MOMENTUM_TEMPLATE,
-      BUILTIN_US_REGIME_TEMPLATE,
-      BUILTIN_US_CONSUMER_BALANCE_SPENDING_TEMPLATE,
-      BUILTIN_US_CONSUMER_BALANCE_SHEET_TEMPLATE,
-      BUILTIN_US_EXTERNAL_DOLLAR_OVERVIEW_TEMPLATE,
-      BUILTIN_US_EXTERNAL_DOLLAR_BALANCE_TEMPLATE,
-      BUILTIN_US_BALANCE_OF_PAYMENTS_OVERVIEW_TEMPLATE,
-      BUILTIN_US_INDUSTRY_INVENTORY_ORDERS_TEMPLATE,
-      BUILTIN_US_INDUSTRY_INVENTORY_CYCLE_TEMPLATE,
-      BUILTIN_US_OIL_DIESEL_TEMPLATE,
-      BUILTIN_CN_FISCAL_OVERVIEW_TEMPLATE,
-      BUILTIN_CN_FISCAL_REVENUE_TEMPLATE,
-      BUILTIN_CN_FISCAL_EXPENDITURE_TEMPLATE,
-      BUILTIN_CN_FINANCIAL_LIQUIDITY_FUNDING_TEMPLATE,
-      BUILTIN_CN_FINANCIAL_LIQUIDITY_CREDIT_TEMPLATE,
-      BUILTIN_CN_ECONOMY_OVERVIEW_GROWTH_TEMPLATE,
-      BUILTIN_CN_ECONOMY_OVERVIEW_POLICY_TEMPLATE,
-      BUILTIN_CN_BALANCE_OF_PAYMENTS_OVERVIEW_TEMPLATE,
-      BUILTIN_CN_INFLATION_OVERVIEW_TEMPLATE,
-      BUILTIN_CN_INFLATION_PASS_THROUGH_TEMPLATE,
-      BUILTIN_CN_INFLATION_SUBITEMS_TEMPLATE,
-      BUILTIN_CN_CONSUMPTION_SPENDING_TEMPLATE,
-      BUILTIN_CN_CONSUMPTION_CAPACITY_TEMPLATE,
-      BUILTIN_CN_HOUSING_ACTIVITY_TEMPLATE,
-      BUILTIN_CN_HOUSING_PRICE_FINANCE_TEMPLATE,
-    ];
+    const base = HARDCODED_BUILTIN_TEMPLATE_LIST;
     return base
       .filter((tpl) => hidden.has(tpl.id))
       .map((tpl) => mergeBuiltinTemplateOverride(tpl, builtinTemplateOverrides[tpl.id]));
@@ -1420,28 +703,7 @@ export function MacroSection() {
   }, [catalogCountries, catalogLabelExtras]);
 
   const macroSeriesLabelByKey = useMemo(() => {
-    const m = new Map<string, string>([
-      ...CPI_VIRTUAL_KEY_LABELS,
-      ...FISCAL_VIRTUAL_KEY_LABELS,
-      ...LABOR_VIRTUAL_KEY_LABELS,
-      ...OVERVIEW_VIRTUAL_KEY_LABELS,
-      ...MONETARY_VIRTUAL_KEY_LABELS,
-      ...HOUSING_VIRTUAL_KEY_LABELS,
-      ...CYCLE_RISK_VIRTUAL_KEY_LABELS,
-      ...REGIME_VIRTUAL_KEY_LABELS,
-      ...CONSUMER_BALANCE_VIRTUAL_KEY_LABELS,
-      ...EXTERNAL_DOLLAR_VIRTUAL_KEY_LABELS,
-      ...US_BALANCE_OF_PAYMENTS_VIRTUAL_KEY_LABELS,
-      ...INDUSTRY_INVENTORY_VIRTUAL_KEY_LABELS,
-      ...OIL_DIESEL_VIRTUAL_KEY_LABELS,
-      ...CN_FISCAL_VIRTUAL_KEY_LABELS,
-      ...CN_FINANCIAL_LIQUIDITY_VIRTUAL_KEY_LABELS,
-      ...CN_ECONOMY_OVERVIEW_VIRTUAL_KEY_LABELS,
-      ...CN_BALANCE_OF_PAYMENTS_VIRTUAL_KEY_LABELS,
-      ...CN_INFLATION_VIRTUAL_KEY_LABELS,
-      ...CN_CONSUMPTION_VIRTUAL_KEY_LABELS,
-      ...CN_HOUSING_VIRTUAL_KEY_LABELS,
-    ]);
+    const m = new Map<string, string>(MACRO_VIRTUAL_KEY_LABELS);
     for (const [k, v] of catalogLabelByKey) {
       if (!m.has(k)) m.set(k, v);
     }
@@ -1523,7 +785,7 @@ export function MacroSection() {
         return;
       }
 
-      const query = buildExtractQueryFromKeys(templateKeys, catalogAllowlist);
+      const query = buildMacroSectionExtractQuery(templateKeys, catalogAllowlist);
       if (!query) {
         const isCpiMomMatrixTpl =
           tpl.id === "builtin-us-cpi-subitems" ||
@@ -1607,74 +869,25 @@ export function MacroSection() {
     [],
   );
 
-  const persistBuiltinTemplateOverrides = useCallback(
-    async (next: Record<string, BuiltinTemplateOverride>) => {
-      const res = await fetch("/api/tools/macro-chart-prefs", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ builtinTemplateOverrides: next }),
-      });
-      if (!res.ok) {
-        const j = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(j.error ?? tx("保存失败 ({status})", { status: res.status }));
-      }
-      const j = (await res.json()) as {
-        builtinTemplateOverrides?: Record<string, BuiltinTemplateOverride>;
-      };
-      if (j.builtinTemplateOverrides) {
-        setBuiltinTemplateOverrides(j.builtinTemplateOverrides);
-      } else {
-        setBuiltinTemplateOverrides(next);
-      }
-    },
-    [tx],
-  );
-
-  const persistSystemTemplateData = useCallback(
-    async (patch: {
-      builtinTemplateOverrides?: Record<string, BuiltinTemplateOverride>;
-      customBuiltinTemplates?: MacroChartTemplate[];
-      hiddenBuiltinTemplateIds?: string[];
-      builtinTemplateFolderIds?: Record<string, string | null>;
-    }) => {
-      if (!isAdmin) {
-        throw new Error(tx("仅管理员可修改系统模板"));
-      }
-      const res = await fetch("/api/tools/macro-chart-prefs", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemMacroChartPrefs: {
-            version: 1,
-            ...patch,
-          },
-        }),
-      });
-      if (!res.ok) {
-        const j = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(j.error ?? tx("保存系统模板失败 ({status})", { status: res.status }));
-      }
-      const j = (await res.json()) as {
-        builtinTemplateOverrides?: Record<string, BuiltinTemplateOverride>;
-        customBuiltinTemplates?: MacroChartTemplate[];
-        hiddenBuiltinTemplateIds?: string[];
-        builtinTemplateFolderIds?: Record<string, string | null>;
-      };
-      if (j.builtinTemplateOverrides !== undefined) {
-        setBuiltinTemplateOverrides(j.builtinTemplateOverrides);
-      }
-      if (j.customBuiltinTemplates !== undefined) {
-        setCustomBuiltinTemplates(j.customBuiltinTemplates);
-      }
-      if (j.hiddenBuiltinTemplateIds !== undefined) {
-        setHiddenBuiltinTemplateIds(j.hiddenBuiltinTemplateIds);
-      }
-      if (j.builtinTemplateFolderIds !== undefined) {
-        setBuiltinTemplateFolderIds(j.builtinTemplateFolderIds);
-      }
-    },
-    [isAdmin, tx],
-  );
+  const {
+    persistBuiltinTemplateOverrides,
+    persistSystemTemplateData,
+    deleteSystemTemplate,
+    restoreSystemTemplate,
+  } = useMacroTemplateWorkspace({
+    isAdmin,
+    tx,
+    activeTemplateId,
+    setActiveTemplateId,
+    builtinTemplateOverrides,
+    setBuiltinTemplateOverrides,
+    customBuiltinTemplates,
+    setCustomBuiltinTemplates,
+    hiddenBuiltinTemplateIds,
+    setHiddenBuiltinTemplateIds,
+    builtinTemplateFolderIds,
+    setBuiltinTemplateFolderIds,
+  });
 
   const saveCurrentAsSystemTemplate = useCallback(
     async (nameInput: string, folderId?: string | null) => {
@@ -1985,52 +1198,6 @@ export function MacroSection() {
     setTemplateNameDraft("");
   }, []);
 
-  const deleteSystemTemplate = useCallback(
-    async (tpl: MacroChartTemplate) => {
-      if (!tpl.builtIn) return;
-      if (!isAdmin) {
-        window.alert(tx("仅管理员可删除系统模板"));
-        return;
-      }
-      const isHardcoded = HARDCODED_BUILTIN_TEMPLATE_IDS.has(tpl.id);
-      const msg = isHardcoded
-        ? tx("从系统模板列表中移除「{name}」？（内置模板将从全员列表隐藏，管理员覆盖配置一并清除）", { name: tpl.name })
-        : tx("删除系统模板「{name}」？删除后所有用户将无法再加载。", { name: tpl.name });
-      if (!window.confirm(msg)) return;
-
-      const nextFolderIds = { ...builtinTemplateFolderIds };
-      delete nextFolderIds[tpl.id];
-
-      try {
-        if (tpl.id.startsWith("builtin-custom-")) {
-          const nextCustom = customBuiltinTemplates.filter((t) => t.id !== tpl.id);
-          setCustomBuiltinTemplates(nextCustom);
-          setBuiltinTemplateFolderIds(nextFolderIds);
-          await persistSystemTemplateData({
-            customBuiltinTemplates: nextCustom,
-            builtinTemplateFolderIds: nextFolderIds,
-          });
-        } else {
-          const nextOverrides = { ...builtinTemplateOverrides };
-          delete nextOverrides[tpl.id];
-          const nextHidden = [...new Set([...hiddenBuiltinTemplateIds, tpl.id])];
-          setBuiltinTemplateOverrides(nextOverrides);
-          setHiddenBuiltinTemplateIds(nextHidden);
-          setBuiltinTemplateFolderIds(nextFolderIds);
-          await persistSystemTemplateData({
-            builtinTemplateOverrides: nextOverrides,
-            hiddenBuiltinTemplateIds: nextHidden,
-            builtinTemplateFolderIds: nextFolderIds,
-          });
-        }
-        if (activeTemplateId === tpl.id) setActiveTemplateId(null);
-      } catch (e) {
-        window.alert(e instanceof Error ? e.message : tx("删除系统模板失败"));
-      }
-    },
-    [activeTemplateId, builtinTemplateFolderIds, builtinTemplateOverrides, customBuiltinTemplates, hiddenBuiltinTemplateIds, isAdmin, persistSystemTemplateData, tx],
-  );
-
   const deleteActiveTemplate = useCallback(() => {
     if (!activeTemplate) return;
     if (activeTemplate.builtIn) {
@@ -2041,121 +1208,6 @@ export function MacroSection() {
     setSavedTemplates((prev) => prev.filter((x) => x.id !== activeTemplate.id));
     setActiveTemplateId(null);
   }, [activeTemplate, deleteSystemTemplate, tx]);
-
-  const restoreSystemTemplate = useCallback(
-    async (templateId: string) => {
-      if (!isAdmin) {
-        window.alert(tx("仅管理员可恢复系统模板"));
-        return;
-      }
-      const nextHidden = hiddenBuiltinTemplateIds.filter((id) => id !== templateId);
-      setHiddenBuiltinTemplateIds(nextHidden);
-      try {
-        await persistSystemTemplateData({ hiddenBuiltinTemplateIds: nextHidden });
-      } catch (e) {
-        setHiddenBuiltinTemplateIds(hiddenBuiltinTemplateIds);
-        window.alert(e instanceof Error ? e.message : tx("恢复系统模板失败"));
-      }
-    },
-    [hiddenBuiltinTemplateIds, isAdmin, persistSystemTemplateData, tx],
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    function loadCatalog() {
-      return fetch("/api/data/fmp-catalog")
-        .then(async (r) => {
-          const j = (await r.json().catch(() => ({}))) as {
-            countries?: UnifiedCatalogCountry[];
-            allowlistKeys?: string[];
-            labelExtras?: Record<string, string>;
-            error?: string;
-          };
-          if (!r.ok) throw new Error(j.error ?? `${r.status}`);
-          return j;
-        })
-        .then((j) => {
-          if (cancelled) return;
-          if (Array.isArray(j.countries) && Array.isArray(j.allowlistKeys)) {
-            setCatalogCountries(localizeCatalogItems(j.countries, pickLabel));
-            setCatalogAllowlist(new Set(j.allowlistKeys));
-            setCatalogLabelExtras(
-              j.labelExtras && typeof j.labelExtras === "object" ? j.labelExtras : {},
-            );
-            setCatalogLoadError(null);
-          } else {
-            throw new Error(tx("目录响应格式异常"));
-          }
-        })
-        .catch((e) => {
-          if (cancelled) return;
-          setCatalogCountries(null);
-          setCatalogAllowlist(null);
-          setCatalogLabelExtras({});
-          setCatalogLoadError(e instanceof Error ? e.message : tx("加载失败"));
-        });
-    }
-    void loadCatalog();
-    return () => {
-      cancelled = true;
-    };
-  }, [tx, pickLabel]);
-
-  const refreshCatalog = useCallback(() => {
-    fetch("/api/data/fmp-catalog")
-      .then(async (r) => {
-        const j = (await r.json().catch(() => ({}))) as {
-          countries?: UnifiedCatalogCountry[];
-          allowlistKeys?: string[];
-          labelExtras?: Record<string, string>;
-          error?: string;
-        };
-        if (!r.ok) throw new Error(j.error ?? `${r.status}`);
-        return j;
-      })
-      .then((j) => {
-        if (Array.isArray(j.countries) && Array.isArray(j.allowlistKeys)) {
-          setCatalogCountries(localizeCatalogItems(j.countries, pickLabel));
-          setCatalogAllowlist(new Set(j.allowlistKeys));
-          setCatalogLabelExtras(
-            j.labelExtras && typeof j.labelExtras === "object" ? j.labelExtras : {},
-          );
-          setCatalogLoadError(null);
-        }
-      })
-      .catch(() => {
-        /* 刷新失败保留旧目录 */
-      });
-  }, [pickLabel]);
-
-  const expandAllowlistForKey = useCallback((key: string, label?: string) => {
-    setCatalogAllowlist((prev) => {
-      const next = new Set(prev ?? []);
-      next.add(key);
-      return next;
-    });
-    if (label?.trim()) {
-      setCatalogLabelExtras((prev) => ({ ...prev, [key]: label.trim() }));
-    }
-  }, []);
-
-  const expandAllowlistMany = useCallback(
-    (entries: { key: string; label?: string }[]) => {
-      setCatalogAllowlist((prev) => {
-        const next = new Set(prev ?? []);
-        for (const e of entries) next.add(e.key);
-        return next;
-      });
-      setCatalogLabelExtras((prev) => {
-        const next = { ...prev };
-        for (const e of entries) {
-          if (e.label?.trim()) next[e.key] = e.label.trim();
-        }
-        return next;
-      });
-    },
-    [],
-  );
 
   useEffect(() => {
     if (!catalogAllowlist) return;
@@ -2228,187 +1280,31 @@ export function MacroSection() {
     [derivedCalcs, mdsUnitByKey, selectedKeyOptions, seriesCalcConfigMap],
   );
 
-  const displayPayload = useMemo<MacroPayload | null>(() => {
-    if (!rawPayload) return null;
-
-    // unified API 会把 `mds:key::variant` 去重为基础 key；在展示层按模板选中的
-    // 变体键复制同一原始序列，再分别执行期末/年度等重采样配置。
-    const rawSeriesInputs = [...rawPayload.series];
-    const rawByKey = new Map(
-      rawPayload.series
-        .map((series) => [series.key?.trim() ?? "", series] as const)
-        .filter(([key]) => Boolean(key)),
-    );
-    const inputKeys = new Set(rawSeriesInputs.map((series) => series.key?.trim() ?? ""));
-    for (const selectedKey of selectedKeys) {
-      const variantAt = selectedKey.indexOf("::");
-      if (variantAt < 0 || inputKeys.has(selectedKey)) continue;
-      const baseKey = selectedKey.slice(0, variantAt);
-      const baseSeries = rawByKey.get(baseKey);
-      if (!baseSeries) continue;
-      rawSeriesInputs.push({ ...baseSeries, key: selectedKey });
-      inputKeys.add(selectedKey);
-    }
-
-    const work: SeriesWorking[] = rawSeriesInputs
-      .map((s) => {
-        const key = s.key?.trim();
-        if (!key) return null;
-        const cfg = resolveSeriesCalcConfig(key, seriesCalcConfigMap);
-        const scaled = s.data.map((v) => {
-          const adjusted = applyUnitAdjust(v, cfg.unit);
-          return adjusted == null ? null : adjusted * (cfg.scale ?? 1);
-        });
-        // v2 运算链按用户排列顺序执行；没有 steps 的历史模板继续走原有固定管线。
-        // 历史管线保持“滚动均值 → 重采样 → 变换”的语义，避免旧模板结果漂移。
-        let outCategories = rawPayload.categories;
-        let transformed: (number | null)[];
-        if (cfg.steps?.length) {
-          const stepped = applyMacroSeriesSteps(outCategories, scaled, cfg.steps);
-          outCategories = stepped.categories;
-          transformed = stepped.data;
-        } else {
-          let outValues = cfg.rollingWindow
-            ? trailingMean(scaled, cfg.rollingWindow)
-            : scaled;
-          if (cfg.frequency !== "keep") {
-            const sampled = resampleSeries(
-              outCategories,
-              outValues,
-              cfg.frequency,
-              cfg.resampleMethod,
-            );
-            outCategories = sampled.categories;
-            outValues = sampled.data;
-          }
-          transformed = applyMacroSeriesOp(outCategories, outValues, cfg.op);
-        }
-        const label = resolveSeriesLabel(key) || catalogLabelByKey.get(key) || s.name;
-        const suffix = buildMacroSeriesCalcSuffix(cfg);
-        const baseName = suffix ? `${label}（${suffix}）` : label;
-        const unit = effectiveMacroSeriesUnit(key, cfg, mdsUnitByKey);
-        const axis = effectiveSeriesVisualMap[key]?.axis;
-        return {
-          key,
-          name: decorateMacroSeriesDisplayName(baseName, { unit, axis }),
-          categories: outCategories,
-          data: transformed,
-          unit,
-        } as SeriesWorking;
-      })
-      .filter((x): x is SeriesWorking => Boolean(x));
-
-    if (work.length === 0) {
-      return { ...rawPayload, categories: [], series: [] };
-    }
-
-    const byKey = new Map(work.map((x) => [x.key, x]));
-    const rawInputByKey = new Map(
-      rawSeriesInputs
-        .map((series) => {
-          const key = series.key?.trim();
-          return key
-            ? [key, {
-                key,
-                name: series.name,
-                categories: rawPayload.categories,
-                data: series.data,
-                unit: effectiveMacroSeriesUnit(key, DEFAULT_SERIES_CALC_CONFIG, mdsUnitByKey),
-              }] as const
-            : null;
-        })
-        .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry)),
-    );
-    const derivedSeries: SeriesWorking[] = [];
-    const calculationGraph = sortMacroDerivedCalculations(derivedCalcs);
-    for (const calc of calculationGraph.ordered) {
-      const key = `calc:${calc.id}`;
-      let derived: SeriesWorking | null = null;
-      if (calc.single) {
-        const source = calc.single.inputKey.startsWith("calc:")
-          ? byKey.get(calc.single.inputKey)
-          : rawInputByKey.get(calc.single.inputKey);
-        if (!source) continue;
-        const result = applyMacroSeriesSteps(source.categories, source.data, calc.single.steps);
-        const unit = calc.unitLabel ?? effectiveMacroSeriesUnit(
-          calc.single.inputKey,
-          { ...DEFAULT_SERIES_CALC_CONFIG, steps: calc.single.steps },
-          mdsUnitByKey,
-        ) ?? source.unit ?? null;
-        derived = {
-          key,
-          name: calc.name,
-          categories: result.categories,
-          data: result.data,
-          unit,
-        };
-      } else if (calc.advanced) {
-        const result = evaluateAdvancedMacroCalculation(
-          calc.advanced,
-          byKey as Map<string, MacroCalculationSeries>,
-        );
-        if (!result.diagnostics.error) {
-          derived = { key, name: calc.name, categories: result.categories, data: result.data, unit: calc.unitLabel ?? result.diagnostics.outputUnit ?? null };
-        }
-      } else {
-        const left = byKey.get(calc.leftKey);
-        const right = byKey.get(calc.rightKey);
-        if (!left || !right) continue;
-        derived = deriveSeries(left, right, calc.op, calc.name, key, {
-          leftScale: calc.leftScale,
-          rightScale: calc.rightScale,
-          scale: calc.scale,
-        });
-        if (calc.postOp) derived.data = applyMacroSeriesOp(derived.categories, derived.data, calc.postOp);
-      }
-      if (!derived) continue;
-      if (calc.unitLabel) derived.unit = calc.unitLabel;
-      // 允许后续 calc 引用前序 calc，支持 (A+B)−(C+D) 这类多步公式。
-      byKey.set(key, derived);
-      derived.name = decorateMacroSeriesDisplayName(calc.name, {
-        unit: derived.unit,
-        axis: effectiveSeriesVisualMap[key]?.axis,
-      });
-      if (!calc.hidden && !calc.disabled) derivedSeries.push(derived);
-    }
-
-    // “提取数据”必须保留所有已选指标；未分配到图表（null）只影响图表分组，
-    // 不能把指标从提取结果中移除。
-    const unorderedSeries = [...work, ...derivedSeries];
-    const seriesOrder = new Map(orderedDisplayKeys.map((key, index) => [key, index]));
-    const allSeries = unorderedSeries
-      .map((series, index) => ({ series, index }))
-      .sort((a, b) => {
-        const aOrder = seriesOrder.get(a.series.key) ?? Number.MAX_SAFE_INTEGER;
-        const bOrder = seriesOrder.get(b.series.key) ?? Number.MAX_SAFE_INTEGER;
-        return aOrder - bOrder || a.index - b.index;
-      })
-      .map(({ series }) => series);
-    const allCategories = collectAlignedPeriodKeys(allSeries);
-    const finalSeries = allSeries.map((s) => {
-      const m = seriesToAlignedValueMap(s.categories, s.data);
-      return {
-        key: s.key,
-        name: s.name,
-        data: allCategories.map((c) => m.get(c) ?? null),
-      };
-    });
-    return {
-      ...rawPayload,
-      categories: allCategories,
-      series: finalSeries,
-    };
-  }, [
-    catalogLabelByKey,
-    derivedCalcs,
-    mdsUnitByKey,
-    orderedDisplayKeys,
-    selectedKeys,
-    rawPayload,
-    resolveSeriesLabel,
-    seriesCalcConfigMap,
-    effectiveSeriesVisualMap,
-  ]);
+  const displayPayload = useMemo(
+    () =>
+      buildMacroDisplayPayload({
+        rawPayload,
+        selectedKeys,
+        seriesCalcConfigMap,
+        derivedCalcs,
+        catalogLabelByKey,
+        mdsUnitByKey,
+        orderedDisplayKeys,
+        resolveSeriesLabel,
+        effectiveSeriesVisualMap,
+      }),
+    [
+      catalogLabelByKey,
+      derivedCalcs,
+      mdsUnitByKey,
+      orderedDisplayKeys,
+      selectedKeys,
+      rawPayload,
+      resolveSeriesLabel,
+      seriesCalcConfigMap,
+      effectiveSeriesVisualMap,
+    ],
+  );
 
   /** CPI 环比表槽位自拉数据，允许无 selectedKeys 时仍进入图表区 */
   const chartsAllowEmptyPayload = useMemo(() => {
@@ -2549,110 +1445,6 @@ export function MacroSection() {
     }
     return out;
   }, [activeTemplate, chartPropertyKeys, layoutMode, slotAssignment]);
-
-  useEffect(() => {
-    const mdsRaw = requestedMdsInstruments?.trim();
-    const unifiedRaw = requestedQuery?.trim();
-    if (!mdsRaw && !unifiedRaw) return;
-
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-
-    const url = mdsRaw
-      ? `/api/data/macro?source=mds&instruments=${encodeURIComponent(mdsRaw)}`
-      : `/api/data/macro?source=unified&series=${encodeURIComponent(unifiedRaw!)}`;
-
-    fetch(url)
-      .then(async (r) => {
-        if (!r.ok) {
-          const j = (await r.json().catch(() => ({}))) as { error?: string };
-          throw new Error(j.error ?? `${r.status}`);
-        }
-        return r.json() as Promise<MacroPayload>;
-      })
-      .then((data) => {
-        if (cancelled) return;
-        setPayload(localizeMacroPayload(data, pickLabel));
-        if (data.source === "mds") {
-          const keys = data.series.map((s) => s.key).filter(Boolean) as string[];
-          if (keys.length > 0) setExtractedSet(new Set(keys));
-        }
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        setPayload(null);
-        setError(
-          e instanceof Error
-            ? e.message
-            : mdsRaw
-              ? tx("无法加载本地宏观数据")
-              : tx("无法加载数据（请检查网络或上游服务）"),
-        );
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [requestedMdsInstruments, requestedQuery, extractNonce, tx, pickLabel]);
-
-  /** 勾选「美国衰退」时拉取 FRED USREC，压成 NBER 区间供时序图 markArea */
-  useEffect(() => {
-    if (!displayConfig.showRecessionShading) return;
-    if (recessionBands.length > 0) return;
-
-    let cancelled = false;
-    fetch("/api/data/macro?source=unified&series=fred:USREC")
-      .then(async (r) => {
-        if (!r.ok) {
-          const j = (await r.json().catch(() => ({}))) as { error?: string };
-          throw new Error(j.error ?? `${r.status}`);
-        }
-        return r.json() as Promise<MacroPayload>;
-      })
-      .then((data) => {
-        if (cancelled) return;
-        const series = data.series.find((s) => s.key === "fred:USREC") ?? data.series[0];
-        if (!series) {
-          setRecessionBands([]);
-          return;
-        }
-        setRecessionBands(usrecSeriesToBands(data.categories, series.data));
-      })
-      .catch(() => {
-        if (!cancelled) setRecessionBands([]);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [displayConfig.showRecessionShading, recessionBands.length]);
-
-  /** Regime 模板启用时，直接从 mds.MacroRegime 读取并压缩四象限连续区间。 */
-  useEffect(() => {
-    if (!regimeShadingEnabled || regimeBands.length > 0) return;
-    let cancelled = false;
-    fetch("/api/data/macro-regime-bands")
-      .then(async (response) => {
-        if (!response.ok) {
-          const body = (await response.json().catch(() => ({}))) as { error?: string };
-          throw new Error(body.error ?? `${response.status}`);
-        }
-        return response.json() as Promise<{ bands: MacroRegimeBand[] }>;
-      })
-      .then((body) => {
-        if (!cancelled) setRegimeBands(body.bands);
-      })
-      .catch(() => {
-        if (!cancelled) setRegimeBands([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [regimeShadingEnabled, regimeBands.length]);
 
   function handleExtractData() {
     if (!seriesQuery) {
@@ -3354,14 +2146,6 @@ export function MacroSection() {
     return { time, columns };
   }, [displayPayload, tableColumns, tableValueByKey, tx]);
 
-  useLayoutEffect(() => {
-    if (!chartSettingsOpen || chartSettingsWidthPx !== null || !chartSplitRowRef.current) return;
-    const w = chartSplitRowRef.current.clientWidth;
-    if (w > 0) {
-      setChartSettingsWidthPx(Math.round(w * (1 / 3)));
-    }
-  }, [chartSettingsOpen, chartSettingsWidthPx]);
-
   const exportExtractedData = useCallback(
     (format: "csv" | "xlsx") => {
       if (!displayPayload) return;
@@ -3381,451 +2165,176 @@ export function MacroSection() {
     [displayPayload, sortedTableRowIndices, tableColumns, tableValueByKey],
   );
 
-  const startSidebarResize = useCallback(
-    (downEvent: React.MouseEvent) => {
-      downEvent.preventDefault();
-      const row = macroLayoutRowRef.current;
-      if (!row) return;
-      const startX = downEvent.clientX;
-      const startW = sidebarWidthPx ?? SIDEBAR_DEFAULT_PX;
-
-      const onMove = (ev: MouseEvent) => {
-        const delta = ev.clientX - startX;
-        const next = Math.min(SIDEBAR_MAX_PX, Math.max(SIDEBAR_MIN_PX, startW + delta));
-        setSidebarWidthPx(next);
-      };
-
-      const onUp = () => {
-        document.removeEventListener("mousemove", onMove);
-        document.removeEventListener("mouseup", onUp);
-        document.body.style.removeProperty("cursor");
-        document.body.style.removeProperty("user-select");
-      };
-
-      document.body.style.cursor = "col-resize";
-      document.body.style.userSelect = "none";
-      document.addEventListener("mousemove", onMove);
-      document.addEventListener("mouseup", onUp);
-
-      if (sidebarWidthPx === null) {
-        setSidebarWidthPx(startW);
-      }
-    },
-    [sidebarWidthPx],
-  );
-
-  const startSelectedExtractResize = useCallback(
-    (downEvent: React.MouseEvent) => {
-      downEvent.preventDefault();
-      const split = selectedExtractSplitRef.current;
-      if (!split) return;
-      const startY = downEvent.clientY;
-      const splitH = split.clientHeight;
-      // 用上方面板当前实际高度作起点，避免首次从 flex 切到固定 px 时按 50% 估算导致跳动
-      const topPane = split.firstElementChild as HTMLElement | null;
-      const measuredTopH = topPane ? Math.round(topPane.getBoundingClientRect().height) : null;
-      const startH =
-        measuredTopH ??
-        selectedPaneHeightPx ??
-        Math.round(splitH * SELECTED_PANE_DEFAULT_FRAC);
-
-      const onMove = (ev: MouseEvent) => {
-        const h = selectedExtractSplitRef.current?.clientHeight ?? splitH;
-        const maxH = Math.max(
-          SELECTED_PANE_MIN_PX,
-          h - EXTRACT_PANE_MIN_PX - SELECTED_EXTRACT_SPLITTER_PX,
-        );
-        const delta = ev.clientY - startY;
-        const next = Math.min(maxH, Math.max(SELECTED_PANE_MIN_PX, startH + delta));
-        setSelectedPaneHeightPx(next);
-      };
-
-      const onUp = () => {
-        document.removeEventListener("mousemove", onMove);
-        document.removeEventListener("mouseup", onUp);
-        document.body.style.removeProperty("cursor");
-        document.body.style.removeProperty("user-select");
-      };
-
-      document.body.style.cursor = "ns-resize";
-      document.body.style.userSelect = "none";
-      document.addEventListener("mousemove", onMove);
-      document.addEventListener("mouseup", onUp);
-
-      if (selectedPaneHeightPx === null) {
-        setSelectedPaneHeightPx(startH);
-      }
-    },
-    [selectedPaneHeightPx],
-  );
-
-  const startChartSettingsResize = useCallback(
-    (downEvent: React.MouseEvent) => {
-      downEvent.preventDefault();
-      const row = chartSplitRowRef.current;
-      if (!row) return;
-      const startX = downEvent.clientX;
-      const startW =
-        chartSettingsWidthPx ??
-        Math.max(CHART_SETTINGS_MIN_PX, Math.round(row.clientWidth * (1 / 3)));
-
-      const onMove = (ev: MouseEvent) => {
-        const cw = chartSplitRowRef.current?.clientWidth ?? startW + startX;
-        const maxW = Math.floor(cw * CHART_SETTINGS_MAX_FRAC);
-        const delta = startX - ev.clientX;
-        const next = Math.min(maxW, Math.max(CHART_SETTINGS_MIN_PX, startW + delta));
-        setChartSettingsWidthPx(next);
-      };
-
-      const onUp = () => {
-        document.removeEventListener("mousemove", onMove);
-        document.removeEventListener("mouseup", onUp);
-        document.body.style.removeProperty("cursor");
-        document.body.style.removeProperty("user-select");
-      };
-
-      document.body.style.cursor = "col-resize";
-      document.body.style.userSelect = "none";
-      document.addEventListener("mousemove", onMove);
-      document.addEventListener("mouseup", onUp);
-
-      if (chartSettingsWidthPx === null) {
-        setChartSettingsWidthPx(startW);
-      }
-    },
-    [chartSettingsWidthPx],
-  );
-
   // 桌面与手机布局共用的面板片段
-  const extractedDataBody = loading ? (
-                      <p className="px-3 py-6 text-center text-xs text-fs-muted">{tx("正在加载…")}</p>
-                    ) : error ? (
-                      <p className="px-3 py-6 text-center text-xs text-amber-500">{tx("加载失败：")}{error}
-                      </p>
-                    ) : displayPayload ? (
-                      <MacroExtractedDataTable
-                        payload={displayPayload}
-                        columns={tableColumns}
-                        valueByKey={tableValueByKey}
-                        rowIndices={sortedTableRowIndices}
-                        widths={tableColumnWidths}
-                        timeSort={tableTimeSort}
-                        onToggleTimeSort={toggleTableTimeSort}
-                      />
-                    ) : (
-                      <p className="px-3 py-6 text-center text-xs text-fs-muted">{tx("点击「提取数据」后，各指标数值将显示在此处。")}</p>
-                    );
+  const extractedDataProps = {
+    loading,
+    error,
+    payload: displayPayload,
+    columns: tableColumns,
+    valueByKey: tableValueByKey,
+    rowIndices: sortedTableRowIndices,
+    widths: tableColumnWidths,
+    timeSort: tableTimeSort,
+    onToggleTimeSort: toggleTableTimeSort,
+  };
 
   const chartSidePanelTabs: { id: ChartSidePanelTab; label: string }[] = [
     { id: "settings", label: tx("图形设置") },
     { id: "events", label: tx("事件记录") },
     { id: "intro", label: tx("模板介绍") },
   ];
-  const fiscalChartStatus = hasFiscalCharts && !fiscalViews.length ? (
-    <div className="shrink-0 px-2 py-1 text-xs text-fs-muted" role={fiscalFailed ? "alert" : "status"}>
-      {fiscalFailed ? tx("财政图表暂不可用，请稍后重试") : tx("正在读取财政图表…")}
-      {fiscalFailed ? <button type="button" onClick={retryFiscal} className="ml-2 text-fs-accent-text">{tx("重试")}</button> : null}
-    </div>
-  ) : null;
-  const chartSidePanelBody = chartSidePanelTab === "events" ? (
-                              <EventChartSidePanel
-                                variant="embedded"
-                                rangeFrom={macroEventRangeFrom}
-                                rangeTo={macroEventRangeTo}
-                                trackDate={macroEventContextDate}
-                                contextCountries={macroEventContextCountries}
-                                contextMacroKeys={macroEventContextMacroKeys}
-                                className="h-full min-h-[12rem]"
-                              />
-                            ) : chartSidePanelTab === "intro" ? (
-                              <MacroTemplateIntroPanel
-                                key={introTemplateId}
-                                templateName={introTemplateMeta.name}
-                                templateDescription={tr(introTemplateMeta.description)}
-                                introText={introTemplateMeta.introText}
-                                introHtml={introTemplateMeta.introHtml}
-                                chartSections={introChartSections ?? undefined}
-                                indicators={introChartSections ? [] : introIndicators}
-                                notes={mergedIntroNotes}
-                                onIntroHtmlChange={
-                                  isAdmin && activeTemplate
-                                    ? onIntroHtmlChange
-                                    : undefined
-                                }
-                                editable={isAdmin}
-                                className="h-full min-h-[12rem]"
-                              />
-                            ) : (
-                              <>
-                            <MacroChartIndicatorAssignment
-                              layoutMode={layoutMode}
-                              selectedKeys={chartPropertyKeys}
-                              displayLabelByKey={chartSettingsLabelByKey}
-                              slotAssignment={resolvedAssignment}
-                              onAssign={assignSlot}
-                              seriesVisualMap={effectiveSeriesVisualMap}
-                              onUpdateSeriesVisual={updateSeriesVisual}
-                              displayConfig={displayConfig}
-                              onUpdateDisplayConfig={(patch) =>
-                                setDisplayConfig((prev) => ({ ...prev, ...patch }))
-                              }
-                              availableYears={chartAvailableYears}
-                              chartPayload={displayPayload}
-                              tab={chartPropsTab}
-                            />
-                            {chartPropsTab === "global" ? (
-                              <div className="mt-3 border-t border-fs-border pt-3">
-                                <p className="mb-2 text-[10px] leading-relaxed text-fs-muted">{tx("常见金融分析图形已支持：折线、虚线、面积、阶梯线、柱状、散点、饼图、季节图、瀑布图、热力图、XY散点、箱线图、雷达图。季节图仅支持单指标（月度/季度）；瀑布图按槽内顺序拆解增减（末项为合计）；热力图为指标相关矩阵；XY散点需恰好 2 个指标；雷达图需 ≥3 个指标并按历史区间归一化；饼图/瀑布图/雷达图可切换数据年份；并支持任意序列切到右轴。")}</p>
-                                <div className="rounded-md border border-fs-border/90 bg-fs-elevated/80 p-2 text-[10px] text-fs-muted">{tx("建议：同比增速/利率用左轴，价格指数或规模量用右轴；离散事件点可用散点，结构变化可用柱状。")}</div>
-                              </div>
-                            ) : null}
-                              </>
-                            );
 
-  const hiddenBuiltinRestore = isAdmin && hiddenHardcodedBuiltinTemplates.length > 0 ? (
-                  <div className="mt-3 rounded-lg border border-fs-border bg-fs-bg/40 px-2 py-2">
-                    <p className="text-[10px] font-medium text-fs-muted">{tx("已隐藏的内置系统模板")}</p>
-                    <ul className="mt-1.5 flex flex-wrap gap-1.5">
-                      {hiddenHardcodedBuiltinTemplates.map((tpl) => (
-                        <li key={tpl.id}>
-                          <button
-                            type="button"
-                            disabled={loading}
-                            onClick={() => restoreSystemTemplate(tpl.id)}
-                            className="rounded border border-fs-border px-2 py-0.5 text-[10px] text-fs-secondary hover:border-fs-accent/40 hover:text-fs-accent-text disabled:opacity-40"
-                            title={tx("恢复「{name}」到系统模板列表", { name: tpl.name })}
-                          >{tx("恢复「{name}」", { name: tpl.name })}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null;
+  const chartSidePanelSharedProps = {
+    rangeFrom: macroEventRangeFrom,
+    rangeTo: macroEventRangeTo,
+    trackDate: macroEventContextDate,
+    contextCountries: macroEventContextCountries,
+    contextMacroKeys: macroEventContextMacroKeys,
+    introTemplateId,
+    introTemplateName: introTemplateMeta.name,
+    introTemplateDescription:
+      introTemplateMeta.description != null
+        ? tr(introTemplateMeta.description)
+        : null,
+    introText: introTemplateMeta.introText,
+    introHtml: introTemplateMeta.introHtml,
+    introChartSections,
+    introIndicators,
+    introNotes: mergedIntroNotes,
+    onIntroHtmlChange:
+      isAdmin && activeTemplate ? onIntroHtmlChange : undefined,
+    introEditable: isAdmin,
+    layoutMode,
+    chartPropertyKeys,
+    displayLabelByKey: chartSettingsLabelByKey,
+    slotAssignment: resolvedAssignment,
+    onAssign: assignSlot,
+    seriesVisualMap: effectiveSeriesVisualMap,
+    onUpdateSeriesVisual: updateSeriesVisual,
+    displayConfig,
+    onUpdateDisplayConfig: (patch: Partial<typeof displayConfig>) =>
+      setDisplayConfig((prev) => ({ ...prev, ...patch })),
+    availableYears: chartAvailableYears,
+    chartPayload: displayPayload,
+  };
+
+  const fiscalChartStatus = (
+    <MacroFiscalChartStatus
+      hasFiscalCharts={hasFiscalCharts}
+      fiscalViewsEmpty={!fiscalViews.length}
+      fiscalFailed={fiscalFailed}
+      onRetry={retryFiscal}
+    />
+  );
+
+  function overwriteUserTemplate(tpl: MacroChartTemplate) {
+    setActiveTemplateId(tpl.id);
+    if (window.confirm(tx("用当前配置覆盖模板「{name}」？", { name: tpl.name }))) {
+      setSavedTemplates((prev) =>
+        prev.map((x) =>
+          x.id === tpl.id
+            ? {
+                ...x,
+                selectedKeys: [...orderedSelectedKeys],
+                selectedListItems: selectedListItems.map((i) =>
+                  i.type === "divider"
+                    ? {
+                        type: "divider" as const,
+                        id: i.id,
+                        ...(i.label ? { label: i.label } : {}),
+                      }
+                    : { type: i.type, key: i.key },
+                ),
+                layoutMode,
+                slotAssignment: { ...slotAssignment },
+                seriesVisualMap: { ...seriesVisualMap },
+                displayConfig: { ...displayConfig },
+                seriesCalcConfigMap: { ...seriesCalcConfigMap },
+                derivedCalcs: [...derivedCalcs],
+                createdAtIso: new Date().toISOString(),
+              }
+            : x,
+        ),
+      );
+    }
+  }
+
+  function deleteUserTemplate(tpl: MacroChartTemplate) {
+    setActiveTemplateId(tpl.id);
+    if (window.confirm(tx("删除模板「{name}」？", { name: tpl.name }))) {
+      setSavedTemplates((prev) => prev.filter((x) => x.id !== tpl.id));
+      setActiveTemplateId((prev) => (prev === tpl.id ? null : prev));
+    }
+  }
+
+  const hiddenBuiltinRestore = isAdmin ? (
+    <MacroHiddenBuiltinRestore
+      templates={hiddenHardcodedBuiltinTemplates}
+      loading={loading}
+      onRestore={restoreSystemTemplate}
+    />
+  ) : null;
 
   const userTemplatesPanel = (
-              <div className="rounded-lg border border-fs-border/90 bg-fs-bg/60 p-3">
-                <h3 className="text-sm font-medium text-fs-text">{tx("我的模板")}</h3>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    value={newTemplateName}
-                    onChange={(e) => setNewTemplateName(e.target.value)}
-                    placeholder={tx("模板名称")}
-                    className="min-w-[10rem] flex-1 rounded border border-fs-border bg-fs-elevated px-2 py-0.5 text-[11px] text-fs-text placeholder:text-fs-secondary focus:border-fs-accent focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      isAdmin
-                        ? openSaveTemplateDialog({
-                            defaultMode: "user",
-                            defaultName: newTemplateName,
-                          })
-                        : saveCurrentAsTemplate(
-                            newTemplateName,
-                            newTemplateFolderId.trim() ? newTemplateFolderId.trim() : null,
-                          )
-                    }
-                    className="rounded border border-fs-accent/50 bg-fs-accent-soft px-2 py-0.5 text-[10px] font-medium text-fs-accent-text hover:border-fs-accent"
-                  >{tx("保存当前配置")}</button>
-                </div>
-
-                <MacroTemplateFolderSection
-                  templates={savedTemplates}
-                  folders={userFolders}
-                  getFolderId={(tpl) => tpl.folderId ?? null}
-                  onAssignFolder={assignUserTemplateFolder}
-                  onCreateFolder={addUserTemplateFolder}
-                  onRenameFolder={renameUserTemplateFolder}
-                  onDeleteFolder={deleteUserTemplateFolder}
-                  emptyText={tx("还没有自定义模板。")}
-                  renderActions={(tpl) => (
-                    <>
-                      <button
-                        type="button"
-                        disabled={loading}
-                        onClick={() => applyTemplateAndExtract(tpl)}
-                        className="rounded border border-fs-accent/30 bg-fs-accent-soft text-fs-accent-text hover:border-fs-accent disabled:cursor-not-allowed disabled:opacity-40"
-                      >{tx("加载")}</button>
-                      <div className="flex gap-0.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveTemplateId(tpl.id);
-                            if (window.confirm(tx("用当前配置覆盖模板「{name}」？", { name: tpl.name }))) {
-                              setSavedTemplates((prev) =>
-                                prev.map((x) =>
-                                  x.id === tpl.id
-                                    ? {
-                                        ...x,
-                                        selectedKeys: [...orderedSelectedKeys],
-                                        selectedListItems: selectedListItems.map((i) =>
-                                          i.type === "divider"
-                                            ? {
-                                                type: "divider" as const,
-                                                id: i.id,
-                                                ...(i.label ? { label: i.label } : {}),
-                                              }
-                                            : { type: i.type, key: i.key },
-                                        ),
-                                        layoutMode,
-                                        slotAssignment: { ...slotAssignment },
-                                        seriesVisualMap: { ...seriesVisualMap },
-                                        displayConfig: { ...displayConfig },
-                                        seriesCalcConfigMap: { ...seriesCalcConfigMap },
-                                        derivedCalcs: [...derivedCalcs],
-                                        createdAtIso: new Date().toISOString(),
-                                      }
-                                    : x,
-                                ),
-                              );
-                            }
-                          }}
-                          className="flex-1 rounded border border-fs-border text-fs-secondary hover:border-fs-border"
-                        >{tx("覆盖")}</button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveTemplateId(tpl.id);
-                            if (window.confirm(tx("删除模板「{name}」？", { name: tpl.name }))) {
-                              setSavedTemplates((prev) => prev.filter((x) => x.id !== tpl.id));
-                              setActiveTemplateId((prev) => (prev === tpl.id ? null : prev));
-                            }
-                          }}
-                          className="flex-1 rounded border border-fs-negative/50 bg-white font-medium text-fs-negative hover:border-fs-negative hover:bg-red-50"
-                        >{tx("删除")}</button>
-                      </div>
-                    </>
-                  )}
-                />
-              </div>
+    <MacroUserTemplatesPanel
+      newTemplateName={newTemplateName}
+      onNewTemplateNameChange={setNewTemplateName}
+      onSaveCurrent={() =>
+        isAdmin
+          ? openSaveTemplateDialog({
+              defaultMode: "user",
+              defaultName: newTemplateName,
+            })
+          : saveCurrentAsTemplate(
+              newTemplateName,
+              newTemplateFolderId.trim() ? newTemplateFolderId.trim() : null,
+            )
+      }
+      templates={savedTemplates}
+      folders={userFolders}
+      onAssignFolder={assignUserTemplateFolder}
+      onCreateFolder={addUserTemplateFolder}
+      onRenameFolder={renameUserTemplateFolder}
+      onDeleteFolder={deleteUserTemplateFolder}
+      loading={loading}
+      onLoad={applyTemplateAndExtract}
+      onOverwrite={overwriteUserTemplate}
+      onDelete={deleteUserTemplate}
+    />
   );
 
   const templatesPanel = (
-            <section className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
-              <div className="rounded-xl border border-fs-border/80 bg-fs-elevated/40 p-4">
-                <MacroSystemTemplateBrowser
-                  templates={builtInTemplates}
-                  folderIdByTemplate={builtinTemplateFolderIds}
-                  loading={loading}
-                  emptyText={tx("暂无系统模板。")}
-                  renderActions={(tpl) => (
-                    <div className="flex w-full flex-col gap-1">
-                      <button
-                        type="button"
-                        disabled={loading}
-                        onClick={() => applyTemplateAndExtract(tpl)}
-                        className="w-full rounded-md border border-fs-accent/30 bg-fs-accent-soft text-fs-accent-text hover:border-fs-accent disabled:cursor-not-allowed disabled:opacity-40"
-                      >{tx("加载")}</button>
-                      {isAdmin ? (
-                        <button
-                          type="button"
-                          disabled={loading}
-                          onClick={() => deleteSystemTemplate(tpl)}
-                          className="w-full rounded-md border border-fs-negative/50 bg-fs-elevated px-1.5 py-0.5 text-[10px] font-medium text-fs-negative hover:border-fs-negative hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
-                        >{tx("删除")}</button>
-                      ) : null}
-                    </div>
-                  )}
-                />
-                {hiddenBuiltinRestore}
-              </div>
-
-              {userTemplatesPanel}
-            </section>
+    <MacroTemplatesTab
+      systemTemplates={builtInTemplates}
+      folderIdByTemplate={builtinTemplateFolderIds}
+      loading={loading}
+      onLoadSystem={applyTemplateAndExtract}
+      onDeleteSystem={isAdmin ? deleteSystemTemplate : undefined}
+      isAdmin={isAdmin}
+      hiddenBuiltinTemplates={hiddenHardcodedBuiltinTemplates}
+      onRestoreHidden={restoreSystemTemplate}
+      userPanel={userTemplatesPanel}
+    />
   );
 
-  const templateNameDialog = templateNameDialogOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-fs-bg/75 px-4">
-          <div className="w-full max-w-md rounded-lg border border-fs-border bg-fs-elevated p-4 shadow-2xl">
-            <h3 className="text-sm font-medium text-fs-text">{tx("保存模板")}</h3>
-            <p className="mt-1 text-xs text-fs-muted">
-              {templateSaveMode === "builtin" && isAdmin
-                ? tx("保存为系统模板后，所有用户均可在「系统模板」中加载。")
-                : tx("保存为我的模板，仅自己可见。")}
-            </p>
-            {isAdmin ? (
-              <div className="mt-3 flex flex-wrap gap-3 text-xs text-fs-secondary">
-                <label className="flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="radio"
-                    name="template-save-mode"
-                    checked={templateSaveMode === "user"}
-                    onChange={() => {
-                      setTemplateSaveMode("user");
-                      if (activeTemplate && !activeTemplate.builtIn) {
-                        setNewTemplateFolderId(activeTemplate.folderId ?? "");
-                      } else {
-                        setNewTemplateFolderId("");
-                      }
-                    }}
-                    className="h-3 w-3 border-fs-border"
-                  />{tx("我的模板")}</label>
-                <label className="flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="radio"
-                    name="template-save-mode"
-                    checked={templateSaveMode === "builtin"}
-                    onChange={() => {
-                      setTemplateSaveMode("builtin");
-                      if (activeTemplate?.builtIn) {
-                        setNewTemplateFolderId(builtinTemplateFolderIds[activeTemplate.id] ?? "");
-                      } else {
-                        setNewTemplateFolderId("");
-                      }
-                    }}
-                    className="h-3 w-3 border-fs-border"
-                  />{tx("系统模板")}</label>
-              </div>
-            ) : null}
-            <form
-              className="mt-3 flex flex-col gap-3"
-              onSubmit={(e) => {
-                e.preventDefault();
-                confirmSaveTemplateByDialog();
-              }}
-            >
-              <input
-                type="text"
-                value={templateNameDraft}
-                onChange={(e) => setTemplateNameDraft(e.target.value)}
-                placeholder={tx("例如：美国总览-利率通胀版")}
-                autoFocus
-                className="rounded border border-fs-border bg-fs-bg px-2 py-1.5 text-sm text-fs-text placeholder:text-fs-muted focus:border-fs-accent focus:outline-none"
-              />
-              <label className="flex items-center gap-2 text-xs text-fs-muted">
-                <span className="shrink-0">{tx("保存到文件夹")}</span>
-                <select
-                  value={newTemplateFolderId}
-                  onChange={(e) => setNewTemplateFolderId(e.target.value)}
-                  className="min-w-0 flex-1 rounded border border-fs-border bg-fs-bg px-2 py-1.5 text-xs text-fs-text"
-                >
-                  <option value="">{tx("未分类")}</option>
-                  {(templateSaveMode === "builtin" ? builtinFolders : userFolders).map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={cancelSaveTemplateDialog}
-                  className="rounded border border-fs-border px-3 py-1.5 text-xs text-fs-secondary hover:border-fs-border"
-                >{tx("取消")}</button>
-                <button
-                  type="submit"
-                  disabled={!templateNameDraft.trim()}
-                  className="rounded border border-fs-accent/50 bg-fs-accent-soft px-3 py-1.5 text-xs font-medium text-fs-accent-text hover:border-fs-accent disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {templateSaveMode === "builtin" && isAdmin ? tx("保存为系统模板") : tx("保存为我的模板")}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      ) : null;
+  const templateNameDialog = (
+    <MacroTemplateNameDialog
+      open={templateNameDialogOpen}
+      isAdmin={isAdmin}
+      saveMode={templateSaveMode}
+      onSaveModeChange={setTemplateSaveMode}
+      nameDraft={templateNameDraft}
+      onNameDraftChange={setTemplateNameDraft}
+      folderId={newTemplateFolderId}
+      onFolderIdChange={setNewTemplateFolderId}
+      userFolders={userFolders}
+      builtinFolders={builtinFolders}
+      activeTemplate={activeTemplate}
+      builtinFolderIdByTemplate={builtinTemplateFolderIds}
+      onConfirm={confirmSaveTemplateByDialog}
+      onCancel={cancelSaveTemplateDialog}
+    />
+  );
 
   if (isMobile) {
     const mobileTab: MacroMobileTab =
@@ -4029,7 +2538,7 @@ export function MacroSection() {
                 className="min-h-0 flex-1 overflow-hidden border-t border-fs-border"
                 suppressHydrationWarning
               >
-                {extractedDataBody}
+                <MacroExtractedDataBody {...extractedDataProps} />
               </div>
             </>
           }
@@ -4106,7 +2615,11 @@ export function MacroSection() {
                 : "flex h-[calc(100dvh-8rem)] flex-col px-3 py-3 text-xs text-fs-muted"
             }
           >
-            {chartSidePanelBody}
+            <MacroChartSidePanelBody
+              chartSidePanelTab={chartSidePanelTab}
+              chartPropsTab={chartPropsTab}
+              {...chartSidePanelSharedProps}
+            />
           </div>
         </MobileSheet>
         <MobileSheet
@@ -4347,284 +2860,82 @@ export function MacroSection() {
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-fs-bg/40 px-3 py-3 lg:min-h-0 lg:px-6 lg:py-4">
           {mainTab === "selected" ? (
-            <section className="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden">
-              <div
-                ref={selectedExtractSplitRef}
-                className="flex min-h-0 flex-1 flex-col overflow-hidden"
-              >
-                <div
-                  className="flex min-h-0 flex-col"
-                  style={
-                    selectedPaneHeightPx != null
-                      ? { height: selectedPaneHeightPx, flex: "0 0 auto" }
-                      : { flex: "1 1 50%" }
-                  }
-                >
-                  <div className="flex shrink-0 items-center justify-between gap-2 border-b border-fs-border px-2 py-1 text-[11px] font-medium text-fs-muted">
-                    <span>{tx("已选指标")}<span className="ml-2 font-normal text-fs-secondary">
-                        {orderedDisplayKeys.length}
-                        <span className="ml-1 text-fs-muted">{tx("（原始指标 {count}/{max}）", { count: selectedKeys.size, max: MACRO_MAX_SERIES })}
-                        </span>
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      disabled={selectedListItems.length === 0}
-                      onClick={() =>
-                        setSelectedListItems((prev) => [
-                          ...prev,
-                          createDividerItem(),
-                        ])
-                      }
-                      className="rounded border border-fs-accent/50 bg-fs-accent-soft px-1.5 py-0 text-[10px] font-medium text-fs-accent-text hover:border-fs-accent disabled:opacity-40"
-                      title={tx("在列表末尾添加分割线")}
-                    >{tx("添加分割线")}</button>
-                  </div>
-                  <div className="min-h-0 flex-1 overflow-y-auto rounded-t-lg border border-b-0 border-fs-border/90 bg-fs-bg/60">
-                    <SelectedIndicatorsList
-                      items={selectedListItems}
-                      rowByKey={selectedRowByKey}
-                      onChange={setSelectedListItems}
-                      onRemoveKey={removeSelectedListKey}
-                      onRenameKey={renameSelectedListKey}
-                      onLocateKey={locateIndicatorInSidebar}
-                      showSource={isAdmin}
-                    />
-                  </div>
-                </div>
-
-                <div
-                  role="separator"
-                  aria-orientation="horizontal"
-                  title={tx("上下拖动调节已选指标与提取数据高度")}
-                  onMouseDown={startSelectedExtractResize}
-                  className="group h-1.5 shrink-0 cursor-ns-resize border-y border-fs-border bg-fs-elevated/90 hover:bg-fs-accent-soft"
-                >
-                  <span className="mx-auto block h-px w-full bg-fs-border group-hover:bg-fs-accent" />
-                </div>
-
-                <div className="flex min-h-0 flex-1 flex-col">
-                  <div className="flex shrink-0 items-center justify-between gap-2 border-b border-fs-border px-2 py-1 text-[11px] font-medium text-fs-muted">
-                    <span>{tx("提取数据")}</span>
-                    <div className="flex items-center gap-1">
-                      <span className="font-normal text-fs-secondary">{tx("导出")}</span>
-                      <button
-                        type="button"
-                        disabled={!displayPayload}
-                        onClick={() => exportExtractedData("csv")}
-                        title={tx("导出为 CSV")}
-                        className="rounded border border-fs-accent/50 bg-fs-accent-soft px-1.5 py-0 text-[10px] font-medium text-fs-accent-text hover:border-fs-accent disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        CSV
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!displayPayload}
-                        onClick={() => exportExtractedData("xlsx")}
-                        title={tx("导出为 Excel")}
-                        className="rounded border border-fs-accent/50 bg-fs-accent-soft px-1.5 py-0 text-[10px] font-medium text-fs-accent-text hover:border-fs-accent disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        XLSX
-                      </button>
-                    </div>
-                  </div>
-                  <div
-                    className="min-h-0 flex-1 overflow-hidden rounded-b-lg border border-fs-border/90 bg-fs-bg/60"
-                    suppressHydrationWarning
-                  >
-                    {extractedDataBody}
-                  </div>
-                </div>
-              </div>
-            </section>
+            <MacroDesktopSelectedExtractPane
+              splitRef={selectedExtractSplitRef}
+              selectedPaneHeightPx={selectedPaneHeightPx}
+              onStartResize={startSelectedExtractResize}
+              selectedListItems={selectedListItems}
+              selectedRowByKey={selectedRowByKey}
+              onSelectedListChange={setSelectedListItems}
+              onRemoveKey={removeSelectedListKey}
+              onRenameKey={renameSelectedListKey}
+              onLocateKey={locateIndicatorInSidebar}
+              showSource={isAdmin}
+              displayCount={orderedDisplayKeys.length}
+              rawSelectedCount={selectedKeys.size}
+              onAddDivider={() =>
+                setSelectedListItems((prev) => [...prev, createDividerItem()])
+              }
+              canExport={Boolean(displayPayload)}
+              onExportCsv={() => exportExtractedData("csv")}
+              onExportXlsx={() => exportExtractedData("xlsx")}
+              extracted={extractedDataProps}
+            />
           ) : mainTab === "charts" ? (
-            <section className="flex min-h-0 flex-1 flex-col gap-2">
-              {loading ? (
-                <div className="flex min-h-[200px] flex-1 items-center justify-center text-sm text-fs-muted">{tx("正在加载…")}</div>
-              ) : chartGridPayload ? (
-                <div className="flex min-h-0 flex-1 flex-col gap-2">
-                  {error ? (
-                    <div className="shrink-0 rounded-lg border border-amber-900/50 bg-amber-950/20 px-4 py-3 text-sm text-amber-200/90">
-                      {error}
-                    </div>
-                  ) : null}
-                  <div
-                    ref={chartSplitRowRef}
-                    className="flex min-h-0 min-w-0 flex-1 flex-row items-stretch"
-                  >
-                    <div
-                      ref={chartCaptureRef}
-                      className="flex min-h-0 min-w-0 flex-1 flex-col"
-                    >
-                      {fiscalChartStatus}
-                      <MacroMultiChartGrid
-                        key={`macro-grid-${layoutMode}`}
-                        payload={chartGridPayload}
-                        layoutMode={layoutMode}
-                        slotAssignment={extractedAssignment}
-                        seriesVisualMap={chartGridVisualMap}
-                        fiscalViewsBySlot={fiscalViewsBySlot}
-                        displayConfig={effectiveDisplayConfig}
-                        recessionBands={
-                          displayConfig.showRecessionShading ? recessionBands : undefined
-                        }
-                        regimeBands={
-                          regimeShadingEnabled ? regimeBands : undefined
-                        }
-                        pageSyncEnabled={pageSyncEnabled}
-                        remoteCrosshairTimeLabel={remoteCrosshairTimeLabel}
-                        remoteCrosshairVersion={remoteCrosshairVersion}
-                        onLocalCrosshairTimeLabel={onLocalCrosshairTimeLabel}
-                        remoteVisibleRange={remoteVisibleRange}
-                        remoteVisibleRangeVersion={remoteVisibleRangeVersion}
-                        onLocalVisibleRange={onLocalVisibleRange}
-                        drawTool={macroDrawTool}
-                        drawStyle={macroDrawStyle}
-                        drawingsBySlot={macroDrawingsBySlot}
-                        selectedDrawingBySlot={selectedDrawingBySlot}
-                        onDrawingsChange={onMacroDrawingsChange}
-                        onSelectDrawing={onMacroSelectDrawing}
-                        onDrawInteraction={onMacroDrawInteraction}
-                        onCrosshairTimeLabel={onMacroCrosshairTimeLabel}
-                        onVisibleRangeLabels={onMacroVisibleRangeLabels}
-                        initialRangePct={chartInitialRangePct}
-                        rangeCacheKey={chartRangeDatasetKey}
-                        rangeOverride={chartRangeOverride?.range ?? null}
-                        rangeOverrideVersion={chartRangeOverride?.version ?? 0}
-                        onRangePctChange={cacheCurrentChartRange}
-                      />
-                    </div>
-
-                    {chartSettingsOpen ? (
-                      <>
-                        <div
-                          role="separator"
-                          aria-orientation="vertical"
-                          title={tx("拖拽调节宽度")}
-                          onMouseDown={startChartSettingsResize}
-                          className="group w-1.5 shrink-0 cursor-col-resize border-x border-fs-border bg-fs-elevated/90 hover:bg-fs-accent-soft"
-                        >
-                          <span className="mx-auto block h-full w-px bg-fs-border group-hover:bg-fs-accent" />
-                        </div>
-                        <aside
-                          className="max-w-[65%] flex min-h-0 shrink-0 flex-col overflow-hidden border-l border-fs-border bg-fs-bg/85"
-                          style={
-                            chartSettingsWidthPx !== null
-                              ? { width: chartSettingsWidthPx, flex: "0 0 auto" }
-                              : { flex: "0 0 33%", minWidth: CHART_SETTINGS_MIN_PX }
-                          }
-                        >
-                          <div className="flex shrink-0 flex-col gap-2 border-b border-fs-border px-2 py-1.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex min-w-0 flex-1 gap-0.5 rounded-md border border-fs-border/90 bg-fs-elevated p-0.5">
-                                {chartSidePanelTabs.map(({ id, label }) => (
-                                  <button
-                                    key={id}
-                                    type="button"
-                                    onClick={() => setChartSidePanelTab(id)}
-                                    className={`flex-1 rounded px-2 py-0.5 text-[11px] font-medium transition ${
-                                      chartSidePanelTab === id
-                                        ? "bg-fs-accent-soft text-fs-accent-text ring-1 ring-fs-accent/25"
-                                        : "text-fs-muted hover:bg-fs-elevated hover:text-fs-text"
-                                    }`}
-                                  >
-                                    {tr(label)}
-                                  </button>
-                                ))}
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setChartSettingsOpen(false)}
-                                className="shrink-0 rounded border border-fs-border px-2 py-0.5 text-[11px] text-fs-muted hover:border-fs-border hover:text-fs-text"
-                              >{tx("收起")}</button>
-                            </div>
-                            {chartSidePanelTab === "settings" ? (
-                              <div className="flex min-w-0 gap-0.5 rounded-md border border-fs-border/90 bg-fs-elevated p-0.5">
-                                {(
-                                  [
-                                    { id: "global" as const, label: tx("全图设置") },
-                                    { id: "single" as const, label: tx("单图设置") },
-                                    { id: "axis" as const, label: tx("轴设置") },
-                                  ] as const
-                                ).map(({ id, label }) => (
-                                  <button
-                                    key={id}
-                                    type="button"
-                                    onClick={() => setChartPropsTab(id)}
-                                    className={`flex-1 rounded px-2 py-0.5 text-[11px] font-medium transition ${
-                                      chartPropsTab === id
-                                        ? "bg-fs-accent-soft text-fs-accent-text ring-1 ring-fs-accent/25"
-                                        : "text-fs-muted hover:bg-fs-elevated hover:text-fs-text"
-                                    }`}
-                                  >
-                                    {tr(label)}
-                                  </button>
-                                ))}
-                              </div>
-                            ) : null}
-                          </div>
-                          <div
-                            className={`min-h-0 flex-1 text-xs text-fs-muted ${
-                              chartSidePanelTab === "events" || chartSidePanelTab === "intro"
-                                ? "flex flex-col overflow-hidden px-2 py-2"
-                                : "overflow-y-auto px-2 py-2"
-                            }`}
-                          >
-                            {chartSidePanelBody}
-                          </div>
-                        </aside>
-                      </>
-                    ) : (
-                      <div className="flex w-10 shrink-0 flex-col border-l border-fs-border bg-fs-bg/90">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setChartSidePanelTab("settings");
-                            setChartSettingsOpen(true);
-                          }}
-                          className="flex flex-1 flex-col items-center justify-center gap-0.5 py-3 text-[11px] leading-tight text-fs-muted transition hover:bg-fs-elevated hover:text-fs-text"
-                          title={tx("展开图形设置")}
-                        >
-                          <VerticalTabLabel text={"图形设置" /* i18n-ignore: 组件内自行翻译 */} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setChartSidePanelTab("events");
-                            setChartSettingsOpen(true);
-                          }}
-                          className="flex flex-1 flex-col items-center justify-center gap-0.5 border-t border-fs-border py-3 text-[11px] leading-tight text-fs-muted transition hover:bg-fs-elevated hover:text-fs-text"
-                          title={tx("展开事件记录")}
-                        >
-                          <VerticalTabLabel text={"事件" /* i18n-ignore: 组件内自行翻译 */} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setChartSidePanelTab("intro");
-                            setChartSettingsOpen(true);
-                          }}
-                          className="flex flex-1 flex-col items-center justify-center gap-0.5 border-t border-fs-border py-2 text-[11px] leading-tight text-fs-muted transition hover:bg-fs-elevated hover:text-fs-text"
-                          title={tx("展开模板介绍")}
-                        >
-                          <VerticalTabLabel text={"模板介绍" /* i18n-ignore: 组件内自行翻译 */} />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div
-                  className={
-                    error
-                      ? "flex flex-1 items-center justify-center rounded-lg border border-amber-900/50 bg-amber-950/20 p-8 text-center text-sm text-amber-200/90"
-                      : "flex flex-1 items-center justify-center rounded-lg border border-dashed border-fs-border p-8 text-center text-sm text-fs-muted"
-                  }
-                >
-                  {error ? tx("加载失败：{error}", { error }) : tx("暂无数据")}
-                </div>
-              )}
-            </section>
+            <MacroDesktopChartsPane
+              loading={loading}
+              error={error}
+              chartGridPayload={chartGridPayload}
+              layoutMode={layoutMode}
+              slotAssignment={extractedAssignment}
+              seriesVisualMap={chartGridVisualMap}
+              fiscalViewsBySlot={fiscalViewsBySlot}
+              displayConfig={effectiveDisplayConfig}
+              showRecessionShading={Boolean(displayConfig.showRecessionShading)}
+              recessionBands={recessionBands}
+              regimeShadingEnabled={regimeShadingEnabled}
+              regimeBands={regimeBands}
+              pageSyncEnabled={pageSyncEnabled}
+              remoteCrosshairTimeLabel={remoteCrosshairTimeLabel}
+              remoteCrosshairVersion={remoteCrosshairVersion}
+              onLocalCrosshairTimeLabel={onLocalCrosshairTimeLabel}
+              remoteVisibleRange={remoteVisibleRange}
+              remoteVisibleRangeVersion={remoteVisibleRangeVersion}
+              onLocalVisibleRange={onLocalVisibleRange}
+              drawTool={macroDrawTool}
+              drawStyle={macroDrawStyle}
+              drawingsBySlot={macroDrawingsBySlot}
+              selectedDrawingBySlot={selectedDrawingBySlot}
+              onDrawingsChange={onMacroDrawingsChange}
+              onSelectDrawing={onMacroSelectDrawing}
+              onDrawInteraction={onMacroDrawInteraction}
+              onCrosshairTimeLabel={onMacroCrosshairTimeLabel}
+              onVisibleRangeLabels={onMacroVisibleRangeLabels}
+              initialRangePct={chartInitialRangePct}
+              rangeCacheKey={chartRangeDatasetKey}
+              rangeOverride={chartRangeOverride?.range ?? null}
+              rangeOverrideVersion={chartRangeOverride?.version ?? 0}
+              onRangePctChange={cacheCurrentChartRange}
+              hasFiscalCharts={hasFiscalCharts}
+              fiscalViewsEmpty={!fiscalViews.length}
+              fiscalFailed={fiscalFailed}
+              onRetryFiscal={retryFiscal}
+              chartCaptureRef={chartCaptureRef}
+              chartSplitRowRef={chartSplitRowRef}
+              chartSettingsOpen={chartSettingsOpen}
+              chartSettingsWidthPx={chartSettingsWidthPx}
+              onStartSettingsResize={startChartSettingsResize}
+              onCloseSettings={() => setChartSettingsOpen(false)}
+              onOpenSettingsTab={(tab) => {
+                setChartSidePanelTab(tab);
+                setChartSettingsOpen(true);
+              }}
+              chartSidePanelTab={chartSidePanelTab}
+              onChartSidePanelTabChange={setChartSidePanelTab}
+              chartPropsTab={chartPropsTab}
+              onChartPropsTabChange={setChartPropsTab}
+              sidePanel={chartSidePanelSharedProps}
+            />
           ) : (
             templatesPanel
           )}
