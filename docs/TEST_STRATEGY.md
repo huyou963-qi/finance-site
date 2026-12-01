@@ -90,11 +90,11 @@ CI job `l3` 使用 Postgres 17 service container，只创建 `finance_l3_*` 隔�
 
 ### 6.2 API 契约测试（P0 已接入；矩阵仍待铺开）
 
-已覆盖最小契约：`GET /api/health`、`GET /api/auth/me`（匿名/登录）、`GET /api/admin/feature-access`（匿名/普通/admin）、`GET/PUT /api/tools/macro-chart-prefs`（匿名读、登录写、普通禁改系统模板）、`GET /api/data/klines` 非法参数。断言 HTTP 状态、稳定 JSON 字段，并拒绝响应中出现密钥/堆栈泄漏。
+已覆盖最小契约：`GET /api/health`、`GET /api/auth/me`（匿名/登录）、`GET /api/admin/feature-access`（匿名/普通/admin）、`GET /api/access/features`（匿名形状 + 策略库短暂故障 503 fail-closed）、`GET/PUT /api/tools/macro-chart-prefs`（匿名读、登录写、普通禁改系统模板）、`GET /api/data/klines` 非法参数与夹具 happy path（不打 Yahoo）。断言 HTTP 状态、稳定 JSON 字段，并拒绝响应中出现密钥/堆栈泄漏。
 
 后续：为每个 Route Handler 建立表驱动用例（合法/缺参、Pro、上游超时、数据库错误、分页边界）。OpenAPI 尚未引入前，用 TypeScript fixture 作为契约金标准。
 
-### 6.3 Playwright 浏览器旅程（P0 smoke 已接入；旅程仍待加深）
+### 6.3 Playwright 浏览器旅程（P0 smoke + 宏观/行情夹具旅程）
 
 已覆盖：
 
@@ -102,10 +102,12 @@ CI job `l3` 使用 Postgres 17 service container，只创建 `finance_l3_*` 隔�
 2. `GET /api/health` 探活。
 3. 免费账号登录；普通用户访问 admin 返回无权限。
 4. 手机视口首页/宏观/行情/定价无水平溢出。
+5. 大模板宏观：route-mock prefs + observations，进入图表见 6 图、无 pageerror；手机无水平溢出（`e2e/macro-large-template.spec.ts`）。
+6. 行情 K 线：`/markets?symbol=AAPL` route-mock klines，canvas 可见并可切换复权（`e2e/markets-klines.spec.ts`）。
 
 失败时保留 screenshot、trace、video（`test-results/` / `playwright-report/`）。优先使用 role/label；易变 UI 再补 `data-testid`。
 
-后续加深：固定序列宏观加载、AAPL K 线复权切换、宏观模板保存恢复、Pro 最小回测。
+后续加深：宏观模板保存恢复、Pro 最小回测。
 
 ### 6.4 性能与容量（优先级 P1）
 
