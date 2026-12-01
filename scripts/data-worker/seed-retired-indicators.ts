@@ -9,10 +9,10 @@
  * 另把系统模板覆盖与用户工作区/模板里的旧键替换为标准指标或指标运算（retiredIndicators.ts）。
  *
  * 第二类：SOURCE_ENDED_HIDDEN_CODES —— 源端已停更但历史真实有效的序列，
- * **只写 tombstone、不删数据**（从目录隐藏 + 调度器跳过，删掉 tombstone 即可恢复）。
+ * **只写 tombstone、不删数据**（从目录隐藏 + 停用订阅并清空 lastError，删掉 tombstone 即可恢复）。
  *
  * 第三类：SUPERSEDED_KEEP_HISTORY_CODES —— 被标准序列取代的旧 xlsx 列（如黄金现货/期货）：
- * 模板键替换为标准键，仪器与观测同第二类只隐藏不删。
+ * 模板键替换为标准键，仪器与观测同第二类只隐藏不删，订阅同样停用。
  *
  */
 import { loadEnvConfig } from "@next/env";
@@ -128,10 +128,14 @@ async function hideSourceEndedInstruments(dryRun: boolean) {
     // instrument was never seeded / already deleted, otherwise the static WB
     // directory keeps showing an empty “待确定” row.
     if (alias) await upsertExclusion(alias, false);
-    // 被取代的旧列同时停用订阅（tombstone 已让调度器跳过；停用让管理端状态一致，
-    // 也防止别的 seed 把它当活跃序列继续维护）
-    if (instrument && SUPERSEDED_KEEP_HISTORY_CODES.includes(code)) {
-      await prisma.dataSubscription.updateMany({ where: { instrumentId: instrument.id, enabled: true }, data: { enabled: false } });
+    // SOURCE_ENDED / SUPERSEDED 都停用订阅并清掉粘着的 lastError。
+    // tombstone 已让调度器跳过抓取，但 enabled=true 的成员仍会被
+    // packageFailureBackoff 写成「package member X failed」，污染审计。
+    if (instrument) {
+      await prisma.dataSubscription.updateMany({
+        where: { instrumentId: instrument.id },
+        data: { enabled: false, nextRunAt: null, lastError: null, retryCount: 0 },
+      });
     }
     console.log(
       `  ✓ ${code} 已从目录隐藏${instrument ? `并停止抓取，保留 ${obs} 条观测` : "（无仪器，仅写 tombstone）"}`,

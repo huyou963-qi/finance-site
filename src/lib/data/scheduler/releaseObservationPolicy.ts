@@ -26,6 +26,11 @@ export const MONTHLY_RELEASE_LAG: Readonly<Record<string, number>> = {
   // The same package also contains annual history. Only MONTHLY members
   // participate in the target gate (packageRunState), never the annual rows.
   "cn.nbs.fixed-asset-investment": 1,
+  // TE calendar can match the next China trade event before MOFCOM/GACC
+  // publish the expected observation month. Without a target gate, a SKIPPED
+  // catch-up run advances nextRunAt and leaves the package dark for weeks.
+  "cn.mofcom.trade": 1,
+  "cn.gacc.commodity": 1,
 };
 
 export function expectedMonthlyObservation(releaseAt: Date, lagMonths: number): Date {

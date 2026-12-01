@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { loadExcludedCatalogKeys } from "../catalogExclusions";
 import { computeBackoffRunAt } from "./releaseRule";
 import { recordScheduleChange } from "./schedulerAudit";
 import type { SubscriptionWithRelations } from "./runSubscription";
@@ -16,20 +17,29 @@ export async function backoffFailedPackage(
   const previous = await prisma.releasePackage.findUnique({
     where: { id: sub.releasePackageId }, select: { nextRunAt: true },
   });
+  // Tombstoned / catalog-excluded members stay enabled historically; never
+  // stamp them with package-member failures they cannot clear themselves.
+  const excluded = await loadExcludedCatalogKeys(prisma);
+  const siblings = await prisma.dataSubscription.findMany({
+    where: { releasePackageId: sub.releasePackageId, id: { not: sub.id }, enabled: true },
+    select: { id: true, instrument: { select: { code: true } } },
+  });
+  const siblingIds = siblings
+    .filter((row) => !excluded.has(`mds:${row.instrument.code}`))
+    .map((row) => row.id);
   // A source-pending member keeps its own lastError, so the package still
   // cannot consume this period. Its healthy siblings did fetch the period;
   // stamping them failed would turn one lagging member into a whole-package alarm.
-  const siblings = options.sourcePending
+  const siblingData = options.sourcePending
     ? { nextRunAt }
     : { nextRunAt, retryCount: { increment: 1 },
         lastError: `package member ${sub.instrument.code} failed: ${error.slice(0, 1800)}` };
   await prisma.$transaction([
     prisma.dataSubscription.update({ where: { id: sub.id }, data: { nextRunAt } }),
     prisma.releasePackage.update({ where: { id: sub.releasePackageId }, data: { nextRunAt } }),
-    prisma.dataSubscription.updateMany({
-      where: { releasePackageId: sub.releasePackageId, id: { not: sub.id }, enabled: true },
-      data: siblings,
-    }),
+    ...(siblingIds.length > 0
+      ? [prisma.dataSubscription.updateMany({ where: { id: { in: siblingIds } }, data: siblingData })]
+      : []),
   ]);
   await recordScheduleChange(prisma, {
     releasePackageId: sub.releasePackageId, previousNextRunAt: previous?.nextRunAt,
