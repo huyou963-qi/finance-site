@@ -2,7 +2,9 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { checkFeatureAccess } from "@/lib/access/featureAccess";
+import { checkFeatureGateAvailability } from "@/lib/access/featureGateAvailability";
 import { FeatureLocked } from "@/components/access/FeatureLocked";
+import { FeatureAccessUnavailable } from "@/components/access/FeatureAccessUnavailable";
 import { loadStockContext } from "@/lib/equity/stockDetail";
 import { localeAlternates } from "@/lib/seo/localeAlternates";
 import { absoluteUrl } from "@/lib/seo/siteUrl";
@@ -29,7 +31,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function StockDetailPage({ params }: Props) {
   const tr = await getServerTr();
-  const gate = await checkFeatureAccess("markets");
+  const gate = await checkFeatureGateAvailability("markets", checkFeatureAccess);
+  if (!gate) return <FeatureAccessUnavailable />;
   if (gate.state !== "allowed") {
     return (
       <FeatureLocked featureId="markets" state={gate.state} viewer={gate.viewer} />
