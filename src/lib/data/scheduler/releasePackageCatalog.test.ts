@@ -84,6 +84,26 @@ test("China real-estate packages split by sourceSeriesKey property vs price", ()
   );
 });
 
+test("China product-output packages split industrial, energy, and annual agriculture", () => {
+  assert.equal(
+    RELEASE_PACKAGE_CATALOG.find((pkg) =>
+      instrumentMatchesPackageMember({ code: "nbs_cn_ipo_cement_level", fredSeriesId: null }, pkg.members),
+    )?.id,
+    "cn.nbs.industrial-product-output",
+  );
+  assert.equal(
+    RELEASE_PACKAGE_CATALOG.find((pkg) =>
+      instrumentMatchesPackageMember({ code: "nbs_cn_epo_electricity_level", fredSeriesId: null }, pkg.members),
+    )?.id,
+    "cn.nbs.energy-product-output",
+  );
+  const agri = RELEASE_PACKAGE_CATALOG.find((pkg) => pkg.id === "cn.nbs.agriculture-product-output");
+  assert.deepEqual(agri?.release, { type: "probe_interval", intervalHours: 168 });
+  assert.ok(
+    instrumentMatchesPackageMember({ code: "nbs_cn_apo_grain_level", fredSeriesId: null }, agri!.members),
+  );
+});
+
 test("China industrial enterprise finance and capacity packages use distinct code prefixes", () => {
   assert.equal(
     RELEASE_PACKAGE_CATALOG.find((pkg) =>
