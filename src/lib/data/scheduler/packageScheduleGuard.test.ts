@@ -41,6 +41,29 @@ test("October19 FAI empty fetch cannot skip September detail until November16", 
   assert.equal(resolvePackageNextRunAt(params).nextRunAt, params.computedNextRunAt);
 });
 
+test("China trade TE catch-up cannot skip the expected observation month", () => {
+  const state: PackageRunState = {
+    lastSuccessAt: d("2026-11-11T08:30Z"),
+    sourceVerifiedAt: d("2026-11-11T08:30Z"),
+    requiredMonthlyObservation: { oldest: d("2026-09-01"), lagMonths: 1 },
+  };
+  const previousReleaseAt = d("2026-11-07T02:00Z");
+  const params = {
+    packageId: "cn.mofcom.trade",
+    runState: state,
+    previousReleaseAt,
+    now: d("2026-11-12T01:00Z"),
+    computedNextRunAt: d("2026-12-02T02:02Z"),
+    currentNextRunAt: d("2026-12-02T02:02Z"),
+  };
+  assert.equal(releaseConsumed(state, previousReleaseAt, params.packageId), false);
+  assert.equal(resolvePackageNextRunAt(params).reason, "hold_pending_release");
+  assert.equal(resolvePackageNextRunAt(params).nextRunAt?.toISOString(), "2026-11-12T03:00:00.000Z");
+  state.requiredMonthlyObservation!.oldest = d("2026-10-01");
+  assert.equal(releaseConsumed(state, previousReleaseAt, params.packageId), true);
+  assert.equal(resolvePackageNextRunAt(params).nextRunAt, params.computedNextRunAt);
+});
+
 test("merged employment target gate cannot bypass FRED publication proof", () => {
   const release = d("2026-10-02T12:30:00Z");
   const state: PackageRunState = { requiresPublicationProof: true,
