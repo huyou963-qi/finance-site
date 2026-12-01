@@ -192,6 +192,21 @@
 
 本地派生占用：`calc:cn-bop-reserve-assets-to-external-debt`。该比率按共同季度计算 `100 × 储备资产 ÷ 外债总额`，不是 SAFE 官方序列，也不是短期外债覆盖率；后续维度不得改名重复占用或把它写成 Guidotti–Greenspan 指标。
 
+### 中国消费专题（2026-12-01，模板落地）
+
+| instrument code / key | 显示名 | 来源 | 占用模板 |
+|-----------------------|--------|------|----------|
+| `nbs_cn_retail_g_yoy` / `nbs_cn_retail_c_yoy` | 商品零售/餐饮收入同比 | 国家统计局 | 中国消费 ①-1 |
+| `nbs_cn_retail_u_yoy` / `nbs_cn_retail_r_yoy` | 城镇/乡村社零同比 | 国家统计局 | 中国消费 ①-2 |
+| `nbs_cn_retail_alg_yoy` / `nbs_cn_retail_alc_yoy` | 限上商品/限上餐饮同比 | 国家统计局 | 中国消费 ①-3 |
+| `nbs_cn_retail_goods_5615be12_yoy` / `nbs_cn_retail_goods_4bc87791_yoy` | 限上汽车类/家电类同比 | 国家统计局 | 中国消费 ①-4 |
+| `pbc_cn_household_short_loan_cumulative` / `pbc_cn_household_medium_long_loan_cumulative` | 住户短期/中长期贷款累计增加 | 中国人民银行 | 中国消费 ②-1 |
+| `pbc_cn_household_deposit_cumulative` | 住户存款累计增加 | 中国人民银行 | 中国消费 ②-2 |
+| `nbs_cn_realestate_c90d590dd6f930c528` | 新建商品房销售额同比增长 | 国家统计局 | 中国消费 ②-3 |
+| `nbs_cn_realestate_2175047f5c92028793` | 个人按揭贷款同比增长 | 国家统计局 | 中国消费 ②-4 |
+
+引用但不占用：`nbs_cn_retail_h_yoy`（中国经济 Overview ①-4）。V2 缺口（未占用）：居民可支配收入、城镇调查失业率、消费者信心、网上零售。
+
 ### 中国通胀专题（2026-12-01，模板落地）
 
 | instrument code / key | 显示名 | 来源 | 占用模板 |

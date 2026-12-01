@@ -146,6 +146,12 @@ import {
   BUILTIN_CN_INFLATION_TEMPLATE_IDS,
   BUILTIN_CN_INFLATION_TEMPLATES,
 } from "@/lib/data/cnInflationAnalysisLayout";
+import {
+  BUILTIN_CN_CONSUMPTION_CAPACITY_TEMPLATE,
+  BUILTIN_CN_CONSUMPTION_SPENDING_TEMPLATE,
+  BUILTIN_CN_CONSUMPTION_TEMPLATE_IDS,
+  BUILTIN_CN_CONSUMPTION_TEMPLATES,
+} from "@/lib/data/cnConsumptionAnalysisLayout";
 
 export {
   BUILTIN_US_CPI_DRIVERS_TEMPLATE,
@@ -201,6 +207,9 @@ export {
   BUILTIN_CN_INFLATION_PASS_THROUGH_TEMPLATE,
   BUILTIN_CN_INFLATION_SUBITEMS_TEMPLATE,
   BUILTIN_CN_INFLATION_TEMPLATES,
+  BUILTIN_CN_CONSUMPTION_SPENDING_TEMPLATE,
+  BUILTIN_CN_CONSUMPTION_CAPACITY_TEMPLATE,
+  BUILTIN_CN_CONSUMPTION_TEMPLATES,
 };
 
 export type MacroChartTemplate = {
@@ -441,6 +450,11 @@ export const DEFAULT_BUILTIN_TEMPLATE_FOLDERS: MacroTemplateFolder[] = [
     name: "中国通胀专题",
     scope: "builtin",
   },
+  {
+    id: "folder-builtin-cn-consumption",
+    name: "中国消费专题",
+    scope: "builtin",
+  },
 ];
 
 export const DEFAULT_BUILTIN_TEMPLATE_FOLDER_IDS: Record<string, string | null> = {
@@ -479,6 +493,8 @@ export const DEFAULT_BUILTIN_TEMPLATE_FOLDER_IDS: Record<string, string | null> 
   "builtin-cn-inflation-overview": "folder-builtin-cn-inflation",
   "builtin-cn-inflation-pass-through": "folder-builtin-cn-inflation",
   "builtin-cn-inflation-subitems": "folder-builtin-cn-inflation",
+  "builtin-cn-consumption-spending": "folder-builtin-cn-consumption",
+  "builtin-cn-consumption-capacity": "folder-builtin-cn-consumption",
 };
 
 const DEBT_SELECTED_KEYS: string[] = [
@@ -900,6 +916,7 @@ export const HARDCODED_BUILTIN_TEMPLATE_IDS = new Set([
   ...BUILTIN_CN_ECONOMY_OVERVIEW_TEMPLATE_IDS,
   ...BUILTIN_CN_BALANCE_OF_PAYMENTS_TEMPLATE_IDS,
   ...BUILTIN_CN_INFLATION_TEMPLATE_IDS,
+  ...BUILTIN_CN_CONSUMPTION_TEMPLATE_IDS,
 ]);
 
 export function resolveBuiltinTemplate(
