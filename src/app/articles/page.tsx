@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { checkFeatureAccess } from "@/lib/access/featureAccess";
+import { checkFeatureGateAvailability } from "@/lib/access/featureGateAvailability";
 import { FeatureLocked } from "@/components/access/FeatureLocked";
+import { FeatureAccessUnavailable } from "@/components/access/FeatureAccessUnavailable";
 import { listArticles } from "@/lib/articles/articleStore";
 import { getServerTr } from "@/i18n/serverText";
 
@@ -21,7 +23,8 @@ function dateLabel(value: string | null): string {
 
 export default async function ArticlesPage() {
   const tr = await getServerTr();
-  const gate = await checkFeatureAccess("articles");
+  const gate = await checkFeatureGateAvailability("articles", checkFeatureAccess);
+  if (!gate) return <FeatureAccessUnavailable />;
   if (gate.state !== "allowed") {
     return (
       <FeatureLocked featureId="articles" state={gate.state} viewer={gate.viewer} />

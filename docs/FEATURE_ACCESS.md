@@ -53,13 +53,13 @@
 |------|------|
 | `src/lib/access/featureCatalog.ts` | 功能目录（id / 标签 / 路由前缀 / 默认规则）+ 纯函数判定 `resolveFeatureAccess`，有单测 |
 | `src/lib/access/guestTrial.ts` | 游客 7 天体验：cookie 名、解析与到期判定；middleware 首次访问写入 |
-| `src/lib/access/featureAccess.ts` | 读写策略（15s 内存缓存）、从 cookie/请求解析访问者（含游客到期） |
+| `src/lib/access/featureAccess.ts` | 读写策略（15s 内存缓存）、从 cookie/请求解析访问者（含游客到期）；**读库失败 fail-closed**（抛错，由 FeatureGate/API 映射为暂时不可用，不退回默认策略放行） |
 | `src/components/access/FeatureGate.tsx` | 服务端页面守卫；`FeatureLocked.tsx` 按原因渲染开发中/注册/升级引导 |
 | `src/hooks/useVisibleFeatures.ts` | 客户端导航过滤与 Pro 标记，取 `/api/access/features`（`features` + `locked`） |
 | `src/app/api/admin/feature-access/route.ts` | 管理端读写（`requireAdmin`） |
 | `src/app/admin/feature-access/` | 管理页 UI |
 
-策略表读不到（未 migrate / 库故障）时退回目录里的默认规则，不会打挂站点。
+库中无策略行（未 migrate / 尚未写入）时退回目录里的默认规则。读库失败（连接/池超时等）则 **fail-closed**：抛出原错误，由 `FeatureGate` 渲染暂时不可用、相关 API 返回 503，**不**退回默认策略以免误放行。
 
 ## 新增功能页时
 

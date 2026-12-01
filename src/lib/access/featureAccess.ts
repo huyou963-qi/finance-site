@@ -35,19 +35,15 @@ export function invalidateFeatureAccessCache(): void {
 }
 
 /**
- * 读取策略；表不存在或读库失败时退回默认可见性（不让权限表故障打挂全站）。
+ * 读取策略。库中无行时用代码默认策略；读库失败则抛出原错误（fail-closed），
+ * 由 FeatureGate / API 调用方映射为「暂时不可用」，不得退回默认策略放行。
  * 15 秒内存缓存：导航栏与每个页面守卫都要读，避免每次请求打库。
  */
 export async function loadFeatureAccessPolicy(): Promise<FeatureAccessPolicy> {
   const now = Date.now();
   if (cache && now - cache.at < CACHE_TTL_MS) return cache.policy;
-  let policy: FeatureAccessPolicy;
-  try {
-    const row = await prisma.featureAccessPolicy.findUnique({ where: { id: "default" } });
-    policy = row ? normalizeFeatureAccessPolicy(row.policy) : defaultFeatureAccessPolicy();
-  } catch {
-    policy = defaultFeatureAccessPolicy();
-  }
+  const row = await prisma.featureAccessPolicy.findUnique({ where: { id: "default" } });
+  const policy = row ? normalizeFeatureAccessPolicy(row.policy) : defaultFeatureAccessPolicy();
   cache = { policy, at: now };
   return policy;
 }

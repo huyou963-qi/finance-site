@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ArticleDocument } from "@/components/articles/ArticleDocument";
 import { checkFeatureAccess } from "@/lib/access/featureAccess";
+import { checkFeatureGateAvailability } from "@/lib/access/featureGateAvailability";
 import { FeatureLocked } from "@/components/access/FeatureLocked";
+import { FeatureAccessUnavailable } from "@/components/access/FeatureAccessUnavailable";
 import { resolveArticleCover } from "@/lib/articles/articleSchema";
 import { getPublishedArticleBySlug } from "@/lib/articles/articleStore";
 import { getRequestLocale } from "@/i18n/server";
@@ -58,7 +60,8 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 }
 
 export default async function ArticleDetailPage({ params }: PageProps) {
-  const gate = await checkFeatureAccess("articles");
+  const gate = await checkFeatureGateAvailability("articles", checkFeatureAccess);
+  if (!gate) return <FeatureAccessUnavailable />;
   if (gate.state !== "allowed") return <FeatureLocked featureId="articles" state={gate.state} viewer={gate.viewer} />;
   const article = await getPublishedArticleBySlug((await params).slug);
   if (!article) notFound();

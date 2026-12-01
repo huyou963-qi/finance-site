@@ -834,7 +834,19 @@ export function MacroSection() {
       setRequestedQuery(query);
       setExtractNonce((n) => n + 1);
     },
-    [applyTemplate, catalogAllowlist, resolveTemplateConfig, tx],
+    [
+      applyTemplate,
+      catalogAllowlist,
+      resolveTemplateConfig,
+      setError,
+      setExtractNonce,
+      setExtractedSet,
+      setLoading,
+      setPayload,
+      setRequestedMdsInstruments,
+      setRequestedQuery,
+      tx,
+    ],
   );
 
   const builtinFolders = useMemo(() => systemBuiltinFolders, [systemBuiltinFolders]);
@@ -1140,7 +1152,7 @@ export function MacroSection() {
     setRequestedQuery(null);
     setRequestedMdsInstruments(null);
     setMainTab("selected");
-  }, [tx]);
+  }, [setError, setExtractedSet, setPayload, setRequestedMdsInstruments, setRequestedQuery, tx]);
 
   const openSaveTemplateDialog = useCallback(
     (opts?: { defaultMode?: "user" | "builtin"; defaultName?: string }) => {
@@ -1229,7 +1241,7 @@ export function MacroSection() {
     } else {
       setRequestedMdsInstruments(null);
     }
-  }, [searchParams]);
+  }, [searchParams, setRequestedMdsInstruments, setRequestedQuery]);
 
   const seriesQuery = useMemo(() => {
     return serializeUnifiedKeys(
@@ -1495,7 +1507,19 @@ export function MacroSection() {
     setExtractedSet(new Set(keys));
     setRequestedQuery(seriesQuery);
     setExtractNonce((n) => n + 1);
-  }, [allFiscalCharts, isMobile, loading, mainTab, requestedMdsInstruments, requestedQuery, seriesQuery]);
+  }, [
+    allFiscalCharts,
+    isMobile,
+    loading,
+    mainTab,
+    requestedMdsInstruments,
+    requestedQuery,
+    seriesQuery,
+    setExtractNonce,
+    setExtractedSet,
+    setRequestedMdsInstruments,
+    setRequestedQuery,
+  ]);
 
   function locateIndicatorInSidebar(key: string) {
     if (key.startsWith("calc:")) return;
@@ -1870,14 +1894,14 @@ export function MacroSection() {
 
   const onMacroCrosshairTimeLabel = useCallback((timeLabel: string | null) => {
     setMacroCrosshairTimeLabel(timeLabel);
-  }, []);
+  }, [setMacroCrosshairTimeLabel]);
 
   const onMacroVisibleRangeLabels = useCallback(
     (payload: { fromLabel: string | null; toLabel: string | null }) => {
       setMacroVisibleFromLabel(payload.fromLabel);
       setMacroVisibleToLabel(payload.toLabel);
     },
-    [],
+    [setMacroVisibleFromLabel, setMacroVisibleToLabel],
   );
 
   const chartSettingsLabelByKey = useMemo(() => {

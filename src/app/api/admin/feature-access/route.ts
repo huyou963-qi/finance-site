@@ -9,6 +9,7 @@ import {
   FEATURE_GROUP_ORDER,
   defaultFeatureAccessPolicy,
 } from "@/lib/access/featureCatalog";
+import { isTemporaryDatabaseError } from "@/lib/access/featureGateAvailability";
 
 export const dynamic = "force-dynamic";
 
@@ -37,6 +38,12 @@ export async function GET(req: NextRequest) {
       defaults: defaultFeatureAccessPolicy(),
     });
   } catch (e) {
+    if (isTemporaryDatabaseError(e)) {
+      return NextResponse.json(
+        { error: "功能权限策略暂时无法读取，请稍后重试" },
+        { status: 503 },
+      );
+    }
     const { message, status } = adminErrorResponse(e);
     return NextResponse.json({ error: message }, { status });
   }
@@ -49,6 +56,12 @@ export async function PUT(req: NextRequest) {
     const policy = await saveFeatureAccessPolicy(body.policy, me.username);
     return NextResponse.json({ ...catalogPayload(), policy });
   } catch (e) {
+    if (isTemporaryDatabaseError(e)) {
+      return NextResponse.json(
+        { error: "功能权限策略暂时无法保存，请稍后重试" },
+        { status: 503 },
+      );
+    }
     const { message, status } = adminErrorResponse(e);
     return NextResponse.json({ error: message }, { status });
   }
