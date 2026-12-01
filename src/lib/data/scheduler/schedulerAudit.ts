@@ -38,17 +38,37 @@ export async function recordScheduleChange(
 /**
  * 进程被 kill/OOM 时 finally 不会执行。下一轮 worker 将长期未完成的审计行明确收口，
  * 避免它们永久停留在“初始 FAILED/RUNNING、finishedAt 为空”的含混状态。
+ *
+ * 分队列 worker（macro / safe）只收口本队列范围内的记录，避免 5 分钟一次的
+ * macro worker 把仍在跑的 SAFE 大包标成 worker_interrupted。
  */
 export async function recoverAbandonedSchedulerRuns(
   prisma: PrismaClient,
-  options: { now?: Date; staleAfterHours?: number } = {},
+  options: {
+    now?: Date;
+    staleAfterHours?: number;
+    /** SchedulerInvocation.job 精确匹配；缺省收口全部 job。 */
+    job?: string;
+    sourceId?: string;
+    excludeSourceIds?: readonly string[];
+  } = {},
 ): Promise<{ fetchRuns: number; invocations: number }> {
   const now = options.now ?? new Date();
   const staleAfterHours = Math.max(1, options.staleAfterHours ?? 6);
   const cutoff = new Date(now.getTime() - staleAfterHours * 3_600_000);
+  const subscriptionFilter =
+    options.sourceId
+      ? { sourceId: options.sourceId }
+      : options.excludeSourceIds?.length
+        ? { sourceId: { notIn: [...options.excludeSourceIds] } }
+        : undefined;
   const [fetchRuns, invocations] = await prisma.$transaction([
     prisma.fetchRun.updateMany({
-      where: { finishedAt: null, startedAt: { lt: cutoff } },
+      where: {
+        finishedAt: null,
+        startedAt: { lt: cutoff },
+        ...(subscriptionFilter ? { subscription: subscriptionFilter } : {}),
+      },
       data: {
         finishedAt: now,
         status: FetchRunStatus.FAILED,
@@ -60,6 +80,7 @@ export async function recoverAbandonedSchedulerRuns(
         finishedAt: null,
         startedAt: { lt: cutoff },
         status: SchedulerInvocationStatus.RUNNING,
+        ...(options.job ? { job: options.job } : {}),
       },
       data: {
         finishedAt: now,

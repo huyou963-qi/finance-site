@@ -42,16 +42,26 @@ function parseArgs() {
   return { force, limit, sourceId, excludeSourceIds };
 }
 
+function workerJobName(sourceId: string | undefined, excludeSourceIds: string[]): string {
+  if (sourceId === "safe-external") return "data:worker:safe";
+  if (excludeSourceIds.includes("safe-external") && !sourceId) return "data:worker:macro";
+  return "data:worker";
+}
+
 async function main() {
   const { force, limit, sourceId, excludeSourceIds } = parseArgs();
   const startedAt = new Date();
+  const job = workerJobName(sourceId, excludeSourceIds);
   console.log(
-    `[data:worker] START ${startedAt.toISOString()} pid=${process.pid} force=${force} limit=${limit} source=${sourceId ?? "all"} exclude=${excludeSourceIds.join(",") || "none"}`,
+    `[data:worker] START ${startedAt.toISOString()} pid=${process.pid} job=${job} force=${force} limit=${limit} source=${sourceId ?? "all"} exclude=${excludeSourceIds.join(",") || "none"}`,
   );
   const staleAfterHours = Number(process.env.SCHEDULER_ABANDONED_AFTER_HOURS ?? "6");
   const recovered = await recoverAbandonedSchedulerRuns(prisma, {
     now: startedAt,
     staleAfterHours: Number.isFinite(staleAfterHours) ? staleAfterHours : 6,
+    job,
+    sourceId,
+    excludeSourceIds,
   });
   if (recovered.fetchRuns || recovered.invocations) {
     console.warn(
@@ -60,7 +70,7 @@ async function main() {
   }
   const invocation = await prisma.schedulerInvocation.create({
     data: {
-      job: "data:worker",
+      job,
       startedAt,
       status: SchedulerInvocationStatus.RUNNING,
       metadata: {

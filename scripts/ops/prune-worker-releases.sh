@@ -15,6 +15,7 @@ set -eu
 JP_PATH="${JP_PATH:-/opt/finance-site-jp-data}"
 SITE_PATH="${SITE_PATH:-/opt/finance-site}"
 WORKER_LOCK=/tmp/finance-data-worker.lock
+WORKER_SAFE_LOCK=/tmp/finance-data-worker-safe.lock
 CALENDAR_LOCK=/tmp/finance-sync-calendar.lock
 KEEP="${KEEP:-5}"
 APPLY=0
@@ -53,6 +54,7 @@ command -v flock >/dev/null 2>&1 || die "需要 flock"
 
 if [ "${PRUNE_WORKER_RELEASES_LOCKED:-}" != "1" ]; then
   exec env PRUNE_WORKER_RELEASES_LOCKED=1 flock -w 1800 "$WORKER_LOCK" \
+    flock -w 1800 "$WORKER_SAFE_LOCK" \
     flock -w 1800 "$CALENDAR_LOCK" sh "$0" \
     $([ "$APPLY" -eq 1 ] && echo --apply || echo --dry-run) \
     --keep "$KEEP" \

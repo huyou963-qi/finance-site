@@ -56,7 +56,7 @@
     "data:worker": "dotenv -e .env.local -- tsx scripts/data-worker/run-once.ts",
     "data:worker:macro": "dotenv -e .env.local -- tsx scripts/data-worker/run-once.ts -- --exclude-source=safe-external",
     "data:worker:safe": "dotenv -e .env.local -- tsx scripts/data-worker/run-once.ts -- --source=safe-external --limit=8",
-    "data:check-china-proxy": "bash scripts/ops/check-china-official-proxy.sh",
+    "data:check-china-proxy": "dotenv -e .env.local -- bash scripts/ops/check-china-official-proxy.sh",
     "data:sync-one": "dotenv -e .env.local -- tsx scripts/data-worker/sync-one.ts",
     "data:probe-sources": "dotenv -e .env.local -- tsx scripts/data-worker/probe-all-sources.ts",
     "data:sync-calendar": "dotenv -e .env.local -- tsx scripts/data-worker/sync-calendar.ts",
