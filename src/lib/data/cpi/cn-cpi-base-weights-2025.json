@@ -1,0 +1,26 @@
+{
+  "index": "CN CPI",
+  "scope": "全国",
+  "asOf": "2025",
+  "weightBase": "2025 年基期权数（定基）",
+  "source": "国家统计局城市司负责人就 CPI 等价格指数基期轮换有关情况接受中国信息报专访",
+  "sourceUrl": "https://www.stats.gov.cn/sj/sjjd/202602/t20260211_1962589.html",
+  "fetchedAt": "2026-12-01",
+  "note": "官方公布的定基基期权数（%）。一轮基期内定基权数固定；月度环比/同比权数随价格自动调整，官方未按月公开发布时间序列。非食品、消费品、服务、不包括食品和能源等结构项未在该次发布中给出基期权数。下次基期轮换（预计 2030）后手动刷新本快照并重跑 seed。",
+  "weights": {
+    "headline": { "item": "居民消费价格（总项）", "weight": 100.0 },
+    "food_tobacco": { "item": "食品烟酒及在外餐饮", "weight": 29.5 },
+    "food": { "item": "食品", "weight": 17.2, "parent": "food_tobacco" },
+    "grain": { "item": "粮食", "weight": 1.2, "parent": "food" },
+    "vegetable": { "item": "鲜菜", "weight": 1.7, "parent": "food" },
+    "pork": { "item": "猪肉", "weight": 1.9, "parent": "food" },
+    "fruit": { "item": "鲜果", "weight": 1.9, "parent": "food" },
+    "clothing": { "item": "衣着", "weight": 5.4 },
+    "residence": { "item": "居住", "weight": 22.1 },
+    "household": { "item": "生活用品及服务", "weight": 5.5 },
+    "transport": { "item": "交通通信", "weight": 14.3 },
+    "education": { "item": "教育文化娱乐", "weight": 11.4 },
+    "healthcare": { "item": "医疗保健", "weight": 8.9 },
+    "other": { "item": "其他用品及服务", "weight": 2.9 }
+  }
+}
