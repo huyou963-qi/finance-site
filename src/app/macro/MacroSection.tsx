@@ -3,9 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import {
-  MacroChartIndicatorAssignment,
-} from "@/components/MacroChartIndicatorAssignment";
 import { useMacroDrawings } from "@/hooks/useMacroDrawings";
 import { useMacroPageSync } from "@/hooks/useMacroPageSync";
 import { useMacroCatalog } from "@/hooks/useMacroCatalog";
@@ -13,14 +10,22 @@ import { useMacroExtractFetch } from "@/hooks/useMacroExtractFetch";
 import {
   useMacroLayoutChrome,
   type ChartSidePanelTab,
-  CHART_SETTINGS_MIN_PX,
   SIDEBAR_DEFAULT_PX,
   SIDEBAR_MAX_PX,
 } from "@/hooks/useMacroLayoutChrome";
-import { MacroTemplateFolderSection } from "@/components/MacroTemplateFolderSection";
 import { MacroChartDrawingToolbar } from "@/components/MacroChartDrawingToolbar";
 import { MacroMultiChartGrid } from "@/components/MacroMultiChartGrid";
 import { MacroCalculationWorkbench } from "@/components/macro/MacroCalculationWorkbench";
+import { MacroChartSidePanelBody } from "@/components/macro/MacroChartSidePanelBody";
+import { MacroDesktopChartsPane, MacroFiscalChartStatus } from "@/components/macro/MacroDesktopChartsPane";
+import { MacroDesktopSelectedExtractPane } from "@/components/macro/MacroDesktopSelectedExtractPane";
+import { MacroExtractedDataBody } from "@/components/macro/MacroExtractedDataBody";
+import {
+  MacroHiddenBuiltinRestore,
+  MacroTemplatesTab,
+} from "@/components/macro/MacroTemplatesTab";
+import { MacroTemplateNameDialog } from "@/components/macro/MacroTemplateNameDialog";
+import { MacroUserTemplatesPanel } from "@/components/macro/MacroUserTemplatesPanel";
 import {
   MacroMobileLayout,
   type MacroMobileTab,
@@ -39,9 +44,7 @@ import {
 import { MobileSheet } from "@/components/mobile/MobileSheet";
 import { IconCalendar, IconInfo } from "@/components/mobile/mobileIcons";
 import { useIsMobile } from "@/hooks/useIsMobile";
-import { EventChartSidePanel } from "@/components/events/EventChartSidePanel";
 import { MacroMainToolbar } from "@/components/macro/MacroMainToolbar";
-import { MacroSystemTemplateBrowser } from "@/components/macro/MacroSystemTemplateBrowser";
 import { MacroTemplateIntroPanel } from "@/components/macro/MacroTemplateIntroPanel";
 import { useUsFiscalViews } from "@/components/macro/UsFiscalAnalysisView";
 import { fiscalChartTimeline, fiscalChartVisuals } from "@/lib/data/usFiscalChartAdapter";
@@ -54,8 +57,6 @@ import {
 import {
   MACRO_REGIME_OVERLAY,
 } from "@/lib/data/macroRegimeBands";
-import { SelectedIndicatorsList } from "@/components/SelectedIndicatorsList";
-import { MacroExtractedDataTable } from "@/components/MacroExtractedDataTable";
 import { UnifiedMacroSidebar } from "@/components/UnifiedMacroSidebar";
 import type { MacroPayload } from "@/lib/data/types";
 import {
@@ -112,7 +113,6 @@ import {
   tableColumnWidthPx,
 } from "@/lib/macroExtractTableLayout";
 import { readMacroReplaceKey } from "@/lib/macroReplaceKey";
-import { VerticalTabLabel } from "@/components/macro/VerticalTabLabel";
 import { createMacroTemplateFolder, foldersForScope } from "@/lib/macroTemplateFolders";
 import type { MacroSlotAssignment } from "@/lib/macroPartition";
 import type {
@@ -2452,335 +2452,175 @@ export function MacroSection() {
   );
 
   // 桌面与手机布局共用的面板片段
-  const extractedDataBody = loading ? (
-                      <p className="px-3 py-6 text-center text-xs text-fs-muted">{tx("正在加载…")}</p>
-                    ) : error ? (
-                      <p className="px-3 py-6 text-center text-xs text-amber-500">{tx("加载失败：")}{error}
-                      </p>
-                    ) : displayPayload ? (
-                      <MacroExtractedDataTable
-                        payload={displayPayload}
-                        columns={tableColumns}
-                        valueByKey={tableValueByKey}
-                        rowIndices={sortedTableRowIndices}
-                        widths={tableColumnWidths}
-                        timeSort={tableTimeSort}
-                        onToggleTimeSort={toggleTableTimeSort}
-                      />
-                    ) : (
-                      <p className="px-3 py-6 text-center text-xs text-fs-muted">{tx("点击「提取数据」后，各指标数值将显示在此处。")}</p>
-                    );
+  const extractedDataProps = {
+    loading,
+    error,
+    payload: displayPayload,
+    columns: tableColumns,
+    valueByKey: tableValueByKey,
+    rowIndices: sortedTableRowIndices,
+    widths: tableColumnWidths,
+    timeSort: tableTimeSort,
+    onToggleTimeSort: toggleTableTimeSort,
+  };
 
   const chartSidePanelTabs: { id: ChartSidePanelTab; label: string }[] = [
     { id: "settings", label: tx("图形设置") },
     { id: "events", label: tx("事件记录") },
     { id: "intro", label: tx("模板介绍") },
   ];
-  const fiscalChartStatus = hasFiscalCharts && !fiscalViews.length ? (
-    <div className="shrink-0 px-2 py-1 text-xs text-fs-muted" role={fiscalFailed ? "alert" : "status"}>
-      {fiscalFailed ? tx("财政图表暂不可用，请稍后重试") : tx("正在读取财政图表…")}
-      {fiscalFailed ? <button type="button" onClick={retryFiscal} className="ml-2 text-fs-accent-text">{tx("重试")}</button> : null}
-    </div>
-  ) : null;
-  const chartSidePanelBody = chartSidePanelTab === "events" ? (
-                              <EventChartSidePanel
-                                variant="embedded"
-                                rangeFrom={macroEventRangeFrom}
-                                rangeTo={macroEventRangeTo}
-                                trackDate={macroEventContextDate}
-                                contextCountries={macroEventContextCountries}
-                                contextMacroKeys={macroEventContextMacroKeys}
-                                className="h-full min-h-[12rem]"
-                              />
-                            ) : chartSidePanelTab === "intro" ? (
-                              <MacroTemplateIntroPanel
-                                key={introTemplateId}
-                                templateName={introTemplateMeta.name}
-                                templateDescription={tr(introTemplateMeta.description)}
-                                introText={introTemplateMeta.introText}
-                                introHtml={introTemplateMeta.introHtml}
-                                chartSections={introChartSections ?? undefined}
-                                indicators={introChartSections ? [] : introIndicators}
-                                notes={mergedIntroNotes}
-                                onIntroHtmlChange={
-                                  isAdmin && activeTemplate
-                                    ? onIntroHtmlChange
-                                    : undefined
-                                }
-                                editable={isAdmin}
-                                className="h-full min-h-[12rem]"
-                              />
-                            ) : (
-                              <>
-                            <MacroChartIndicatorAssignment
-                              layoutMode={layoutMode}
-                              selectedKeys={chartPropertyKeys}
-                              displayLabelByKey={chartSettingsLabelByKey}
-                              slotAssignment={resolvedAssignment}
-                              onAssign={assignSlot}
-                              seriesVisualMap={effectiveSeriesVisualMap}
-                              onUpdateSeriesVisual={updateSeriesVisual}
-                              displayConfig={displayConfig}
-                              onUpdateDisplayConfig={(patch) =>
-                                setDisplayConfig((prev) => ({ ...prev, ...patch }))
-                              }
-                              availableYears={chartAvailableYears}
-                              chartPayload={displayPayload}
-                              tab={chartPropsTab}
-                            />
-                            {chartPropsTab === "global" ? (
-                              <div className="mt-3 border-t border-fs-border pt-3">
-                                <p className="mb-2 text-[10px] leading-relaxed text-fs-muted">{tx("常见金融分析图形已支持：折线、虚线、面积、阶梯线、柱状、散点、饼图、季节图、瀑布图、热力图、XY散点、箱线图、雷达图。季节图仅支持单指标（月度/季度）；瀑布图按槽内顺序拆解增减（末项为合计）；热力图为指标相关矩阵；XY散点需恰好 2 个指标；雷达图需 ≥3 个指标并按历史区间归一化；饼图/瀑布图/雷达图可切换数据年份；并支持任意序列切到右轴。")}</p>
-                                <div className="rounded-md border border-fs-border/90 bg-fs-elevated/80 p-2 text-[10px] text-fs-muted">{tx("建议：同比增速/利率用左轴，价格指数或规模量用右轴；离散事件点可用散点，结构变化可用柱状。")}</div>
-                              </div>
-                            ) : null}
-                              </>
-                            );
 
-  const hiddenBuiltinRestore = isAdmin && hiddenHardcodedBuiltinTemplates.length > 0 ? (
-                  <div className="mt-3 rounded-lg border border-fs-border bg-fs-bg/40 px-2 py-2">
-                    <p className="text-[10px] font-medium text-fs-muted">{tx("已隐藏的内置系统模板")}</p>
-                    <ul className="mt-1.5 flex flex-wrap gap-1.5">
-                      {hiddenHardcodedBuiltinTemplates.map((tpl) => (
-                        <li key={tpl.id}>
-                          <button
-                            type="button"
-                            disabled={loading}
-                            onClick={() => restoreSystemTemplate(tpl.id)}
-                            className="rounded border border-fs-border px-2 py-0.5 text-[10px] text-fs-secondary hover:border-fs-accent/40 hover:text-fs-accent-text disabled:opacity-40"
-                            title={tx("恢复「{name}」到系统模板列表", { name: tpl.name })}
-                          >{tx("恢复「{name}」", { name: tpl.name })}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null;
+  const chartSidePanelSharedProps = {
+    rangeFrom: macroEventRangeFrom,
+    rangeTo: macroEventRangeTo,
+    trackDate: macroEventContextDate,
+    contextCountries: macroEventContextCountries,
+    contextMacroKeys: macroEventContextMacroKeys,
+    introTemplateId,
+    introTemplateName: introTemplateMeta.name,
+    introTemplateDescription:
+      introTemplateMeta.description != null
+        ? tr(introTemplateMeta.description)
+        : null,
+    introText: introTemplateMeta.introText,
+    introHtml: introTemplateMeta.introHtml,
+    introChartSections,
+    introIndicators,
+    introNotes: mergedIntroNotes,
+    onIntroHtmlChange:
+      isAdmin && activeTemplate ? onIntroHtmlChange : undefined,
+    introEditable: isAdmin,
+    layoutMode,
+    chartPropertyKeys,
+    displayLabelByKey: chartSettingsLabelByKey,
+    slotAssignment: resolvedAssignment,
+    onAssign: assignSlot,
+    seriesVisualMap: effectiveSeriesVisualMap,
+    onUpdateSeriesVisual: updateSeriesVisual,
+    displayConfig,
+    onUpdateDisplayConfig: (patch: Partial<typeof displayConfig>) =>
+      setDisplayConfig((prev) => ({ ...prev, ...patch })),
+    availableYears: chartAvailableYears,
+    chartPayload: displayPayload,
+  };
+
+  const fiscalChartStatus = (
+    <MacroFiscalChartStatus
+      hasFiscalCharts={hasFiscalCharts}
+      fiscalViewsEmpty={!fiscalViews.length}
+      fiscalFailed={fiscalFailed}
+      onRetry={retryFiscal}
+    />
+  );
+
+  function overwriteUserTemplate(tpl: MacroChartTemplate) {
+    setActiveTemplateId(tpl.id);
+    if (window.confirm(tx("用当前配置覆盖模板「{name}」？", { name: tpl.name }))) {
+      setSavedTemplates((prev) =>
+        prev.map((x) =>
+          x.id === tpl.id
+            ? {
+                ...x,
+                selectedKeys: [...orderedSelectedKeys],
+                selectedListItems: selectedListItems.map((i) =>
+                  i.type === "divider"
+                    ? {
+                        type: "divider" as const,
+                        id: i.id,
+                        ...(i.label ? { label: i.label } : {}),
+                      }
+                    : { type: i.type, key: i.key },
+                ),
+                layoutMode,
+                slotAssignment: { ...slotAssignment },
+                seriesVisualMap: { ...seriesVisualMap },
+                displayConfig: { ...displayConfig },
+                seriesCalcConfigMap: { ...seriesCalcConfigMap },
+                derivedCalcs: [...derivedCalcs],
+                createdAtIso: new Date().toISOString(),
+              }
+            : x,
+        ),
+      );
+    }
+  }
+
+  function deleteUserTemplate(tpl: MacroChartTemplate) {
+    setActiveTemplateId(tpl.id);
+    if (window.confirm(tx("删除模板「{name}」？", { name: tpl.name }))) {
+      setSavedTemplates((prev) => prev.filter((x) => x.id !== tpl.id));
+      setActiveTemplateId((prev) => (prev === tpl.id ? null : prev));
+    }
+  }
+
+  const hiddenBuiltinRestore = isAdmin ? (
+    <MacroHiddenBuiltinRestore
+      templates={hiddenHardcodedBuiltinTemplates}
+      loading={loading}
+      onRestore={restoreSystemTemplate}
+    />
+  ) : null;
 
   const userTemplatesPanel = (
-              <div className="rounded-lg border border-fs-border/90 bg-fs-bg/60 p-3">
-                <h3 className="text-sm font-medium text-fs-text">{tx("我的模板")}</h3>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    value={newTemplateName}
-                    onChange={(e) => setNewTemplateName(e.target.value)}
-                    placeholder={tx("模板名称")}
-                    className="min-w-[10rem] flex-1 rounded border border-fs-border bg-fs-elevated px-2 py-0.5 text-[11px] text-fs-text placeholder:text-fs-secondary focus:border-fs-accent focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      isAdmin
-                        ? openSaveTemplateDialog({
-                            defaultMode: "user",
-                            defaultName: newTemplateName,
-                          })
-                        : saveCurrentAsTemplate(
-                            newTemplateName,
-                            newTemplateFolderId.trim() ? newTemplateFolderId.trim() : null,
-                          )
-                    }
-                    className="rounded border border-fs-accent/50 bg-fs-accent-soft px-2 py-0.5 text-[10px] font-medium text-fs-accent-text hover:border-fs-accent"
-                  >{tx("保存当前配置")}</button>
-                </div>
-
-                <MacroTemplateFolderSection
-                  templates={savedTemplates}
-                  folders={userFolders}
-                  getFolderId={(tpl) => tpl.folderId ?? null}
-                  onAssignFolder={assignUserTemplateFolder}
-                  onCreateFolder={addUserTemplateFolder}
-                  onRenameFolder={renameUserTemplateFolder}
-                  onDeleteFolder={deleteUserTemplateFolder}
-                  emptyText={tx("还没有自定义模板。")}
-                  renderActions={(tpl) => (
-                    <>
-                      <button
-                        type="button"
-                        disabled={loading}
-                        onClick={() => applyTemplateAndExtract(tpl)}
-                        className="rounded border border-fs-accent/30 bg-fs-accent-soft text-fs-accent-text hover:border-fs-accent disabled:cursor-not-allowed disabled:opacity-40"
-                      >{tx("加载")}</button>
-                      <div className="flex gap-0.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveTemplateId(tpl.id);
-                            if (window.confirm(tx("用当前配置覆盖模板「{name}」？", { name: tpl.name }))) {
-                              setSavedTemplates((prev) =>
-                                prev.map((x) =>
-                                  x.id === tpl.id
-                                    ? {
-                                        ...x,
-                                        selectedKeys: [...orderedSelectedKeys],
-                                        selectedListItems: selectedListItems.map((i) =>
-                                          i.type === "divider"
-                                            ? {
-                                                type: "divider" as const,
-                                                id: i.id,
-                                                ...(i.label ? { label: i.label } : {}),
-                                              }
-                                            : { type: i.type, key: i.key },
-                                        ),
-                                        layoutMode,
-                                        slotAssignment: { ...slotAssignment },
-                                        seriesVisualMap: { ...seriesVisualMap },
-                                        displayConfig: { ...displayConfig },
-                                        seriesCalcConfigMap: { ...seriesCalcConfigMap },
-                                        derivedCalcs: [...derivedCalcs],
-                                        createdAtIso: new Date().toISOString(),
-                                      }
-                                    : x,
-                                ),
-                              );
-                            }
-                          }}
-                          className="flex-1 rounded border border-fs-border text-fs-secondary hover:border-fs-border"
-                        >{tx("覆盖")}</button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveTemplateId(tpl.id);
-                            if (window.confirm(tx("删除模板「{name}」？", { name: tpl.name }))) {
-                              setSavedTemplates((prev) => prev.filter((x) => x.id !== tpl.id));
-                              setActiveTemplateId((prev) => (prev === tpl.id ? null : prev));
-                            }
-                          }}
-                          className="flex-1 rounded border border-fs-negative/50 bg-white font-medium text-fs-negative hover:border-fs-negative hover:bg-red-50"
-                        >{tx("删除")}</button>
-                      </div>
-                    </>
-                  )}
-                />
-              </div>
+    <MacroUserTemplatesPanel
+      newTemplateName={newTemplateName}
+      onNewTemplateNameChange={setNewTemplateName}
+      onSaveCurrent={() =>
+        isAdmin
+          ? openSaveTemplateDialog({
+              defaultMode: "user",
+              defaultName: newTemplateName,
+            })
+          : saveCurrentAsTemplate(
+              newTemplateName,
+              newTemplateFolderId.trim() ? newTemplateFolderId.trim() : null,
+            )
+      }
+      templates={savedTemplates}
+      folders={userFolders}
+      onAssignFolder={assignUserTemplateFolder}
+      onCreateFolder={addUserTemplateFolder}
+      onRenameFolder={renameUserTemplateFolder}
+      onDeleteFolder={deleteUserTemplateFolder}
+      loading={loading}
+      onLoad={applyTemplateAndExtract}
+      onOverwrite={overwriteUserTemplate}
+      onDelete={deleteUserTemplate}
+    />
   );
 
   const templatesPanel = (
-            <section className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
-              <div className="rounded-xl border border-fs-border/80 bg-fs-elevated/40 p-4">
-                <MacroSystemTemplateBrowser
-                  templates={builtInTemplates}
-                  folderIdByTemplate={builtinTemplateFolderIds}
-                  loading={loading}
-                  emptyText={tx("暂无系统模板。")}
-                  renderActions={(tpl) => (
-                    <div className="flex w-full flex-col gap-1">
-                      <button
-                        type="button"
-                        disabled={loading}
-                        onClick={() => applyTemplateAndExtract(tpl)}
-                        className="w-full rounded-md border border-fs-accent/30 bg-fs-accent-soft text-fs-accent-text hover:border-fs-accent disabled:cursor-not-allowed disabled:opacity-40"
-                      >{tx("加载")}</button>
-                      {isAdmin ? (
-                        <button
-                          type="button"
-                          disabled={loading}
-                          onClick={() => deleteSystemTemplate(tpl)}
-                          className="w-full rounded-md border border-fs-negative/50 bg-fs-elevated px-1.5 py-0.5 text-[10px] font-medium text-fs-negative hover:border-fs-negative hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
-                        >{tx("删除")}</button>
-                      ) : null}
-                    </div>
-                  )}
-                />
-                {hiddenBuiltinRestore}
-              </div>
-
-              {userTemplatesPanel}
-            </section>
+    <MacroTemplatesTab
+      systemTemplates={builtInTemplates}
+      folderIdByTemplate={builtinTemplateFolderIds}
+      loading={loading}
+      onLoadSystem={applyTemplateAndExtract}
+      onDeleteSystem={isAdmin ? deleteSystemTemplate : undefined}
+      isAdmin={isAdmin}
+      hiddenBuiltinTemplates={hiddenHardcodedBuiltinTemplates}
+      onRestoreHidden={restoreSystemTemplate}
+      userPanel={userTemplatesPanel}
+    />
   );
 
-  const templateNameDialog = templateNameDialogOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-fs-bg/75 px-4">
-          <div className="w-full max-w-md rounded-lg border border-fs-border bg-fs-elevated p-4 shadow-2xl">
-            <h3 className="text-sm font-medium text-fs-text">{tx("保存模板")}</h3>
-            <p className="mt-1 text-xs text-fs-muted">
-              {templateSaveMode === "builtin" && isAdmin
-                ? tx("保存为系统模板后，所有用户均可在「系统模板」中加载。")
-                : tx("保存为我的模板，仅自己可见。")}
-            </p>
-            {isAdmin ? (
-              <div className="mt-3 flex flex-wrap gap-3 text-xs text-fs-secondary">
-                <label className="flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="radio"
-                    name="template-save-mode"
-                    checked={templateSaveMode === "user"}
-                    onChange={() => {
-                      setTemplateSaveMode("user");
-                      if (activeTemplate && !activeTemplate.builtIn) {
-                        setNewTemplateFolderId(activeTemplate.folderId ?? "");
-                      } else {
-                        setNewTemplateFolderId("");
-                      }
-                    }}
-                    className="h-3 w-3 border-fs-border"
-                  />{tx("我的模板")}</label>
-                <label className="flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="radio"
-                    name="template-save-mode"
-                    checked={templateSaveMode === "builtin"}
-                    onChange={() => {
-                      setTemplateSaveMode("builtin");
-                      if (activeTemplate?.builtIn) {
-                        setNewTemplateFolderId(builtinTemplateFolderIds[activeTemplate.id] ?? "");
-                      } else {
-                        setNewTemplateFolderId("");
-                      }
-                    }}
-                    className="h-3 w-3 border-fs-border"
-                  />{tx("系统模板")}</label>
-              </div>
-            ) : null}
-            <form
-              className="mt-3 flex flex-col gap-3"
-              onSubmit={(e) => {
-                e.preventDefault();
-                confirmSaveTemplateByDialog();
-              }}
-            >
-              <input
-                type="text"
-                value={templateNameDraft}
-                onChange={(e) => setTemplateNameDraft(e.target.value)}
-                placeholder={tx("例如：美国总览-利率通胀版")}
-                autoFocus
-                className="rounded border border-fs-border bg-fs-bg px-2 py-1.5 text-sm text-fs-text placeholder:text-fs-muted focus:border-fs-accent focus:outline-none"
-              />
-              <label className="flex items-center gap-2 text-xs text-fs-muted">
-                <span className="shrink-0">{tx("保存到文件夹")}</span>
-                <select
-                  value={newTemplateFolderId}
-                  onChange={(e) => setNewTemplateFolderId(e.target.value)}
-                  className="min-w-0 flex-1 rounded border border-fs-border bg-fs-bg px-2 py-1.5 text-xs text-fs-text"
-                >
-                  <option value="">{tx("未分类")}</option>
-                  {(templateSaveMode === "builtin" ? builtinFolders : userFolders).map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={cancelSaveTemplateDialog}
-                  className="rounded border border-fs-border px-3 py-1.5 text-xs text-fs-secondary hover:border-fs-border"
-                >{tx("取消")}</button>
-                <button
-                  type="submit"
-                  disabled={!templateNameDraft.trim()}
-                  className="rounded border border-fs-accent/50 bg-fs-accent-soft px-3 py-1.5 text-xs font-medium text-fs-accent-text hover:border-fs-accent disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {templateSaveMode === "builtin" && isAdmin ? tx("保存为系统模板") : tx("保存为我的模板")}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      ) : null;
+  const templateNameDialog = (
+    <MacroTemplateNameDialog
+      open={templateNameDialogOpen}
+      isAdmin={isAdmin}
+      saveMode={templateSaveMode}
+      onSaveModeChange={setTemplateSaveMode}
+      nameDraft={templateNameDraft}
+      onNameDraftChange={setTemplateNameDraft}
+      folderId={newTemplateFolderId}
+      onFolderIdChange={setNewTemplateFolderId}
+      userFolders={userFolders}
+      builtinFolders={builtinFolders}
+      activeTemplate={activeTemplate}
+      builtinFolderIdByTemplate={builtinTemplateFolderIds}
+      onConfirm={confirmSaveTemplateByDialog}
+      onCancel={cancelSaveTemplateDialog}
+    />
+  );
 
   if (isMobile) {
     const mobileTab: MacroMobileTab =
@@ -2984,7 +2824,7 @@ export function MacroSection() {
                 className="min-h-0 flex-1 overflow-hidden border-t border-fs-border"
                 suppressHydrationWarning
               >
-                {extractedDataBody}
+                <MacroExtractedDataBody {...extractedDataProps} />
               </div>
             </>
           }
@@ -3061,7 +2901,11 @@ export function MacroSection() {
                 : "flex h-[calc(100dvh-8rem)] flex-col px-3 py-3 text-xs text-fs-muted"
             }
           >
-            {chartSidePanelBody}
+            <MacroChartSidePanelBody
+              chartSidePanelTab={chartSidePanelTab}
+              chartPropsTab={chartPropsTab}
+              {...chartSidePanelSharedProps}
+            />
           </div>
         </MobileSheet>
         <MobileSheet
@@ -3302,284 +3146,82 @@ export function MacroSection() {
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-fs-bg/40 px-3 py-3 lg:min-h-0 lg:px-6 lg:py-4">
           {mainTab === "selected" ? (
-            <section className="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden">
-              <div
-                ref={selectedExtractSplitRef}
-                className="flex min-h-0 flex-1 flex-col overflow-hidden"
-              >
-                <div
-                  className="flex min-h-0 flex-col"
-                  style={
-                    selectedPaneHeightPx != null
-                      ? { height: selectedPaneHeightPx, flex: "0 0 auto" }
-                      : { flex: "1 1 50%" }
-                  }
-                >
-                  <div className="flex shrink-0 items-center justify-between gap-2 border-b border-fs-border px-2 py-1 text-[11px] font-medium text-fs-muted">
-                    <span>{tx("已选指标")}<span className="ml-2 font-normal text-fs-secondary">
-                        {orderedDisplayKeys.length}
-                        <span className="ml-1 text-fs-muted">{tx("（原始指标 {count}/{max}）", { count: selectedKeys.size, max: MACRO_MAX_SERIES })}
-                        </span>
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      disabled={selectedListItems.length === 0}
-                      onClick={() =>
-                        setSelectedListItems((prev) => [
-                          ...prev,
-                          createDividerItem(),
-                        ])
-                      }
-                      className="rounded border border-fs-accent/50 bg-fs-accent-soft px-1.5 py-0 text-[10px] font-medium text-fs-accent-text hover:border-fs-accent disabled:opacity-40"
-                      title={tx("在列表末尾添加分割线")}
-                    >{tx("添加分割线")}</button>
-                  </div>
-                  <div className="min-h-0 flex-1 overflow-y-auto rounded-t-lg border border-b-0 border-fs-border/90 bg-fs-bg/60">
-                    <SelectedIndicatorsList
-                      items={selectedListItems}
-                      rowByKey={selectedRowByKey}
-                      onChange={setSelectedListItems}
-                      onRemoveKey={removeSelectedListKey}
-                      onRenameKey={renameSelectedListKey}
-                      onLocateKey={locateIndicatorInSidebar}
-                      showSource={isAdmin}
-                    />
-                  </div>
-                </div>
-
-                <div
-                  role="separator"
-                  aria-orientation="horizontal"
-                  title={tx("上下拖动调节已选指标与提取数据高度")}
-                  onMouseDown={startSelectedExtractResize}
-                  className="group h-1.5 shrink-0 cursor-ns-resize border-y border-fs-border bg-fs-elevated/90 hover:bg-fs-accent-soft"
-                >
-                  <span className="mx-auto block h-px w-full bg-fs-border group-hover:bg-fs-accent" />
-                </div>
-
-                <div className="flex min-h-0 flex-1 flex-col">
-                  <div className="flex shrink-0 items-center justify-between gap-2 border-b border-fs-border px-2 py-1 text-[11px] font-medium text-fs-muted">
-                    <span>{tx("提取数据")}</span>
-                    <div className="flex items-center gap-1">
-                      <span className="font-normal text-fs-secondary">{tx("导出")}</span>
-                      <button
-                        type="button"
-                        disabled={!displayPayload}
-                        onClick={() => exportExtractedData("csv")}
-                        title={tx("导出为 CSV")}
-                        className="rounded border border-fs-accent/50 bg-fs-accent-soft px-1.5 py-0 text-[10px] font-medium text-fs-accent-text hover:border-fs-accent disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        CSV
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!displayPayload}
-                        onClick={() => exportExtractedData("xlsx")}
-                        title={tx("导出为 Excel")}
-                        className="rounded border border-fs-accent/50 bg-fs-accent-soft px-1.5 py-0 text-[10px] font-medium text-fs-accent-text hover:border-fs-accent disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        XLSX
-                      </button>
-                    </div>
-                  </div>
-                  <div
-                    className="min-h-0 flex-1 overflow-hidden rounded-b-lg border border-fs-border/90 bg-fs-bg/60"
-                    suppressHydrationWarning
-                  >
-                    {extractedDataBody}
-                  </div>
-                </div>
-              </div>
-            </section>
+            <MacroDesktopSelectedExtractPane
+              splitRef={selectedExtractSplitRef}
+              selectedPaneHeightPx={selectedPaneHeightPx}
+              onStartResize={startSelectedExtractResize}
+              selectedListItems={selectedListItems}
+              selectedRowByKey={selectedRowByKey}
+              onSelectedListChange={setSelectedListItems}
+              onRemoveKey={removeSelectedListKey}
+              onRenameKey={renameSelectedListKey}
+              onLocateKey={locateIndicatorInSidebar}
+              showSource={isAdmin}
+              displayCount={orderedDisplayKeys.length}
+              rawSelectedCount={selectedKeys.size}
+              onAddDivider={() =>
+                setSelectedListItems((prev) => [...prev, createDividerItem()])
+              }
+              canExport={Boolean(displayPayload)}
+              onExportCsv={() => exportExtractedData("csv")}
+              onExportXlsx={() => exportExtractedData("xlsx")}
+              extracted={extractedDataProps}
+            />
           ) : mainTab === "charts" ? (
-            <section className="flex min-h-0 flex-1 flex-col gap-2">
-              {loading ? (
-                <div className="flex min-h-[200px] flex-1 items-center justify-center text-sm text-fs-muted">{tx("正在加载…")}</div>
-              ) : chartGridPayload ? (
-                <div className="flex min-h-0 flex-1 flex-col gap-2">
-                  {error ? (
-                    <div className="shrink-0 rounded-lg border border-amber-900/50 bg-amber-950/20 px-4 py-3 text-sm text-amber-200/90">
-                      {error}
-                    </div>
-                  ) : null}
-                  <div
-                    ref={chartSplitRowRef}
-                    className="flex min-h-0 min-w-0 flex-1 flex-row items-stretch"
-                  >
-                    <div
-                      ref={chartCaptureRef}
-                      className="flex min-h-0 min-w-0 flex-1 flex-col"
-                    >
-                      {fiscalChartStatus}
-                      <MacroMultiChartGrid
-                        key={`macro-grid-${layoutMode}`}
-                        payload={chartGridPayload}
-                        layoutMode={layoutMode}
-                        slotAssignment={extractedAssignment}
-                        seriesVisualMap={chartGridVisualMap}
-                        fiscalViewsBySlot={fiscalViewsBySlot}
-                        displayConfig={effectiveDisplayConfig}
-                        recessionBands={
-                          displayConfig.showRecessionShading ? recessionBands : undefined
-                        }
-                        regimeBands={
-                          regimeShadingEnabled ? regimeBands : undefined
-                        }
-                        pageSyncEnabled={pageSyncEnabled}
-                        remoteCrosshairTimeLabel={remoteCrosshairTimeLabel}
-                        remoteCrosshairVersion={remoteCrosshairVersion}
-                        onLocalCrosshairTimeLabel={onLocalCrosshairTimeLabel}
-                        remoteVisibleRange={remoteVisibleRange}
-                        remoteVisibleRangeVersion={remoteVisibleRangeVersion}
-                        onLocalVisibleRange={onLocalVisibleRange}
-                        drawTool={macroDrawTool}
-                        drawStyle={macroDrawStyle}
-                        drawingsBySlot={macroDrawingsBySlot}
-                        selectedDrawingBySlot={selectedDrawingBySlot}
-                        onDrawingsChange={onMacroDrawingsChange}
-                        onSelectDrawing={onMacroSelectDrawing}
-                        onDrawInteraction={onMacroDrawInteraction}
-                        onCrosshairTimeLabel={onMacroCrosshairTimeLabel}
-                        onVisibleRangeLabels={onMacroVisibleRangeLabels}
-                        initialRangePct={chartInitialRangePct}
-                        rangeCacheKey={chartRangeDatasetKey}
-                        rangeOverride={chartRangeOverride?.range ?? null}
-                        rangeOverrideVersion={chartRangeOverride?.version ?? 0}
-                        onRangePctChange={cacheCurrentChartRange}
-                      />
-                    </div>
-
-                    {chartSettingsOpen ? (
-                      <>
-                        <div
-                          role="separator"
-                          aria-orientation="vertical"
-                          title={tx("拖拽调节宽度")}
-                          onMouseDown={startChartSettingsResize}
-                          className="group w-1.5 shrink-0 cursor-col-resize border-x border-fs-border bg-fs-elevated/90 hover:bg-fs-accent-soft"
-                        >
-                          <span className="mx-auto block h-full w-px bg-fs-border group-hover:bg-fs-accent" />
-                        </div>
-                        <aside
-                          className="max-w-[65%] flex min-h-0 shrink-0 flex-col overflow-hidden border-l border-fs-border bg-fs-bg/85"
-                          style={
-                            chartSettingsWidthPx !== null
-                              ? { width: chartSettingsWidthPx, flex: "0 0 auto" }
-                              : { flex: "0 0 33%", minWidth: CHART_SETTINGS_MIN_PX }
-                          }
-                        >
-                          <div className="flex shrink-0 flex-col gap-2 border-b border-fs-border px-2 py-1.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex min-w-0 flex-1 gap-0.5 rounded-md border border-fs-border/90 bg-fs-elevated p-0.5">
-                                {chartSidePanelTabs.map(({ id, label }) => (
-                                  <button
-                                    key={id}
-                                    type="button"
-                                    onClick={() => setChartSidePanelTab(id)}
-                                    className={`flex-1 rounded px-2 py-0.5 text-[11px] font-medium transition ${
-                                      chartSidePanelTab === id
-                                        ? "bg-fs-accent-soft text-fs-accent-text ring-1 ring-fs-accent/25"
-                                        : "text-fs-muted hover:bg-fs-elevated hover:text-fs-text"
-                                    }`}
-                                  >
-                                    {tr(label)}
-                                  </button>
-                                ))}
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setChartSettingsOpen(false)}
-                                className="shrink-0 rounded border border-fs-border px-2 py-0.5 text-[11px] text-fs-muted hover:border-fs-border hover:text-fs-text"
-                              >{tx("收起")}</button>
-                            </div>
-                            {chartSidePanelTab === "settings" ? (
-                              <div className="flex min-w-0 gap-0.5 rounded-md border border-fs-border/90 bg-fs-elevated p-0.5">
-                                {(
-                                  [
-                                    { id: "global" as const, label: tx("全图设置") },
-                                    { id: "single" as const, label: tx("单图设置") },
-                                    { id: "axis" as const, label: tx("轴设置") },
-                                  ] as const
-                                ).map(({ id, label }) => (
-                                  <button
-                                    key={id}
-                                    type="button"
-                                    onClick={() => setChartPropsTab(id)}
-                                    className={`flex-1 rounded px-2 py-0.5 text-[11px] font-medium transition ${
-                                      chartPropsTab === id
-                                        ? "bg-fs-accent-soft text-fs-accent-text ring-1 ring-fs-accent/25"
-                                        : "text-fs-muted hover:bg-fs-elevated hover:text-fs-text"
-                                    }`}
-                                  >
-                                    {tr(label)}
-                                  </button>
-                                ))}
-                              </div>
-                            ) : null}
-                          </div>
-                          <div
-                            className={`min-h-0 flex-1 text-xs text-fs-muted ${
-                              chartSidePanelTab === "events" || chartSidePanelTab === "intro"
-                                ? "flex flex-col overflow-hidden px-2 py-2"
-                                : "overflow-y-auto px-2 py-2"
-                            }`}
-                          >
-                            {chartSidePanelBody}
-                          </div>
-                        </aside>
-                      </>
-                    ) : (
-                      <div className="flex w-10 shrink-0 flex-col border-l border-fs-border bg-fs-bg/90">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setChartSidePanelTab("settings");
-                            setChartSettingsOpen(true);
-                          }}
-                          className="flex flex-1 flex-col items-center justify-center gap-0.5 py-3 text-[11px] leading-tight text-fs-muted transition hover:bg-fs-elevated hover:text-fs-text"
-                          title={tx("展开图形设置")}
-                        >
-                          <VerticalTabLabel text={"图形设置" /* i18n-ignore: 组件内自行翻译 */} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setChartSidePanelTab("events");
-                            setChartSettingsOpen(true);
-                          }}
-                          className="flex flex-1 flex-col items-center justify-center gap-0.5 border-t border-fs-border py-3 text-[11px] leading-tight text-fs-muted transition hover:bg-fs-elevated hover:text-fs-text"
-                          title={tx("展开事件记录")}
-                        >
-                          <VerticalTabLabel text={"事件" /* i18n-ignore: 组件内自行翻译 */} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setChartSidePanelTab("intro");
-                            setChartSettingsOpen(true);
-                          }}
-                          className="flex flex-1 flex-col items-center justify-center gap-0.5 border-t border-fs-border py-2 text-[11px] leading-tight text-fs-muted transition hover:bg-fs-elevated hover:text-fs-text"
-                          title={tx("展开模板介绍")}
-                        >
-                          <VerticalTabLabel text={"模板介绍" /* i18n-ignore: 组件内自行翻译 */} />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div
-                  className={
-                    error
-                      ? "flex flex-1 items-center justify-center rounded-lg border border-amber-900/50 bg-amber-950/20 p-8 text-center text-sm text-amber-200/90"
-                      : "flex flex-1 items-center justify-center rounded-lg border border-dashed border-fs-border p-8 text-center text-sm text-fs-muted"
-                  }
-                >
-                  {error ? tx("加载失败：{error}", { error }) : tx("暂无数据")}
-                </div>
-              )}
-            </section>
+            <MacroDesktopChartsPane
+              loading={loading}
+              error={error}
+              chartGridPayload={chartGridPayload}
+              layoutMode={layoutMode}
+              slotAssignment={extractedAssignment}
+              seriesVisualMap={chartGridVisualMap}
+              fiscalViewsBySlot={fiscalViewsBySlot}
+              displayConfig={effectiveDisplayConfig}
+              showRecessionShading={Boolean(displayConfig.showRecessionShading)}
+              recessionBands={recessionBands}
+              regimeShadingEnabled={regimeShadingEnabled}
+              regimeBands={regimeBands}
+              pageSyncEnabled={pageSyncEnabled}
+              remoteCrosshairTimeLabel={remoteCrosshairTimeLabel}
+              remoteCrosshairVersion={remoteCrosshairVersion}
+              onLocalCrosshairTimeLabel={onLocalCrosshairTimeLabel}
+              remoteVisibleRange={remoteVisibleRange}
+              remoteVisibleRangeVersion={remoteVisibleRangeVersion}
+              onLocalVisibleRange={onLocalVisibleRange}
+              drawTool={macroDrawTool}
+              drawStyle={macroDrawStyle}
+              drawingsBySlot={macroDrawingsBySlot}
+              selectedDrawingBySlot={selectedDrawingBySlot}
+              onDrawingsChange={onMacroDrawingsChange}
+              onSelectDrawing={onMacroSelectDrawing}
+              onDrawInteraction={onMacroDrawInteraction}
+              onCrosshairTimeLabel={onMacroCrosshairTimeLabel}
+              onVisibleRangeLabels={onMacroVisibleRangeLabels}
+              initialRangePct={chartInitialRangePct}
+              rangeCacheKey={chartRangeDatasetKey}
+              rangeOverride={chartRangeOverride?.range ?? null}
+              rangeOverrideVersion={chartRangeOverride?.version ?? 0}
+              onRangePctChange={cacheCurrentChartRange}
+              hasFiscalCharts={hasFiscalCharts}
+              fiscalViewsEmpty={!fiscalViews.length}
+              fiscalFailed={fiscalFailed}
+              onRetryFiscal={retryFiscal}
+              chartCaptureRef={chartCaptureRef}
+              chartSplitRowRef={chartSplitRowRef}
+              chartSettingsOpen={chartSettingsOpen}
+              chartSettingsWidthPx={chartSettingsWidthPx}
+              onStartSettingsResize={startChartSettingsResize}
+              onCloseSettings={() => setChartSettingsOpen(false)}
+              onOpenSettingsTab={(tab) => {
+                setChartSidePanelTab(tab);
+                setChartSettingsOpen(true);
+              }}
+              chartSidePanelTab={chartSidePanelTab}
+              onChartSidePanelTabChange={setChartSidePanelTab}
+              chartPropsTab={chartPropsTab}
+              onChartPropsTabChange={setChartPropsTab}
+              sidePanel={chartSidePanelSharedProps}
+            />
           ) : (
             templatesPanel
           )}
