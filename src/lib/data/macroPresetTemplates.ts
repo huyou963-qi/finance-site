@@ -142,6 +142,7 @@ import {
 import {
   BUILTIN_CN_INFLATION_OVERVIEW_TEMPLATE,
   BUILTIN_CN_INFLATION_PASS_THROUGH_TEMPLATE,
+  BUILTIN_CN_INFLATION_SUBITEMS_TEMPLATE,
   BUILTIN_CN_INFLATION_TEMPLATE_IDS,
   BUILTIN_CN_INFLATION_TEMPLATES,
 } from "@/lib/data/cnInflationAnalysisLayout";
@@ -198,6 +199,7 @@ export {
   BUILTIN_CN_BALANCE_OF_PAYMENTS_TEMPLATES,
   BUILTIN_CN_INFLATION_OVERVIEW_TEMPLATE,
   BUILTIN_CN_INFLATION_PASS_THROUGH_TEMPLATE,
+  BUILTIN_CN_INFLATION_SUBITEMS_TEMPLATE,
   BUILTIN_CN_INFLATION_TEMPLATES,
 };
 
@@ -476,6 +478,7 @@ export const DEFAULT_BUILTIN_TEMPLATE_FOLDER_IDS: Record<string, string | null> 
   "builtin-cn-balance-of-payments-overview": "folder-builtin-cn-balance-of-payments",
   "builtin-cn-inflation-overview": "folder-builtin-cn-inflation",
   "builtin-cn-inflation-pass-through": "folder-builtin-cn-inflation",
+  "builtin-cn-inflation-subitems": "folder-builtin-cn-inflation",
 };
 
 const DEBT_SELECTED_KEYS: string[] = [

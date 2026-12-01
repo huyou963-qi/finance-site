@@ -208,3 +208,5 @@
 | `nbs_cn_non_mfg_input_prices` / `nbs_cn_non_mfg_sales_prices` | 非制造业 PMI 投入/销售价格 | 国家统计局 | 中国通胀 ②-4 |
 
 引用但不占用：`nbs_cn_cpi_headline_yoy`、`nbs_cn_ppi_headline_yoy`（仍属中国经济 Overview ②-3）。本维度无本地派生序列。
+
+模板 ③「CPI 分项 · 环比矩阵」`selectedKeys` 为空；表格自取 13 个分项的官方 `*_mom` / `*_yoy`（含总项与核心等），只作横截面展示，不另记占用，也不新增 Instrument。

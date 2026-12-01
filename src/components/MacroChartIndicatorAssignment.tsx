@@ -301,7 +301,9 @@ export function MacroChartIndicatorAssignment({
 
   function slotModeHint(mode: MacroChartSlotMode, count: number): string | null {
     if (mode === "usFiscal") return tr("自动读取美国财政官方数据；选择分析图，无需拖入指标");
-    if (mode === "cpiMomMatrix") return tr("此模式使用固定 CPI 分项目录，无需拖入指标");
+    if (mode === "cpiMomMatrix" || mode === "cnCpiMomMatrix") {
+      return tr("此模式使用固定 CPI 分项目录，无需拖入指标");
+    }
     if (mode === "cotReport") return tr("此模式使用 CFTC 管理基金持仓报告，无需拖入指标");
     if (mode === "waterfall" && count < 2) return tr("瀑布图至少 2 个指标（首项起点，末项合计）");
     if (mode === "heatmap" && count < 2) return tr("热力图至少 2 个指标");
@@ -654,6 +656,7 @@ export function MacroChartIndicatorAssignment({
                 <option value="boxplot">{tr("箱线图")}</option>
                 <option value="radar">{tr("雷达图")}</option>
                 <option value="cpiMomMatrix">{tr("CPI 环比表")}</option>
+                <option value="cnCpiMomMatrix">{tr("中国 CPI 环比表")}</option>
                 <option value="cotReport">{tr("期货持仓表")}</option>
                 <option value="usFiscal">{tr("美国财政分析")}</option>
               </select>

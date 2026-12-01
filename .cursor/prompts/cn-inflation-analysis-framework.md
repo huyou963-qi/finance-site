@@ -24,6 +24,10 @@
 3. 能源上游：`mds:nbs_cn_ppi_oil_gas_mining_yoy`、`mds:nbs_cn_ppi_power_heat_yoy`；与总览图 2 炼化/交通通信对照。
 4. 非制造端：`mds:nbs_cn_non_mfg_input_prices`、`mds:nbs_cn_non_mfg_sales_prices`。
 
+## 模板 ③：CPI 分项 · 环比矩阵
+
+自取数表格（`cnCpiMomMatrix`）：行=总项 / 八大类 / 非食品 / 消费品 / 服务 / 核心；列=官方环比（未季调）+ 结束月官方同比。不要写成季调；不要补猪肉等无全历史细项；不要展示权重。
+
 ## 强制口径
 
 - 不重画 `nbs_cn_cpi_headline_yoy` / `nbs_cn_ppi_headline_yoy`。

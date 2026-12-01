@@ -302,9 +302,47 @@ export const BUILTIN_CN_INFLATION_PASS_THROUGH_TEMPLATE = buildTemplate({
   chartIntroNotes: PASS_THROUGH_INTRO,
 });
 
+const SUBITEMS_DESCRIPTION =
+  "【第三步 · 分项环比矩阵】按总项、八大类、非食品/消费品/服务与核心，展示近月官方环比与结束月同比，用于快速定位当月驱动。环比未季调；无分项权重列。";
+
+const SUBITEMS_INTRO: Record<string, string> = {
+  "0": "红涨绿跌的官方环比矩阵 + 结束月同比。对照总览模板判断是食品烟酒、交通通信还是核心/服务在推升或拖累。猪肉等更细项暂无全历史序列，不在本表展开。",
+};
+
+/** 模板 ③：中国 CPI 分项 · 环比矩阵（自取数表格，selectedKeys 为空） */
+export const BUILTIN_CN_INFLATION_SUBITEMS_TEMPLATE: MacroChartTemplate = {
+  id: "builtin-cn-inflation-subitems",
+  name: "CPI 分项 · 环比矩阵",
+  description: SUBITEMS_DESCRIPTION,
+  chartIntroNotes: SUBITEMS_INTRO,
+  selectedKeys: [],
+  layoutMode: 1,
+  slotAssignment: {},
+  seriesVisualMap: {},
+  derivedCalcs: [],
+  displayConfig: {
+    ...DEFAULT_MACRO_CHART_DISPLAY_CONFIG,
+    legendPosition: "bottom",
+    xLabelRotate: 24,
+    xLabelFontSize: 10,
+    yLabelFontSize: 10,
+    lineWidth: 1.6,
+    barMaxWidth: 14,
+    showSymbols: false,
+    lineSmooth: false,
+    slotModes: { 0: "cnCpiMomMatrix" },
+    slotTitles: { 0: "中国 CPI 分项环比" },
+    slotShowTitles: { 0: true },
+  },
+  createdAtIso: "2026-12-01T00:00:00.000Z",
+  builtIn: true,
+  folderId: FOLDER_ID,
+};
+
 export const BUILTIN_CN_INFLATION_TEMPLATES: readonly MacroChartTemplate[] = [
   BUILTIN_CN_INFLATION_OVERVIEW_TEMPLATE,
   BUILTIN_CN_INFLATION_PASS_THROUGH_TEMPLATE,
+  BUILTIN_CN_INFLATION_SUBITEMS_TEMPLATE,
 ];
 
 export const BUILTIN_CN_INFLATION_TEMPLATE_IDS = BUILTIN_CN_INFLATION_TEMPLATES.map(

@@ -50,6 +50,7 @@ import {
 } from "@/lib/macroChartDrawing";
 import { randomUUID } from "@/lib/randomId";
 import { CpiMomMatrixTable } from "@/components/macro/CpiMomMatrixTable";
+import { CnCpiMomMatrixTable } from "@/components/macro/CnCpiMomMatrixTable";
 import { CotReportTable } from "@/components/macro/CotReportTable";
 import { useTr } from "@/i18n/TextProvider";
 
@@ -160,6 +161,7 @@ export function MacroChartPanel({
   }, [drawTool]);
 
   const isCpiMomMatrix = slotMode === "cpiMomMatrix";
+  const isCnCpiMomMatrix = slotMode === "cnCpiMomMatrix";
   const isCotReport = slotMode === "cotReport";
   const isPie = slotMode === "pie" && Boolean(pieYear);
   const isSeasonal = slotMode === "seasonal";
@@ -176,7 +178,7 @@ export function MacroChartPanel({
   );
 
   const baseOpt = useMemo(() => {
-    if (isCpiMomMatrix || isCotReport) return null;
+    if (isCpiMomMatrix || isCnCpiMomMatrix || isCotReport) return null;
     if (!slice?.series?.length) return null;
     if (isPie && pieYear) {
       return macroSliceToPieChartOption(slice, pieYear, {
@@ -252,6 +254,7 @@ export function MacroChartPanel({
     recessionBands,
     regimeBands,
     isCpiMomMatrix,
+    isCnCpiMomMatrix,
     isCotReport,
     isPie,
     pieYear,
@@ -520,7 +523,7 @@ export function MacroChartPanel({
     return () => ro.disconnect();
   }, [refreshGraphics, opt]);
 
-  if (isCpiMomMatrix || isCotReport) {
+  if (isCpiMomMatrix || isCnCpiMomMatrix || isCotReport) {
     return (
       <div
         className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${className ?? ""}`}
@@ -531,7 +534,13 @@ export function MacroChartPanel({
         }
       >
         <div className="min-h-0 flex-1 overflow-auto px-1 py-1">
-          {isCotReport ? <CotReportTable /> : <CpiMomMatrixTable />}
+          {isCotReport ? (
+            <CotReportTable />
+          ) : isCnCpiMomMatrix ? (
+            <CnCpiMomMatrixTable />
+          ) : (
+            <CpiMomMatrixTable />
+          )}
         </div>
       </div>
     );

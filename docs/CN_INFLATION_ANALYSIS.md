@@ -28,6 +28,7 @@
 |------|---------|------|------|
 | ① | `builtin-cn-inflation-overview` | 通胀诊断 · 总览 | 先判断冲击来源与结构粘性 |
 | ② | `builtin-cn-inflation-pass-through` | 通胀传导 · 上游与景气价格 | 再判断上游与景气价格是否同向 |
+| ③ | `builtin-cn-inflation-subitems` | CPI 分项 · 环比矩阵 | 分项官方环比横截面（未季调） |
 
 ### 模板 ①：通胀诊断 · 总览
 
@@ -47,7 +48,13 @@
 | 3 | 能源上游 | `mds:nbs_cn_ppi_oil_gas_mining_yoy`、`mds:nbs_cn_ppi_power_heat_yoy` | 折线 |
 | 4 | 非制造端价格 | `mds:nbs_cn_non_mfg_input_prices`、`mds:nbs_cn_non_mfg_sales_prices` | 折线（水平，50 荣枯） |
 
-两模板 mds key 零重复：① 看炼化与交通通信，② 看开采与电力热力。
+①② 的 mds key 零重复：① 看炼化与交通通信，② 看开采与电力热力。③ 为自取数表格（`selectedKeys` 为空），行集见 `cnCpiMomMatrixCatalog.ts`，直接读官方 `*_mom` / `*_yoy`，不由「上年同月=100」指数推算环比。
+
+### 模板 ③：CPI 分项 · 环比矩阵
+
+| 图 | 标题 | 内容 |
+|----|------|------|
+| 1 | 中国 CPI 分项环比 | 总项 → 八大类 → 非食品/消费品/服务 → 核心；列=近月环比 + 结束月同比。无权重列。 |
 
 ## 4. 口径与决策树
 

@@ -83,12 +83,18 @@ export type MacroChartSlotMode =
   | "boxplot"
   | "radar"
   | "cpiMomMatrix"
+  | "cnCpiMomMatrix"
   | "cotReport"
   | "usFiscal";
 
 /** 自带数据源的表格槽位（CPI 环比表 / 期货持仓表）：不需要拖入指标 */
 export function isSelfFetchingSlotMode(mode: MacroChartSlotMode | undefined): boolean {
-  return mode === "cpiMomMatrix" || mode === "cotReport" || mode === "usFiscal";
+  return (
+    mode === "cpiMomMatrix" ||
+    mode === "cnCpiMomMatrix" ||
+    mode === "cotReport" ||
+    mode === "usFiscal"
+  );
 }
 
 export const DEFAULT_SEASONAL_YEAR_COUNT = 5;
