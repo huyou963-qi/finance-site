@@ -7,7 +7,14 @@ FINANCE_SITE_LOG_PATH=/opt/finance-site/logs
 # 宏观数据主调度器。独立 cron 检出由 deploy 的 sync-cron-checkout.sh 更新，
 # 避免发布时替换 /opt/finance-site 的 node_modules / 源码与正在运行的采集任务冲突。
 # flock 防止慢源导致重入；日志写回主部署目录，复用 finance-site-data.logrotate。
-*/5 * * * * root cd "$FINANCE_SITE_DATA_PATH" && mkdir -p "$FINANCE_SITE_LOG_PATH" && flock -n /tmp/finance-data-worker.lock npm run data:worker >> "$FINANCE_SITE_LOG_PATH/data-worker.log" 2>&1
+#
+# SAFE 发布包成员上千、单轮可超数小时；与普通宏观拆成两把锁并行，避免
+# finance-data-worker.lock 被 SAFE 占满后跳过 NBS/MOF/PBC 等到期任务。
+*/5 * * * * root cd "$FINANCE_SITE_DATA_PATH" && mkdir -p "$FINANCE_SITE_LOG_PATH" && flock -n /tmp/finance-data-worker.lock npm run data:worker:macro >> "$FINANCE_SITE_LOG_PATH/data-worker.log" 2>&1 # pragma: allowlist secret
+2-59/5 * * * * root cd "$FINANCE_SITE_DATA_PATH" && mkdir -p "$FINANCE_SITE_LOG_PATH" && flock -n /tmp/finance-data-worker-safe.lock npm run data:worker:safe >> "$FINANCE_SITE_LOG_PATH/data-worker-safe.log" 2>&1 # pragma: allowlist secret
+
+# 大陆代理探活（香港机）；失败可经 DATA_LAG_SLACK_WEBHOOK_URL 告警。
+17 * * * * root cd "$FINANCE_SITE_DATA_PATH" && mkdir -p "$FINANCE_SITE_LOG_PATH" && flock -n /tmp/finance-china-proxy-check.lock npm run data:check-china-proxy >> "$FINANCE_SITE_LOG_PATH/china-official-proxy.log" 2>&1 # pragma: allowlist secret
 
 # 发布日历只负责刷新 nextRunAt；错开 worker 的整 5 分钟触发点，减少锁与数据库争用。
-2 * * * * root cd "$FINANCE_SITE_DATA_PATH" && mkdir -p "$FINANCE_SITE_LOG_PATH" && flock -n /tmp/finance-sync-calendar.lock npm run data:sync-calendar >> "$FINANCE_SITE_LOG_PATH/sync-calendar.log" 2>&1
+2 * * * * root cd "$FINANCE_SITE_DATA_PATH" && mkdir -p "$FINANCE_SITE_LOG_PATH" && flock -n /tmp/finance-sync-calendar.lock npm run data:sync-calendar >> "$FINANCE_SITE_LOG_PATH/sync-calendar.log" 2>&1 # pragma: allowlist secret
