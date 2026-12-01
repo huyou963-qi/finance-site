@@ -94,6 +94,8 @@ import {
   BUILTIN_CN_INFLATION_SUBITEMS_TEMPLATE,
   BUILTIN_CN_CONSUMPTION_SPENDING_TEMPLATE,
   BUILTIN_CN_CONSUMPTION_CAPACITY_TEMPLATE,
+  BUILTIN_CN_HOUSING_ACTIVITY_TEMPLATE,
+  BUILTIN_CN_HOUSING_PRICE_FINANCE_TEMPLATE,
   BUILTIN_GOLD_ANALYSIS_TEMPLATE,
   BUILTIN_COT_REPORT_TEMPLATE,
   BUILTIN_JAPAN_OVERVIEW_TEMPLATE,
@@ -155,6 +157,7 @@ import { CN_ECONOMY_OVERVIEW_VIRTUAL_KEY_LABELS } from "@/lib/data/cnEconomyOver
 import { CN_BALANCE_OF_PAYMENTS_VIRTUAL_KEY_LABELS } from "@/lib/data/cnBalanceOfPaymentsAnalysisLayout";
 import { CN_INFLATION_VIRTUAL_KEY_LABELS } from "@/lib/data/cnInflationAnalysisLayout";
 import { CN_CONSUMPTION_VIRTUAL_KEY_LABELS } from "@/lib/data/cnConsumptionAnalysisLayout";
+import { CN_HOUSING_VIRTUAL_KEY_LABELS } from "@/lib/data/cnHousingAnalysisLayout";
 import { createMacroTemplateFolder, foldersForScope } from "@/lib/macroTemplateFolders";
 import type { MacroSlotAssignment } from "@/lib/macroPartition";
 import type {
@@ -1280,6 +1283,8 @@ export function MacroSection() {
       BUILTIN_CN_INFLATION_SUBITEMS_TEMPLATE,
       BUILTIN_CN_CONSUMPTION_SPENDING_TEMPLATE,
       BUILTIN_CN_CONSUMPTION_CAPACITY_TEMPLATE,
+      BUILTIN_CN_HOUSING_ACTIVITY_TEMPLATE,
+      BUILTIN_CN_HOUSING_PRICE_FINANCE_TEMPLATE,
     ];
     const hidden = new Set(hiddenBuiltinTemplateIds);
     const hardcoded = base
@@ -1335,6 +1340,8 @@ export function MacroSection() {
       BUILTIN_CN_INFLATION_SUBITEMS_TEMPLATE,
       BUILTIN_CN_CONSUMPTION_SPENDING_TEMPLATE,
       BUILTIN_CN_CONSUMPTION_CAPACITY_TEMPLATE,
+      BUILTIN_CN_HOUSING_ACTIVITY_TEMPLATE,
+      BUILTIN_CN_HOUSING_PRICE_FINANCE_TEMPLATE,
     ];
     return base
       .filter((tpl) => hidden.has(tpl.id))
@@ -1433,6 +1440,7 @@ export function MacroSection() {
       ...CN_BALANCE_OF_PAYMENTS_VIRTUAL_KEY_LABELS,
       ...CN_INFLATION_VIRTUAL_KEY_LABELS,
       ...CN_CONSUMPTION_VIRTUAL_KEY_LABELS,
+      ...CN_HOUSING_VIRTUAL_KEY_LABELS,
     ]);
     for (const [k, v] of catalogLabelByKey) {
       if (!m.has(k)) m.set(k, v);

@@ -152,6 +152,12 @@ import {
   BUILTIN_CN_CONSUMPTION_TEMPLATE_IDS,
   BUILTIN_CN_CONSUMPTION_TEMPLATES,
 } from "@/lib/data/cnConsumptionAnalysisLayout";
+import {
+  BUILTIN_CN_HOUSING_ACTIVITY_TEMPLATE,
+  BUILTIN_CN_HOUSING_PRICE_FINANCE_TEMPLATE,
+  BUILTIN_CN_HOUSING_TEMPLATE_IDS,
+  BUILTIN_CN_HOUSING_TEMPLATES,
+} from "@/lib/data/cnHousingAnalysisLayout";
 
 export {
   BUILTIN_US_CPI_DRIVERS_TEMPLATE,
@@ -210,6 +216,9 @@ export {
   BUILTIN_CN_CONSUMPTION_SPENDING_TEMPLATE,
   BUILTIN_CN_CONSUMPTION_CAPACITY_TEMPLATE,
   BUILTIN_CN_CONSUMPTION_TEMPLATES,
+  BUILTIN_CN_HOUSING_ACTIVITY_TEMPLATE,
+  BUILTIN_CN_HOUSING_PRICE_FINANCE_TEMPLATE,
+  BUILTIN_CN_HOUSING_TEMPLATES,
 };
 
 export type MacroChartTemplate = {
@@ -455,6 +464,11 @@ export const DEFAULT_BUILTIN_TEMPLATE_FOLDERS: MacroTemplateFolder[] = [
     name: "中国消费专题",
     scope: "builtin",
   },
+  {
+    id: "folder-builtin-cn-housing",
+    name: "中国住房与地产",
+    scope: "builtin",
+  },
 ];
 
 export const DEFAULT_BUILTIN_TEMPLATE_FOLDER_IDS: Record<string, string | null> = {
@@ -495,6 +509,8 @@ export const DEFAULT_BUILTIN_TEMPLATE_FOLDER_IDS: Record<string, string | null> 
   "builtin-cn-inflation-subitems": "folder-builtin-cn-inflation",
   "builtin-cn-consumption-spending": "folder-builtin-cn-consumption",
   "builtin-cn-consumption-capacity": "folder-builtin-cn-consumption",
+  "builtin-cn-housing-activity": "folder-builtin-cn-housing",
+  "builtin-cn-housing-price-finance": "folder-builtin-cn-housing",
 };
 
 const DEBT_SELECTED_KEYS: string[] = [
@@ -917,6 +933,7 @@ export const HARDCODED_BUILTIN_TEMPLATE_IDS = new Set([
   ...BUILTIN_CN_BALANCE_OF_PAYMENTS_TEMPLATE_IDS,
   ...BUILTIN_CN_INFLATION_TEMPLATE_IDS,
   ...BUILTIN_CN_CONSUMPTION_TEMPLATE_IDS,
+  ...BUILTIN_CN_HOUSING_TEMPLATE_IDS,
 ]);
 
 export function resolveBuiltinTemplate(

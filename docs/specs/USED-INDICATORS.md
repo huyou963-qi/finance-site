@@ -6,7 +6,7 @@
 > 再生成基线（FRED 部分）：
 > `grep -o 'fredId: "[A-Z0-9_]*"' src/lib/data/*AnalysisLayout.ts | sort -u`
 
-生成日期：2026-07-04（基于当前 main 分支）；2026-07-04 追加「美国货币政策与金融条件」域 15 条；2026-08-10 追加「中国财政」「中国金融条件与流动性」和「中国宏观经济 Overview」域；2026-08-11 追加「中国国际收支」域；2026-08-12 追加「美国国际收支」域（Agent E 验收）；2026-12-01 追加「中国通胀专题」域 18 条
+生成日期：2026-07-04（基于当前 main 分支）；2026-07-04 追加「美国货币政策与金融条件」域 15 条；2026-08-10 追加「中国财政」「中国金融条件与流动性」和「中国宏观经济 Overview」域；2026-08-11 追加「中国国际收支」域；2026-08-12 追加「美国国际收支」域（Agent E 验收）；2026-12-01 追加「中国通胀专题」域 18 条；2026-12-01 追加「中国住房与地产」域 12 条
 
 ## 美国
 
@@ -206,6 +206,21 @@
 | `nbs_cn_realestate_2175047f5c92028793` | 个人按揭贷款同比增长 | 国家统计局 | 中国消费 ②-4 |
 
 引用但不占用：`nbs_cn_retail_h_yoy`（中国经济 Overview ①-4）。V2 缺口（未占用）：居民可支配收入、城镇调查失业率、消费者信心、网上零售。
+
+### 中国住房与地产（2026-12-01，模板落地）
+
+| instrument code / key | 显示名 | 来源 | 占用模板 |
+|-----------------------|--------|------|----------|
+| `nbs_cn_realestate_4dc0aeb5a790ea08ca` / `nbs_cn_realestate_a1ba414f7791c26d94` | 住宅新开工/施工面积同比 | 国家统计局 | 中国住房 ①-1 |
+| `nbs_cn_realestate_a4edc57797d2680480` / `nbs_cn_realestate_9264d2cceb3056ef45` | 住宅销售面积/销售额同比 | 国家统计局 | 中国住房 ①-2 |
+| `nbs_cn_realestate_6058afa5cc3612a07b` | 住宅待售面积同比 | 国家统计局 | 中国住房 ①-3 |
+| `nbs_cn_realestate_7f419caf6f9beaef30` | 住宅竣工面积同比 | 国家统计局 | 中国住房 ①-4 |
+| `nbs_cn_realestate_b576ba2d58e8f37874` / `nbs_cn_realestate_c910eedcf7b84bd059` | 北京新建/二手同比指数 | 国家统计局 | 中国住房 ②-1 |
+| `nbs_cn_realestate_04e78911a849a3da50` / `nbs_cn_realestate_a45630c8784d41ee0f` | 定金及预收款/国内贷款同比 | 国家统计局 | 中国住房 ②-2 |
+| `nbs_cn_realestate_b7733224dd5419125b` | 本年到位资金同比 | 国家统计局 | 中国住房 ②-3 |
+| `nbs_cn_realestate_eb2e9f0a2dee8affeb` | 自筹资金同比 | 国家统计局 | 中国住房 ②-4 |
+
+引用但不占用：`nbs_cn_realestate_4035448cce98117aa2`（Overview 开发投资）、`nbs_cn_realestate_c90d590dd6f930c528` / `nbs_cn_realestate_2175047f5c92028793` / `pbc_cn_household_medium_long_loan_cumulative`（中国消费）、`pbc_cn_lpr_*`（金融条件）。
 
 ### 中国通胀专题（2026-12-01，模板落地）
 
