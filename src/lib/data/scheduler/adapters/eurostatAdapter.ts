@@ -94,6 +94,7 @@ export async function fetchEurostatIncremental(
   const url = `${EUROSTAT_API_BASE}/${series.dataset}?${params.toString()}`;
   const response = await fetch(url, {
     headers: { Accept: "application/json", "User-Agent": "finance-site/1.0 Eurostat macro scheduler" },
+    signal: AbortSignal.timeout(30_000),
   });
   if (!response.ok) throw new Error(`Eurostat HTTP ${response.status}: ${url}`);
   return parseEurostatJsonStat((await response.json()) as JsonStatResponse);

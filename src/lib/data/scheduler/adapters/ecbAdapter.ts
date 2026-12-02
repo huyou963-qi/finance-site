@@ -67,6 +67,7 @@ export async function fetchEcbIncremental(
   const url = `${ECB_API_BASE}/${series.flow}/${series.seriesKey}?${params.toString()}`;
   const response = await fetch(url, {
     headers: { Accept: "text/csv", "User-Agent": "finance-site/1.0 ECB macro scheduler" },
+    signal: AbortSignal.timeout(30_000),
   });
   if (!response.ok) throw new Error(`ECB HTTP ${response.status}: ${url}`);
   return parseEcbCsv(await response.text());

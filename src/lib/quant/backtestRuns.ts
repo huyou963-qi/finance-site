@@ -18,6 +18,10 @@ import {
 } from "@/lib/quant/backtest";
 import { validateScreenerConfig, type ScreenerConfig } from "@/lib/quant/screener";
 import { executeBacktest, type BacktestProgress } from "@/lib/quant/backtestData";
+import {
+  getQuantRunCoordinator,
+  ORPHAN_RUN_ERROR_MESSAGE,
+} from "@/lib/quant/runExecutionGuard";
 
 const NAV_INSERT_CHUNK = 1000;
 const POSITION_INSERT_CHUNK = 1000;
@@ -193,11 +197,47 @@ export async function executeRun(
   }
 }
 
-/** 进程内 fire-and-forget 执行（API 用）：失败已落库，吞掉异常防 unhandledRejection。 */
-export function executeRunInBackground(runId: string): void {
-  void executeRun(runId).catch(() => {
-    /* 失败已写入 status=failed；此处仅防未处理拒绝 */
+function ensureBacktestShutdownFlusher(): void {
+  getQuantRunCoordinator().registerShutdownFlusher("backtest", async (activeIds) => {
+    await prisma.backtestRun.updateMany({
+      where: { id: { in: activeIds }, status: "running" },
+      data: {
+        status: "failed",
+        error: ORPHAN_RUN_ERROR_MESSAGE,
+        finishedAt: new Date(),
+      },
+    });
   });
+}
+
+/** 节流回收本进程未持有且超时未结束的孤儿 running 回测任务。 */
+export async function reapOrphanedBacktestRuns(): Promise<number> {
+  return getQuantRunCoordinator().maybeReapStale("backtest", async (cutoff, activeIds) => {
+    const res = await prisma.backtestRun.updateMany({
+      where: {
+        status: "running",
+        createdAt: { lt: cutoff },
+        ...(activeIds.length > 0 ? { id: { notIn: activeIds } } : {}),
+      },
+      data: {
+        status: "failed",
+        error: ORPHAN_RUN_ERROR_MESSAGE,
+        finishedAt: new Date(),
+      },
+    });
+    return res.count;
+  });
+}
+
+/** 进程内有界并发异步执行（API 用）：受并发上限排队控制，失败已落库。 */
+export function executeRunInBackground(runId: string): void {
+  ensureBacktestShutdownFlusher();
+  void reapOrphanedBacktestRuns();
+  void getQuantRunCoordinator().enqueue("backtest", runId, () =>
+    executeRun(runId).catch(() => {
+      /* 失败已写入 status=failed；此处仅防未处理拒绝 */
+    }),
+  );
 }
 
 // ────────────────────────────────────────────────────────── 读取 / 序列化
@@ -223,6 +263,9 @@ export type RunListItem = {
 
 /** run 列表（元信息 + 关键 metrics，不含逐日 NAV）。userId=null → 全部（CLI/管理）。 */
 export async function listRuns(userId: string | null, page?: { completedOnly: boolean; offset: number; limit: number }): Promise<RunListItem[]> {
+  if (!page?.completedOnly) {
+    await reapOrphanedBacktestRuns();
+  }
   const runs = await prisma.backtestRun.findMany({
     where: { ...(userId ? { userId } : {}), ...(page?.completedOnly ? { status: "done" } : {}) },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],

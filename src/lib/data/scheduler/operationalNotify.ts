@@ -67,6 +67,7 @@ export async function sendOperationalAlerts(options: {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(15_000),
       });
       webhookSent = response.ok;
       if (!response.ok) errors.push(`webhook: HTTP ${response.status}`);

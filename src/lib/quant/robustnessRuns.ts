@@ -21,6 +21,10 @@ import {
   type RobustnessProgress,
   type RobustnessSpec,
 } from "@/lib/quant/robustnessData";
+import {
+  getQuantRunCoordinator,
+  ORPHAN_RUN_ERROR_MESSAGE,
+} from "@/lib/quant/runExecutionGuard";
 
 export type RunStatus = "queued" | "running" | "done" | "failed";
 
@@ -169,11 +173,47 @@ export async function executeRun(
   }
 }
 
-/** 进程内 fire-and-forget 执行（API 用）：失败已落库，吞异常防 unhandledRejection。 */
-export function executeRunInBackground(runId: string): void {
-  void executeRun(runId).catch(() => {
-    /* 失败已写入 status=failed */
+function ensureRobustnessShutdownFlusher(): void {
+  getQuantRunCoordinator().registerShutdownFlusher("robustness", async (activeIds) => {
+    await prisma.robustnessRun.updateMany({
+      where: { id: { in: activeIds }, status: "running" },
+      data: {
+        status: "failed",
+        error: ORPHAN_RUN_ERROR_MESSAGE,
+        finishedAt: new Date(),
+      },
+    });
   });
+}
+
+/** 节流回收本进程未持有且超时未结束的孤儿 running 稳健性任务。 */
+export async function reapOrphanedRobustnessRuns(): Promise<number> {
+  return getQuantRunCoordinator().maybeReapStale("robustness", async (cutoff, activeIds) => {
+    const res = await prisma.robustnessRun.updateMany({
+      where: {
+        status: "running",
+        createdAt: { lt: cutoff },
+        ...(activeIds.length > 0 ? { id: { notIn: activeIds } } : {}),
+      },
+      data: {
+        status: "failed",
+        error: ORPHAN_RUN_ERROR_MESSAGE,
+        finishedAt: new Date(),
+      },
+    });
+    return res.count;
+  });
+}
+
+/** 进程内有界并发异步执行（API 用）：受并发上限排队控制，失败已落库。 */
+export function executeRunInBackground(runId: string): void {
+  ensureRobustnessShutdownFlusher();
+  void reapOrphanedRobustnessRuns();
+  void getQuantRunCoordinator().enqueue("robustness", runId, () =>
+    executeRun(runId).catch(() => {
+      /* 失败已写入 status=failed */
+    }),
+  );
 }
 
 // ────────────────────────────────────────────────────────── 读取
@@ -191,6 +231,9 @@ export type RunListItem = {
 
 /** run 列表（元信息 + summary，不含完整 result）。userId=null → 全部（CLI/管理）。 */
 export async function listRuns(userId: string | null, page?: { completedOnly: boolean; offset: number; limit: number }): Promise<RunListItem[]> {
+  if (!page?.completedOnly) {
+    await reapOrphanedRobustnessRuns();
+  }
   const runs = await prisma.robustnessRun.findMany({
     where: { ...(userId ? { userId } : {}), ...(page?.completedOnly ? { status: "done" } : {}) },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
