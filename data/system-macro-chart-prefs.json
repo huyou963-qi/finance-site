@@ -80,6 +80,11 @@
       "id": "folder-builtin-us-oil-diesel",
       "name": "全球原油与成品油",
       "scope": "builtin"
+    },
+    {
+      "id": "folder-builtin-cn-inflation",
+      "name": "中国通胀专题",
+      "scope": "builtin"
     }
   ],
   "customBuiltinTemplates": [
@@ -243,12 +248,15 @@
     "builtin-us-housing-activity": "folder-builtin-us-housing",
     "builtin-us-monetary-overview": "folder-builtin-us-monetary",
     "builtin-cn-fiscal-expenditure": "folder-builtin-cn-fiscal",
+    "builtin-cn-inflation-overview": "folder-builtin-cn-inflation",
+    "builtin-cn-inflation-subitems": "folder-builtin-cn-inflation",
     "builtin-us-cycle-risk-signals": "folder-builtin-us-cycle-risk",
     "builtin-us-oil-diesel-monitor": "folder-builtin-us-oil-diesel",
     "builtin-debt-capacity-4country": null,
     "builtin-us-cycle-risk-momentum": "folder-builtin-us-cycle-risk",
     "builtin-us-monetary-conditions": "folder-builtin-us-monetary",
     "builtin-us-housing-price-finance": "folder-builtin-us-housing",
+    "builtin-cn-inflation-pass-through": "folder-builtin-cn-inflation",
     "builtin-cn-economy-overview-growth": "folder-builtin-cn-economy-overview",
     "builtin-cn-economy-overview-policy": "folder-builtin-cn-economy-overview",
     "builtin-us-external-dollar-balance": "folder-builtin-us-external-dollar",
@@ -5886,7 +5894,7 @@
         "mds:nbs_cn_retail_h_yoy",
         "mds:nbs_cn_fai_m_5129067b_7e570cf8"
       ],
-      "updatedAtIso": "2026-09-22T03:12:26.398Z",
+      "updatedAtIso": "2026-12-01T08:44:50.410Z",
       "displayConfig": {
         "lineWidth": 1.7,
         "lineSmooth": false,
@@ -5925,6 +5933,12 @@
         "mds:nbs_cn_gdp_q_final_consumption_contribution": 1,
         "mds:nbs_cn_gdp_q_headline_nominal::overview-yoy": 0,
         "mds:nbs_cn_gdp_q_headline_nominal::overview-level": null
+      },
+      "chartIntroNotes": {
+        "0": "实际 GDP 同比看量，名义 GDP 同比看现价收入，隐含平减指数按名义值/不变价值后做同季同比。实际强而名义与平减指数弱属于量强价弱，不能用名义增速减实际增速冒充精确平减指数。",
+        "1": "最终消费、资本形成和净出口贡献率解释当季 GDP 增长来源；贡献率不是 GDP 占比，负贡献必须保留。",
+        "2": "制造业与非制造业新订单共同回升并站上 50 才是更广泛的领先需求改善；扩散指数不是订单金额或增速。",
+        "3": "工业和社零为当月同比，固投为年内累计同比，只比较方向和拐点。三者共同改善更接近供需共振，工业强而社零/固投弱提示供给强于内需。"
       },
       "seriesVisualMap": {
         "mds:nbs_cn_retail_h_yoy": {
@@ -5974,7 +5988,7 @@
         "mds:nbs_cn_gdp_q_net_exports_contribution": {
           "axis": "left",
           "color": "#6ccad1",
-          "chartType": "bar",
+          "chartType": "stackBar",
           "showEndLabel": true
         },
         "mds:nbs_cn_gdp_q_headline_real::overview-level": {
@@ -5986,13 +6000,13 @@
         "mds:nbs_cn_gdp_q_capital_formation_contribution": {
           "axis": "left",
           "color": "#5f76b8",
-          "chartType": "bar",
+          "chartType": "stackBar",
           "showEndLabel": true
         },
         "mds:nbs_cn_gdp_q_final_consumption_contribution": {
           "axis": "left",
           "color": "#ef6461",
-          "chartType": "bar",
+          "chartType": "stackBar",
           "showEndLabel": true
         },
         "mds:nbs_cn_gdp_q_headline_nominal::overview-yoy": {
