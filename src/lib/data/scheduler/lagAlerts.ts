@@ -140,6 +140,7 @@ async function postGenericWebhook(
         count: alerts.length,
         alerts: alerts.slice(0, 50),
       }),
+      signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
       return { sent: false, error: `HTTP ${res.status}` };

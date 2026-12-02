@@ -5,6 +5,7 @@ import {
   pruneAllBoundedCaches,
 } from "@/lib/observability/boundedCache";
 import { createLogger, requestContextFromNextRequest, runWithRequestContext } from "@/lib/observability/logger";
+import { getQuantRunCoordinatorStats } from "@/lib/quant/runExecutionGuard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -62,6 +63,7 @@ function buildRuntimeSnapshot() {
       totalMb: toMb(summary.totalBytes),
       hitRate: totalLookups > 0 ? Number((summary.totalHits / totalLookups).toFixed(4)) : null,
     },
+    quantRuns: getQuantRunCoordinatorStats(),
     caches,
   };
 }

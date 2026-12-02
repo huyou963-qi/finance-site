@@ -42,6 +42,7 @@ export async function postSlackPayload(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) return { sent: false, error: `HTTP ${res.status}` };
     return { sent: true };

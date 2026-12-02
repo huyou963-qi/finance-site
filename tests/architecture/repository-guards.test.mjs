@@ -196,3 +196,35 @@ test("retired IBKR config remnants stay removed and mysql2 stays out of runtime 
     "mysql2 is only used by historical migration scripts and must stay in devDependencies",
   );
 });
+
+test("middleware applies baseline security headers and centralized Cookie CSRF protection", () => {
+  const mw = source(resolve(root, "src", "middleware.ts"));
+  assert.match(mw, /\bapplyBaselineSecurityHeaders\s*\(/);
+  assert.match(mw, /\bshouldEnforceCookieCsrf\s*\(/);
+  assert.match(mw, /\brequireSameOrigin\s*\(/);
+});
+
+test("scheduler and alert modules never invoke fetch() without an explicit timeout or AbortSignal", () => {
+  const schedulerFiles = walk(resolve(root, "src", "lib", "data", "scheduler")).filter(
+    (file) => !file.includes(".test.") && !file.includes(".spec."),
+  );
+  const offenders = [];
+  for (const file of schedulerFiles) {
+    const code = source(file);
+    if (/\bfetch\s*\(/.test(code) && !/AbortSignal|AbortController|timeout/i.test(code)) {
+      offenders.push(rel(file));
+    }
+  }
+  assert.deepEqual(offenders, [], `Scheduler fetch without timeout: ${offenders.join(", ")}`);
+});
+
+test("public email-sending auth endpoints enforce same-origin and IP rate limiting", () => {
+  for (const route of [
+    "src/app/api/auth/register/route.ts",
+    "src/app/api/auth/recovery/request/route.ts",
+  ]) {
+    const code = source(resolve(root, route));
+    assert.match(code, /\brequireSameOrigin\s*\(/, `${route} must call requireSameOrigin`);
+    assert.match(code, /\ballowRateLimit\s*\(/, `${route} must call allowRateLimit`);
+  }
+});

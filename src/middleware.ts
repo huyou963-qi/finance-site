@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { REQUEST_ID_HEADER, newRequestId, readRequestId } from "@/lib/observability/requestId";
+import { requireSameOrigin, SameOriginError } from "@/lib/http/sameOrigin";
+import {
+  applyBaselineSecurityHeaders,
+  shouldEnforceCookieCsrf,
+} from "@/lib/http/securityPolicy";
 import {
   LOCALE_COOKIE,
   LOCALE_HEADER,
@@ -53,6 +58,23 @@ export function middleware(req: NextRequest) {
   }
 
   const requestId = readRequestId(req) ?? newRequestId();
+
+  // 带会话 Cookie 的 /api/** 写请求统一做同源校验，防止任何路由遗漏 CSRF 防线
+  if (shouldEnforceCookieCsrf(req, pathname)) {
+    try {
+      requireSameOrigin(req);
+    } catch (error) {
+      const message = error instanceof SameOriginError ? error.message : "请从本站页面操作";
+      const code = error instanceof SameOriginError ? error.code : "INVALID_ORIGIN";
+      const denied = NextResponse.json(
+        { error: message, code },
+        { status: 403, headers: { "Cache-Control": "no-store", [REQUEST_ID_HEADER]: requestId } },
+      );
+      applyBaselineSecurityHeaders(denied.headers);
+      return denied;
+    }
+  }
+
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set(REQUEST_ID_HEADER, requestId);
   requestHeaders.set(LOCALE_HEADER, locale);
@@ -74,6 +96,7 @@ export function middleware(req: NextRequest) {
     res = NextResponse.next({ request: { headers: requestHeaders } });
   }
   res.headers.set(REQUEST_ID_HEADER, requestId);
+  applyBaselineSecurityHeaders(res.headers);
 
   // 游客首次访问打点：7 天免费体验从此刻起算（已有合法 cookie 不覆盖）
   if (isPage && (req.method === "GET" || req.method === "HEAD")) {

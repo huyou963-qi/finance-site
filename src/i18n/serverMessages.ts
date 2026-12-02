@@ -17,6 +17,7 @@ export const SERVER_MESSAGES_EN: Readonly<Record<string, string>> = {
   重置失败: "Couldn't reset password",
   请从本站页面操作: "Please do this from a page on this site",
   跨站来源白名单配置无效: "Invalid cross-site origin configuration",
+  "请求过于频繁，请稍后再试": "Too many requests. Please try again later",
 
   // 注册与资料校验（src/lib/auth.ts）
   "首次创建管理员前须配置至少 12 位 ADMIN_PASSWORD":

@@ -4,12 +4,24 @@ import { localizeServerMessage, requestLocale } from "@/i18n/serverMessages";
 import { registrationPhoneRequired } from "@/lib/auth/phonePolicy";
 import { requestRegistrationVerification } from "@/lib/auth";
 import { buildVerifyUrl, sendRegisterVerifyEmail } from "@/lib/mail";
+import { allowRateLimit } from "@/lib/errorReports/rateLimit";
+import { extractClientIp } from "@/lib/http/securityPolicy";
 import { requireSameOrigin, sameOriginErrorResponse } from "@/lib/http/sameOrigin";
+
+const REGISTER_RATE_LIMIT_MAX = 10;
+const REGISTER_RATE_LIMIT_WINDOW_MS = 10 * 60_000;
 
 export async function POST(req: NextRequest) {
   const t = (message: string) => localizeServerMessage(message, requestLocale(req));
   try {
     requireSameOrigin(req);
+    const ip = extractClientIp(req);
+    if (!allowRateLimit(`auth:register:${ip}`, REGISTER_RATE_LIMIT_MAX, REGISTER_RATE_LIMIT_WINDOW_MS)) {
+      return NextResponse.json(
+        { error: t("请求过于频繁，请稍后再试") },
+        { status: 429, headers: { "Retry-After": String(REGISTER_RATE_LIMIT_WINDOW_MS / 1000) } },
+      );
+    }
     const body = (await req.json()) as {
       username?: string;
       password?: string;

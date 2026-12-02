@@ -37,20 +37,28 @@ export function isChinaOfficialUrl(input: string | URL): boolean {
   return CHINA_OFFICIAL_HOSTS.has(hostname) || hostname.endsWith(".stats.gov.cn") || hostname.endsWith(".pbc.gov.cn") || hostname.endsWith(".safe.gov.cn") || hostname.endsWith(".mofcom.gov.cn") || hostname.endsWith(".nfra.gov.cn");
 }
 
+const DEFAULT_OFFICIAL_FETCH_TIMEOUT_MS = 30_000;
+
+function withDefaultTimeout(init?: RequestInit): RequestInit {
+  if (init?.signal) return init;
+  return { ...init, signal: AbortSignal.timeout(DEFAULT_OFFICIAL_FETCH_TIMEOUT_MS) };
+}
+
 /**
  * 只让已列入白名单的中国官方统计网站请求经过大陆 HTTP CONNECT 代理。
  * 未配置时严格保持原有直连行为；FRED、GitHub、网站流量不会受影响。
  */
 export async function fetchChinaOfficial(input: string | URL, init?: RequestInit): Promise<Response> {
+  const safeInit = withDefaultTimeout(init);
   const proxy = proxyUrl();
-  if (!proxy || !isChinaOfficialUrl(input)) return fetch(input, init);
+  if (!proxy || !isChinaOfficialUrl(input)) return fetch(input, safeInit);
   cachedAgent ??= new ProxyAgent(proxy);
   if (!proxyLogged) {
     console.info("[china-official-proxy] 已启用大陆代理，仅用于已配置的中国官方统计网站请求");
     proxyLogged = true;
   }
   try {
-    return await fetch(input, { ...init, dispatcher: cachedAgent } as RequestInit);
+    return await fetch(input, { ...safeInit, dispatcher: cachedAgent } as RequestInit);
   } catch (error) {
     const host = new URL(input).hostname;
     throw new Error(`中国官方代理请求失败 (${host})：${error instanceof Error ? error.message : String(error)}`);
@@ -67,11 +75,12 @@ export async function fetchGeoBlockedOfficialSource(
   input: string | URL,
   init?: RequestInit,
 ): Promise<Response> {
+  const safeInit = withDefaultTimeout(init);
   const proxy = proxyUrl();
-  if (!proxy) return fetch(input, init);
+  if (!proxy) return fetch(input, safeInit);
   cachedAgent ??= new ProxyAgent(proxy);
   try {
-    return await fetch(input, { ...init, dispatcher: cachedAgent } as RequestInit);
+    return await fetch(input, { ...safeInit, dispatcher: cachedAgent } as RequestInit);
   } catch (error) {
     const host = new URL(input).hostname;
     throw new Error(
