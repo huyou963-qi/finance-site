@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
         { status: ["P2002", "P2034"].includes(e.code) ? 409 : 503 },
       );
     }
-    const { message, status } = adminErrorResponse(e);
+    const { message, status } = adminErrorResponse(e, { fallbackStatus: 400 });
     return NextResponse.json(
       { error: message.includes("Prisma") ? "审核写入失败或版本冲突，请刷新重试" : message },
       { status: message.includes("冲突") ? 409 : status },

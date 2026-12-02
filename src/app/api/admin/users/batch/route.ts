@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyAdminCredentials } from "@/lib/auth";
-import { requireAdminPermission } from "@/lib/auth/requireAdmin";
+import { adminErrorResponse, requireAdminPermission } from "@/lib/auth/requireAdmin";
 import { commitBatch, previewBatch } from "@/lib/auth/adminBatch";
 
 export async function POST(req: NextRequest) {
@@ -12,7 +12,7 @@ export async function POST(req: NextRequest) {
     await verifyAdminCredentials(actor.id, body.adminPassword ?? "", body.adminTotpCode ?? "");
     return NextResponse.json(await commitBatch(actor, body, body.token ?? "", body.reason ?? ""));
   } catch (error) {
-    const message = error instanceof Error ? error.message : "操作失败";
-    return NextResponse.json({ error: message }, { status: message.includes("未登录") ? 401 : message.includes("权限") ? 403 : 400 });
+    const { message, status } = adminErrorResponse(error, { fallbackMessage: "操作失败", fallbackStatus: 400 });
+    return NextResponse.json({ error: message }, { status });
   }
 }

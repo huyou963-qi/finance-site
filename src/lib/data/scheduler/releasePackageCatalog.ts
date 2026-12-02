@@ -1,4 +1,6 @@
 import { CP_FRED_SERIES, CP_WEEKLY_PACKAGE, FINANCING_PROBE_HOURS } from "./usFinancing/catalog";
+import { US_GDP_EXPENDITURE_IDS } from "./usGdpExpenditureCatalog";
+import { H6_MONEY_IDS, H8_CORE_IDS } from "./usMoneyCreditCatalog";
 import type { DataGranularity } from "@prisma/client";
 import { BOJ_SERIES } from "./boj/catalog";
 import { JGB_SERIES } from "./japanMofJgb/catalog";
@@ -39,6 +41,7 @@ import { ECB_CORE_SERIES, ECB_KEY_RATE_PROBE_HOURS, EUROSTAT_CORE_SERIES, EUROST
 import { MANHEIM_MUVVI_CODE, MANHEIM_MUVVI_PACKAGE_ID } from "./manheimMuvvi/catalog";
 import { EIA_WPSR_PACKAGE_ID, EIA_WPSR_SERIES } from "./eiaWpsr/catalog";
 import { ZILLOW_ZORI_PROBE_HOURS } from "./zillowZori/catalog";
+import { FISCAL_NATIVE_TREASURY, FISCAL_HOLDER_FRED } from "./usFiscalFoundation/catalog";
 
 function ecRule(granularity: DataGranularity) {
   return defaultEconomicCalendarRule(granularity);
@@ -462,6 +465,7 @@ export const RELEASE_PACKAGE_CATALOG: readonly ReleasePackageDef[] = [
       // GDP 季报同时发布实际最终销售（FINSLC1）、贸易条件指数与 NIPA 表 1.1.6 的固定投资分项
       fredSeriesIds: [
         "GDP",
+        ...US_GDP_EXPENDITURE_IDS,
         "GDPC1",
         "A191RL1Q225SBEA",
         "FINSLC1",
@@ -849,7 +853,7 @@ export const RELEASE_PACKAGE_CATALOG: readonly ReleasePackageDef[] = [
       fredSeriesIds: ["CSUSHPINSA"],
     },
   }),
-  pkg("us.fed.m2", "美国 M2 货币供应", {
+  pkg("us.fed.m2", "美国 H.6 货币供应量与准备金", {
     granularity: "MONTHLY",
     sortOrder: 160,
     calendar: {
@@ -857,7 +861,7 @@ export const RELEASE_PACKAGE_CATALOG: readonly ReleasePackageDef[] = [
       keywords: ["m2 money supply"],
     },
     members: {
-      fredSeriesIds: ["M2SL"],
+      fredSeriesIds: H6_MONEY_IDS,
     },
   }),
 
@@ -1040,10 +1044,10 @@ export const RELEASE_PACKAGE_CATALOG: readonly ReleasePackageDef[] = [
   }),
   probePkg("us.frb.h8_bank_assets", "美国 H.8 商业银行资产负债", {
     labelEn: "H.8 Assets and Liabilities of Commercial Banks in the United States",
-    granularity: "MONTHLY",
-    intervalHours: 72,
+    granularity: "WEEKLY",
+    intervalHours: 24,
     sortOrder: 208,
-    members: { fredSeriesIds: ["BUSLOANS"] },
+    members: { fredSeriesIds: ["BUSLOANS", ...H8_CORE_IDS] },
   }),
   probePkg("us.freddiemac.pmms", "Freddie Mac 抵押利率（PMMS）", {
     labelEn: "Primary Mortgage Market Survey",
@@ -1062,10 +1066,11 @@ export const RELEASE_PACKAGE_CATALOG: readonly ReleasePackageDef[] = [
   probePkg("us.treasury.mts", "美国财政部 MTS 月报", {
     labelEn: "Monthly Treasury Statement",
     granularity: "MONTHLY",
-    intervalHours: 72,
+    intervalHours: 24,
     sortOrder: 214,
     members: {
       instrumentCodes: [
+        ...FISCAL_NATIVE_TREASURY.filter(r => r.packageId === "us.treasury.mts").map(r => r.code),
         "treasury_mts_m01_receipts",
         "treasury_mts_m01_outlays",
         "treasury_mts_m01_deficit",
@@ -1095,7 +1100,7 @@ export const RELEASE_PACKAGE_CATALOG: readonly ReleasePackageDef[] = [
     intervalHours: 24,
     sortOrder: 215,
     members: {
-      instrumentCodes: ["treasury_dts_tga_balance", "treasury_dts_daily_net_cash"],
+      instrumentCodes: FISCAL_NATIVE_TREASURY.filter(r => r.packageId === "us.treasury.dts").map(r => r.code),
     },
   }),
   probePkg("us.treasury.debt", "美国公共债务（Debt to the Penny）", {
@@ -1119,7 +1124,23 @@ export const RELEASE_PACKAGE_CATALOG: readonly ReleasePackageDef[] = [
     granularity: "QUARTERLY",
     intervalHours: 168,
     sortOrder: 217,
-    members: { fredSeriesIds: ["GFDEBTN", "FYGFDPUN", "GFDEGDQ188S"] },
+    members: { fredSeriesIds: ["GFDEBTN", "FYGFDPUN", "GFDEGDQ188S", "FYGFGDQ188S"] },
+  }),
+  probePkg("us.treasury.holders", "美国国债持有人（Treasury Bulletin）", {
+    agencyId: "us-treasury", granularity: "QUARTERLY", intervalHours: 168, sortOrder: 219,
+    members: { fredSeriesIds: FISCAL_HOLDER_FRED.map(r => r.fredId) },
+  }),
+  probePkg("us.treasury.mspd", "美国月度公共债务及逐券明细", {
+    agencyId: "us-treasury", granularity: "MONTHLY", intervalHours: 24, sortOrder: 219,
+    members: { instrumentCodes: [...FISCAL_NATIVE_TREASURY.filter(r => r.packageId === "us.treasury.mspd").map(r => r.code), "treasury_raw_mspd"] },
+  }),
+  probePkg("us.treasury.interest_rates", "美国存量国债平均利率", {
+    agencyId: "us-treasury", granularity: "MONTHLY", intervalHours: 24, sortOrder: 219,
+    members: { instrumentCodes: FISCAL_NATIVE_TREASURY.filter(r => r.packageId === "us.treasury.interest_rates").map(r => r.code) },
+  }),
+  probePkg("us.treasury.auctions", "美国国债官方拍卖记录", {
+    agencyId: "us-treasury", granularity: "DAILY", intervalHours: 6, sortOrder: 219,
+    members: { instrumentCodes: ["treasury_raw_auctions"] },
   }),
   probePkg("us.omb.fiscal_ratios", "美国 OMB 财政/GDP 比率", {
     labelEn: "Debt to Gross Domestic Product Ratios",
@@ -1133,8 +1154,6 @@ export const RELEASE_PACKAGE_CATALOG: readonly ReleasePackageDef[] = [
         "GFDGDPA188S",
         "FYFRGDA188S",
         "FYONGDA188S",
-        "FYGFGDQ188S",
-        "GFDEGDQ188S",
       ],
     },
   }),
@@ -1149,7 +1168,7 @@ export const RELEASE_PACKAGE_CATALOG: readonly ReleasePackageDef[] = [
     },
     // 消费域追加：实际 PCE 耐用品/服务 + 储蓄率（同 BEA 月报）
     members: {
-      fredSeriesIds: ["W875RX1", "DSPIC96", "PCEDGC96", "PCESC96", "PSAVERT"],
+      fredSeriesIds: ["W875RX1", "DSPIC96", "PCEC96", "PCEDGC96", "PCESC96", "PSAVERT", "PCE", "PCEDG", "PCEND", "PCES"],
     },
   }),
   probePkg("us.frb.g19_consumer_credit", "美国 G.19 消费信贷", {
@@ -1164,7 +1183,17 @@ export const RELEASE_PACKAGE_CATALOG: readonly ReleasePackageDef[] = [
     granularity: "QUARTERLY",
     intervalHours: 168,
     sortOrder: 227,
-    members: { fredSeriesIds: ["TNWBSHNO"] },
+    members: { fredSeriesIds: ["TNWBSHNO", "BOGZ1FL193020005Q", "BOGZ1FL193030205Q", "BOGZ1FL193034005Q"] },
+  }),
+  probePkg("us.philadelphiafed.consumer_credit", "美国大型银行信用卡额度使用率", {
+    labelEn: "Philadelphia Fed Large Bank Consumer Credit",
+    granularity: "QUARTERLY", intervalHours: 168, sortOrder: 227,
+    members: { fredSeriesIds: ["RCCCBACTIVEUTILPCT50", "RCCCBACTIVEUTILPCT75", "RCCCBACTIVEUTILPCT90"] },
+  }),
+  probePkg("us.nyfed.household_credit", "美国居民债务与信贷（纽约联储）", {
+    labelEn: "NY Fed Household Debt and Credit", agencyId: "us-nyfed",
+    granularity: "QUARTERLY", intervalHours: 168, sortOrder: 227,
+    members: { instrumentCodePatterns: ["nyfed_hhdc_*"] },
   }),
   probePkg("us.frb.household_dsr", "美国家庭偿债比率", {
     labelEn: "Household Debt Service Ratios",

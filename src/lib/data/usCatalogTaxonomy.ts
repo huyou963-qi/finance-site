@@ -1,4 +1,6 @@
 import { CP_FRED_IDS } from "./scheduler/usFinancing/catalog";
+import { US_GDP_EXPENDITURE_SERIES } from "./scheduler/usGdpExpenditureCatalog";
+import { US_MONEY_CREDIT_SERIES } from "./scheduler/usMoneyCreditCatalog";
 /**
  * 美国宏观指标目录 — 权威分类（大类 + 子类）
  * 用于 fredCatalog、MDS metadata、MacroCatalogLayout 重建。
@@ -27,11 +29,14 @@ export const US_CATALOG_SUBGROUPS: Record<UsCatalogTopLevel, readonly string[]> 
   国民经济: ["核算", "工业", "消费与国内需求", "景气综合", "物流与出行"],
   通胀与价格: ["CPI", "PCE与PPI", "二手车批发价格", "通胀预期与能源", "黄金与贵金属"],
   劳动力市场: ["失业率与参与", "就业与工资", "JOLTS", "周度申领", "就业结构"],
-  货币政策与流动性: ["政策利率", "联储资产负债表", "财政部账户与货币市场"],
+  货币政策与流动性: ["政策利率", "货币供应量", "基础货币与准备金", "联储资产负债表", "财政部账户与货币市场"],
   利率与信用市场: ["国债收益率", "利差与期限结构", "TIPS", "信用利差", "市场情绪", "股权风险溢价", "公司债市场", "商业票据发行与余额", "美股风格因子", "美股市场广度"],
-  金融条件与银行: ["金融条件指数", "银行信贷", "资产质量"],
+  金融条件与银行: ["金融条件指数", "银行信贷", "银行存款", "资产质量", "居民流动性资产", "居民资产负债与偿债", "居民消费信贷"],
   财政与公共债务: [
     "MTS现金流量",
+    "财政收入结构", "财政支出结构", "赤字融资衔接",
+    "债务持有人", "债务券种结构", "国债发行与偿还", "债务利息成本",
+    "国债逐券明细", "国债拍卖明细",
     "融资与现金",
     "债务存量",
     "可持续性比率",
@@ -113,7 +118,14 @@ const FRED_INDUSTRIAL = new Set([
   "AMTMTI",
   "MCUMFN",
 ]);
-const FRED_CONSUMPTION = new Set(["RSAFS", "PCEC96", "BUSINV", "ISRATIO", "MNFCTRIRSA"]);
+const FRED_CONSUMPTION = new Set([
+  "RSAFS", "RSXFS", "PCE", "PCEDG", "PCEND", "PCES", "PCEC96", "PCEDGC96", "PCESC96", "PSAVERT", "DSPIC96",
+  // Existing Census retail seed. Exact identities avoid the word "trade"
+  // incorrectly routing retail sales to the external-trade directory.
+  "RSFSXMV", "MARTSSM44Z72USS", "MARTSSM44W72USS", "RSMVPD", "RSFHFS", "RSEAS", "RSBMGESD",
+  "RSDBS", "RSHPCS", "RSGASS", "RSCCAS", "RSSGHBMS", "RSGMS", "RSMSR", "RSNSR", "RSFSDP", "RSGCS", "RSAOMV",
+  "BUSINV", "ISRATIO", "MNFCTRIRSA",
+]);
 const FRED_SENTIMENT = new Set(["UMCSENT", "CFNAI", "WEI", "USREC"]);
 
 const FRED_LABOR_UNEMP = new Set([
@@ -145,7 +157,7 @@ const FRED_POLICY_RATES = new Set([
   "RRPONTSYAWARD",
   "SRFTSYD",
 ]);
-const FRED_FED_BS = new Set(["WALCL", "WRESBAL", "TREAST", "WLRRAL", "M2SL"]);
+const FRED_FED_BS = new Set(["WALCL", "WRESBAL", "TREAST", "WLRRAL"]);
 const FRED_MONEY_MARKET = new Set(["WTREGEN", "RRPONTSYD"]);
 const FRED_REPO_OPERATIONS = new Set([
   "RPONTTLD",
@@ -166,8 +178,9 @@ const FRED_BANK_CREDIT = new Set(["BUSLOANS", "DRTSCILM"]);
 const FRED_ASSET_QUALITY = new Set(["DRCCLACBS", "DRBLACBS"]);
 
 const FRED_FISCAL_MTS_PROXY = new Set(["FYFSGDA188S"]);
-const FRED_DEBT_STOCK = new Set(["GFDEBTN", "FYGFDPUN", "GFDEGDQ188S"]);
+const FRED_DEBT_STOCK = new Set(["GFDEBTN", "FYGFDPUN"]);
 const FRED_FISCAL_RATIOS = new Set([
+  "GFDEGDQ188S",
   "GFDGDPA188S",
   "FYGFGDQ188S",
   "FYFRGDA188S",
@@ -239,7 +252,16 @@ const FRED_LOGISTICS = new Set([
 ]);
 
 function placementFromFredId(fredId: string): UsCatalogPlacement | null {
+  const gdp = US_GDP_EXPENDITURE_SERIES.find(row => row.fredId === fredId.toUpperCase());
+  if (gdp) return p("国民经济", gdp.group);
+  const money = US_MONEY_CREDIT_SERIES.find(r => r.fredId === fredId.toUpperCase());
+  if (money) return p(money.category as UsCatalogTopLevel, money.group);
+  if (["BOGZ1FL193020005Q", "BOGZ1FL193030205Q", "BOGZ1FL193034005Q"].includes(fredId)) return p("金融条件与银行", "居民流动性资产");
+  if (fredId.startsWith("RCCCBACTIVEUTILPCT")) return p("金融条件与银行", "居民消费信贷");
   const id = fredId.toUpperCase();
+  if (id === "TNWBSHNO" || id === "TDSP") return p("金融条件与银行", "居民资产负债与偿债");
+  if (id === "TOTALSL" || id === "REVOLSL") return p("金融条件与银行", "居民消费信贷");
+  if (id === "CORCCACBS") return p("金融条件与银行", "资产质量");
   if (CP_FRED_IDS.has(id)) return p("利率与信用市场", "商业票据发行与余额");
   if (FRED_LOGISTICS.has(id)) return p("国民经济", "物流与出行");
   if (FRED_CPI.has(id)) return p("通胀与价格", "CPI");
@@ -271,6 +293,7 @@ function placementFromFredId(fredId: string): UsCatalogPlacement | null {
   if (FRED_FINANCIAL_CONDITIONS.has(id)) return p("金融条件与银行", "金融条件指数");
   if (FRED_BANK_CREDIT.has(id)) return p("金融条件与银行", "银行信贷");
   if (FRED_ASSET_QUALITY.has(id)) return p("金融条件与银行", "资产质量");
+  if (["FDHBFRBN", "FDHBFIN", "FDHBPIN"].includes(id)) return p("财政与公共债务", "债务持有人");
   if (FRED_FISCAL_MTS_PROXY.has(id)) return p("财政与公共债务", "可持续性比率");
   if (FRED_DEBT_STOCK.has(id)) return p("财政与公共债务", "债务存量");
   if (FRED_FISCAL_RATIOS.has(id)) return p("财政与公共债务", "可持续性比率");
@@ -294,9 +317,19 @@ function placementFromFredId(fredId: string): UsCatalogPlacement | null {
 }
 
 function placementFromMdsCode(code: string): UsCatalogPlacement | null {
+  if (code.startsWith("nyfed_hhdc_")) return p("金融条件与银行", "居民消费信贷");
   if (code.startsWith("ff_us_")) return p("利率与信用市场", "美股风格因子");
   if (code.startsWith("breadth_us_sp500_")) return p("利率与信用市场", "美股市场广度");
   if (code.startsWith("quant_regime_")) return p("国民经济", "景气综合");
+  if (code.startsWith("treasury_mts_m09_rcpt_")) return p("财政与公共债务", "财政收入结构");
+  if (code.startsWith("treasury_mts_m09_outlay_")) return p("财政与公共债务", "财政支出结构");
+  if (code.startsWith("treasury_mts_m06_")) return p("财政与公共债务", "赤字融资衔接");
+  if (code.startsWith("treasury_mspd_")) return p("财政与公共债务", "债务券种结构");
+  if (code.startsWith("treasury_avg_rate_")) return p("财政与公共债务", "债务利息成本");
+  if (/^treasury_dts_(issue|redeem)_/.test(code)) return p("财政与公共债务", "国债发行与偿还");
+  if (code === "treasury_raw_mspd") return p("财政与公共债务", "国债逐券明细");
+  if (code === "treasury_raw_auctions") return p("财政与公共债务", "国债拍卖明细");
+  if (code.startsWith("treasury_debt_penny_") && code.endsWith("_daily")) return p("财政与公共债务", "债务存量");
   if (code.startsWith("treasury_mts_")) return p("财政与公共债务", "MTS现金流量");
   if (code.startsWith("treasury_dts_") || code.startsWith("treasury_debt_")) {
     return p("财政与公共债务", "融资与现金");

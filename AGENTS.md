@@ -6,8 +6,13 @@
 
 本地/内网部署的金融数据站：**宏观仪表盘**（ECharts + PostgreSQL/FMP/FRED）+ **美股 K 线行情**（Lightweight Charts + Yahoo Finance，全美股日线落库 + 精确复权）+ **美股行业**（GICS Sector ETF / 财报 / 经营叙事）+ 用户认证与部分工具页。
 
+## 新功能设计要求
+
+- **新增功能应在设计阶段考虑 MCP 和 AI 调用**。明确外部 AI 可完成的任务、需要的输入和可核验的输出。适合开放的能力应复用现有业务逻辑，并沿用网站的账号、功能权限与发布规则。暂不接入 MCP 时，在功能设计中说明原因。
+
 ## 页面设计约束
 
+- **修改单个模板时，严格沿用现有模板框架**：只调整目标模板的指标、运算、布局配置和说明。沿用项目已有的图表、数据提取和导航入口。若需求需要改动共用框架或新增页面、入口或功能，须先单独与用户确认范围。
 - 任何新页面或页面改动都必须同时设计、实现并检查电脑版与手机版，包括导航入口、子页面切换、内容布局和交互；不能只在桌面端提供功能入口。
 - 使用响应式布局时，隐藏某个端的导航或控件前，必须在该端提供同等可发现、可操作的入口，并遵守相同的功能权限过滤。
 - **未经用户确认发布（release）的功能，不得出现在客户可见的位置**：顶部导航、页面内按钮/链接/快捷入口、首页卡片、文案里的引导都算。新功能页在 `featureCatalog.ts` 登记为 `IN_DEVELOPMENT`，由管理员在 `/admin/feature-access` 切换上线；页面内指向其他功能的链接同样要用 `useVisibleFeatures().can(...)` 过滤。功能做了一半、或用户没说要上线时，不要顺手加入口——先问。
@@ -298,6 +303,8 @@ npm run events:import-ingest -- <file.json>
 - 无合规来源（条款禁止抓取、需授权而未购买、需绕过访问控制）的指标不入库，宁缺勿滥。
 - 已退役指标登记在 `src/lib/data/retiredIndicators.ts`，由 `data:seed -- --catalog=retired-indicators` 随部署幂等清理并把模板引用替换为标准指标/指标运算；`data:verify -- --catalog=retired-indicators` 断言库内无复合订阅与派生标记。
 
+美国居民消费压力十项核心输入：`data:seed-consumer-pressure` / `data:sync-consumer-pressure` / `data:verify-consumer-pressure`；三条家庭流动性资产分项、费城联储信用卡使用率百分位及纽约联储余额/额度/逾期，详见 [docs/US_CONSUMER_PRESSURE_DATA.md](./docs/US_CONSUMER_PRESSURE_DATA.md)。流动性资产合计和总余额/总额度走图表运算；纽约联储新转入逾期为官方四季滚动合计，不当作单季值。新适配器部署前用 `--stage-nyfed` 登记、`--backfill-staged` 回填，不提前启用生产订阅。
+
 ## 系统模板（强制）
 
 宏观页的系统模板**只有一份：HK 生产库 `SystemMacroChartPrefs`，只能由 admin 在线上界面（gekkotech.cn/macro 模板库）编辑**。所有人（含未登录访客）读的都是这一份。
@@ -385,3 +392,5 @@ npm run start   # 默认 3000
 ```
 
 构建前停止占用 Prisma 引擎的 node 进程。外网访问需自行配置反向代理与 DNS。
+
+「美国 GDP 支出法结构与增长拉动」：`data:seed-us-gdp-expenditure` / `data:sync-us-gdp-expenditure` / `data:verify-us-gdp-expenditure -- --db --live`；四条名义支出金额和四条官方贡献百分点，均季度季调折年，复用 `us.bea.gdp` 发布包，完整回读修订。目录「国民经济 > GDP：支出法名义金额 / GDP：实际增长拉动」。名义金额自 1947Q1、贡献自 1947Q2；占比只在模板以同季度名义 GDP 计算，不以链价金额推算。详见 [docs/US_GDP_EXPENDITURE.md](./docs/US_GDP_EXPENDITURE.md)。

@@ -22,7 +22,7 @@ async function withMigratedDb<T>(fn: (url: string) => Promise<T>): Promise<T> {
     runPrismaMigrateDeploy(isolated.url);
     process.env.DATABASE_URL = isolated.url;
     process.env.APP_BASE_URL = process.env.APP_BASE_URL ?? "http://localhost:3000";
-    process.env.NODE_ENV = "test";
+    (process.env as Record<string, string | undefined>).NODE_ENV = "test";
     return await fn(isolated.url);
   } finally {
     await isolated.drop();

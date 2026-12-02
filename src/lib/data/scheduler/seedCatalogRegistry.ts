@@ -7,6 +7,10 @@ export type SeedCatalogEntry = {
 };
 
 export const SEED_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
+  "consumer-structure": { script: "seed-consumer-structure", labelZh: "美国消费结构：四条月度名义PCE" },
+  "us-gdp-expenditure": { script: "seed-us-gdp-expenditure", labelZh: "美国GDP支出法结构与增长拉动" },
+  "us-money-credit": { script: "seed-us-money-credit", labelZh: "美国H.6货币供应量与H.8银行信用" },
+  "consumer-pressure": { script: "seed-consumer-pressure", labelZh: "美国居民消费现金流与信用压力" },
   "us-financing": { script: "seed-us-financing", labelZh: "美国商业票据周度余额" },
   // Alphabetically last: legacy corrections must survive older catalog seeds.
   "zzz-audited-definitions": { script: "seed-audited-definitions", labelZh: "官方源审计：旧指标定义与单位校正（不改观测）" },
@@ -45,7 +49,7 @@ export const SEED_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
   ppi: { script: "seed-ppi", labelZh: "美国 PPI（最终需求）订阅" },
   labor: { script: "seed-labor", labelZh: "美国就业订阅" },
   overview: { script: "seed-overview", labelZh: "美国 Overview FRED" },
-  fiscal: { script: "seed-fiscal", labelZh: "美国财政数据" },
+  fiscal: { script: "seed-us-fiscal-foundation", labelZh: "美国财政原始数据（含持有人、融资及逐券明细）" },
   cot: { script: "seed-cot", labelZh: "CFTC COT" },
   "gold-market": { script: "seed-gold-market", labelZh: "黄金分析已确认原始市场口径" },
   monetary: { script: "seed-monetary", labelZh: "美国货币政策与金融条件" },
@@ -152,6 +156,10 @@ export const SEED_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
 };
 
 export const VERIFY_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
+  "consumer-structure": { script: "verify-consumer-structure", labelZh: "美国消费结构：四条月度名义PCE", verifyNeedsDb: true },
+  "us-gdp-expenditure": { script: "verify-us-gdp-expenditure", labelZh: "美国GDP支出法结构与增长拉动自检", verifyNeedsDb: true },
+  "us-money-credit": { script: "verify-us-money-credit", labelZh: "美国货币供应量与银行信用自检", verifyNeedsDb: true },
+  "consumer-pressure": { script: "verify-consumer-pressure", labelZh: "美国居民消费压力核心指标", verifyNeedsDb: true },
   "us-financing": { script: "verify-us-financing", labelZh: "美国商业票据周度余额自检", verifyNeedsDb: true },
   "market-internals": { script: "verify-market-internals", labelZh: "美股日频广度与风格因子自检", verifyNeedsDb: true },
   "jp-housing-population": { script: "verify-jp-housing-population", labelZh: "日本住房与人口核心自检", verifyNeedsDb: true },
@@ -188,7 +196,7 @@ export const VERIFY_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
   ppi: { script: "verify-ppi", labelZh: "PPI（最终需求）自检", verifyNeedsDb: true },
   labor: { script: "verify-labor", labelZh: "就业自检" },
   overview: { script: "verify-overview", labelZh: "Overview 自检" },
-  fiscal: { script: "verify-fiscal", labelZh: "财政自检" },
+  fiscal: { script: "verify-us-fiscal-foundation", labelZh: "财政原始数据与18图依赖自检", verifyNeedsDb: true },
   cot: { script: "verify-cot", labelZh: "COT 自检" },
   monetary: { script: "verify-monetary", labelZh: "货币政策与金融条件自检", verifyNeedsDb: true },
   "standing-repo": {

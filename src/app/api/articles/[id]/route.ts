@@ -6,19 +6,20 @@ import {
   getArticleById,
   updateArticle,
 } from "@/lib/articles/articleStore";
+import { isAppError } from "@/lib/http/appError";
 import { pushPublishedArticle } from "@/lib/seo/baiduPush";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
 function errorResponse(error: unknown) {
+  if (isAppError(error)) {
+    return NextResponse.json(
+      { error: error.expose ? error.message : "文章操作失败" },
+      { status: error.status },
+    );
+  }
   const message = error instanceof Error ? error.message : "文章操作失败";
-  const status = error instanceof ArticleConflictError ? 409 : message.includes("登录")
-    ? 401
-    : message.includes("权限")
-      ? 403
-      : message.includes("Unique constraint")
-        ? 409
-        : 400;
+  const status = error instanceof ArticleConflictError || message.includes("Unique constraint") ? 409 : 400;
   return NextResponse.json({ error: message }, { status });
 }
 

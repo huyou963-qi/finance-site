@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { requireAdmin } from "@/lib/api/eventAuth";
+import { isAppError } from "@/lib/http/appError";
 import { prisma } from "@/lib/prisma";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -96,8 +97,13 @@ export async function POST(req: NextRequest, context: RouteContext) {
       { status: 201 },
     );
   } catch (error) {
+    if (isAppError(error)) {
+      return NextResponse.json(
+        { error: error.expose ? error.message : "图表上传失败" },
+        { status: error.status },
+      );
+    }
     const message = error instanceof Error ? error.message : "图表上传失败";
-    const status = message.includes("登录") ? 401 : message.includes("权限") ? 403 : 400;
-    return NextResponse.json({ error: message }, { status });
+    return NextResponse.json({ error: message }, { status: 400 });
   }
 }

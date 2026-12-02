@@ -1,10 +1,19 @@
+type ScreenshotOptions = {
+  backgroundColor?: string;
+  pixelRatio?: number;
+  chartHeader?: {
+    title: string;
+    layers: readonly { label: string; color: string }[];
+  };
+};
+
 /**
  * 将 DOM 区域内的 canvas / SVG（ECharts、lightweight-charts、作图叠加层等）
  * 合成带 gekkotech.cn 水印的 PNG 并写入系统剪贴板。不依赖第三方库。
  */
 export async function copyElementScreenshotToClipboard(
   el: HTMLElement,
-  opts?: { backgroundColor?: string; pixelRatio?: number },
+  opts?: ScreenshotOptions,
 ): Promise<void> {
   if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
     throw new Error("当前浏览器不支持复制图片到剪贴板");
@@ -69,7 +78,7 @@ function waitForScreenshotFocus(): Promise<void> {
 
 async function renderElementScreenshot(
   el: HTMLElement,
-  opts?: { backgroundColor?: string; pixelRatio?: number },
+  opts?: ScreenshotOptions,
 ): Promise<Blob> {
   const rootRect = el.getBoundingClientRect();
   const cssW = Math.max(1, Math.round(rootRect.width));
@@ -81,10 +90,14 @@ async function renderElementScreenshot(
   const dpr = Math.min(Math.max(opts?.pixelRatio ?? window.devicePixelRatio ?? 1, 1), 2);
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(cssW * dpr);
-  canvas.height = Math.round(cssH * dpr);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("无法创建画布");
 
+  // 测量后扩展画布，标题和图例独占顶部空间。
+  const header = opts?.chartHeader ? layoutChartHeader(ctx, cssW, opts.chartHeader) : null;
+  const headerHeight = header?.height ?? 0;
+  const imageHeight = cssH + headerHeight;
+  canvas.height = Math.round(imageHeight * dpr);
   ctx.scale(dpr, dpr);
   const computedBg =
     getComputedStyle(el).backgroundColor ||
@@ -92,7 +105,7 @@ async function renderElementScreenshot(
     "#ffffff";
   const bg = opts?.backgroundColor ?? computedBg;
   ctx.fillStyle = bg === "rgba(0, 0, 0, 0)" || bg === "transparent" ? "#ffffff" : bg;
-  ctx.fillRect(0, 0, cssW, cssH);
+  ctx.fillRect(0, 0, cssW, imageHeight);
 
   const canvases = Array.from(el.querySelectorAll("canvas"));
   const svgs = Array.from(el.querySelectorAll("svg"));
@@ -100,6 +113,13 @@ async function renderElementScreenshot(
     throw new Error("未找到可截取的图表");
   }
 
+  if (header) {
+    ctx.save();
+    ctx.translate(0, headerHeight);
+    ctx.beginPath();
+    ctx.rect(0, 0, cssW, cssH);
+    ctx.clip();
+  }
   for (const node of canvases) {
     if (node.width < 1 || node.height < 1) continue;
     const r = node.getBoundingClientRect();
@@ -127,13 +147,25 @@ async function renderElementScreenshot(
     }
   }
 
+  if (header) ctx.restore();
+
   ctx.save();
-  ctx.font = "600 13px Arial, sans-serif";
-  ctx.fillStyle = "rgba(26, 26, 24, 0.25)";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "top";
-  ctx.fillText("gekkotech.cn", 12, 12, Math.max(1, cssW - 24));
+  if (header) {
+    const fontSize = Math.max(24, Math.min(64, Math.round(cssW * 0.07)));
+    ctx.font = `600 ${fontSize}px Arial, sans-serif`;
+    ctx.fillStyle = "rgba(26, 26, 24, 0.09)";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("gekkotech.cn", cssW / 2, imageHeight / 2, Math.max(1, cssW - 24));
+  } else {
+    ctx.font = "600 13px Arial, sans-serif";
+    ctx.fillStyle = "rgba(26, 26, 24, 0.25)";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText("gekkotech.cn", 12, 12, Math.max(1, cssW - 24));
+  }
   ctx.restore();
+  header?.draw();
 
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
@@ -141,7 +173,72 @@ async function renderElementScreenshot(
       "image/png",
     );
   });
+}
 
+function layoutChartHeader(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  header: NonNullable<ScreenshotOptions["chartHeader"]>,
+) {
+  const padding = 12;
+  const legendInset = 18;
+  const titleFont = '600 16px system-ui, "Microsoft YaHei", sans-serif';
+  const legendFont = '13px system-ui, "Microsoft YaHei", sans-serif';
+  ctx.font = titleFont;
+  const title = wrapText(ctx, header.title, Math.max(1, width - padding * 2));
+  ctx.font = legendFont;
+  const layers = header.layers.map(({ label, color }) => ({
+    lines: wrapText(ctx, label, Math.max(1, width - padding * 2 - legendInset)),
+    color,
+  }));
+  const legendTop = padding + title.length * 22 + (layers.length ? 3 : 0);
+  const height = legendTop + layers.reduce((sum, layer) => sum + layer.lines.length * 18, 0) + padding;
+
+  return {
+    height,
+    draw() {
+      ctx.save();
+      ctx.textBaseline = "top";
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#18181b";
+      ctx.font = titleFont;
+      title.forEach((line, i) => ctx.fillText(line, padding, padding + i * 22));
+      ctx.font = legendFont;
+      let y = legendTop;
+      for (const { lines, color } of layers) {
+        ctx.fillStyle = color;
+        ctx.fillRect(padding, y + 6, 12, 3);
+        ctx.fillStyle = "#3f3f46";
+        for (const line of lines) {
+          ctx.fillText(line, padding + legendInset, y);
+          y += 18;
+        }
+      }
+      ctx.fillStyle = "#e4e4e7";
+      ctx.fillRect(0, height - 1, width, 1);
+      ctx.restore();
+    },
+  };
+}
+
+function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const character of text.trim().replace(/\s+/g, " ")) {
+    if (line && ctx.measureText(line + character).width > maxWidth) {
+      const partialWord = /^(.*\S) ([\w-]+)$/.exec(line);
+      if (partialWord && /[\w-]/.test(character)) {
+        lines.push(partialWord[1]);
+        line = partialWord[2];
+      } else {
+        lines.push(line.trimEnd());
+        line = "";
+      }
+    }
+    if (line || character !== " ") line += character;
+  }
+  if (line) lines.push(line);
+  return lines;
 }
 
 function intersects(a: DOMRect, b: DOMRect): boolean {

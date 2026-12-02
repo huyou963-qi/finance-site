@@ -111,3 +111,36 @@ test("tests do not depend on ignored machine-local runtime files", () => {
     `tests reference ignored local files; use inline data or committed fixtures:\n${violations.join("\n")}`,
   );
 });
+
+test("requireAdmin enforces same-origin protection on state-changing requests", () => {
+  const guardSource = source(resolve(root, "src", "lib", "auth", "requireAdmin.ts"));
+  assert.match(guardSource, /\brequireSameOrigin\s*\(/);
+  assert.match(guardSource, /\bisStateChangingMethod\s*\(/);
+  assert.match(guardSource, /\bAdminAuthError\b/);
+  assert.doesNotMatch(guardSource, /includes\(\s*["']未登录["']\s*\)|includes\(\s*["']权限["']\s*\)/);
+});
+
+test("admin API routes use adminErrorResponse instead of brittle substring auth checks", () => {
+  const apiRoot = resolve(root, "src", "app", "api", "admin");
+  const violations = walk(apiRoot, (path) => path.endsWith("route.ts")).filter((file) => {
+    const text = source(file);
+    return /includes\(\s*["']未登录["']\s*\)|includes\(\s*["']权限["']\s*\)/.test(text);
+  });
+  assert.deepEqual(
+    violations,
+    [],
+    `admin routes still classify auth errors by Chinese substring matching:\n${violations.join("\n")}`,
+  );
+});
+
+test("scripts directory is covered by TypeScript typecheck in verify:quick", () => {
+  const scriptsTsconfig = JSON.parse(source(resolve(root, "tsconfig.scripts.json")));
+  assert.ok(
+    Array.isArray(scriptsTsconfig.include) &&
+      scriptsTsconfig.include.some((pattern) => String(pattern).startsWith("scripts/")),
+    "tsconfig.scripts.json must include scripts/**",
+  );
+  const pkg = JSON.parse(source(resolve(root, "package.json")));
+  assert.match(String(pkg.scripts?.["typecheck:scripts"] ?? ""), /tsc\s+--noEmit\s+-p\s+tsconfig\.scripts\.json/);
+  assert.match(String(pkg.scripts?.["verify:quick"] ?? ""), /\btypecheck:scripts\b/);
+});

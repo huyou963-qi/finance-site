@@ -9,7 +9,7 @@
  * $env:TARGET_DATABASE_URL = $env:DATABASE_URL; npm run data:copy-local-cn-to-target
  */
 import { readFileSync } from "node:fs";
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { upsertMacroObservations } from "../../src/lib/data/scheduler/upsertObservations";
 
 const PREFIXES = ["nbs_cn_", "mof_cn_fiscal_"] as const;
@@ -81,7 +81,7 @@ async function main() {
             create: {
               instrumentId: created.id, sourceId: item.dataSubscription.sourceId,
               sourceSeriesKey: item.dataSubscription.sourceSeriesKey, fetchMethod: item.dataSubscription.fetchMethod,
-              granularity: item.dataSubscription.granularity, releaseRule: item.dataSubscription.releaseRule ?? undefined,
+              granularity: item.dataSubscription.granularity, releaseRule: (item.dataSubscription.releaseRule ?? {}) as Prisma.InputJsonValue,
               nextRunAt: item.dataSubscription.nextRunAt, enabled: item.dataSubscription.enabled, priority: item.dataSubscription.priority,
             },
             update: {},

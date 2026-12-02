@@ -18,7 +18,7 @@ async function isolatedDatabase() {
   try {
     await admin.$executeRawUnsafe(`CREATE DATABASE "${name}"`); created = true;
     url.pathname = `/${name}`;
-    const env = { ...process.env, DATABASE_URL: url.toString(), NODE_ENV: "test", APP_BASE_URL: "http://localhost:3000", ZPAY_PID: "123456", ZPAY_KEY: "billing-test-key-never-real", ZPAY_ENABLED: "true", ZPAY_METHODS: "alipay,wxpay" };
+    const env: NodeJS.ProcessEnv = { ...process.env, DATABASE_URL: url.toString(), NODE_ENV: "test", APP_BASE_URL: "http://localhost:3000", ZPAY_PID: "123456", ZPAY_KEY: "billing-test-key-never-real", ZPAY_ENABLED: "true", ZPAY_METHODS: "alipay,wxpay" };
     // Reconstruct the pre-payment schema from the working schema, so this also works after merge.
     const added = new Set(["paymentMethod", "merchantId", "idempotencyKey", "providerTradeNo", "fulfilledAt", "lastCheckedAt", "nextCheckAt", "checkAttempts", "lastErrorCode", "events", "pricingSnapshot"]);
     const baseline = readFileSync("prisma/schema.prisma", "utf8").replace(/model PaymentEvent \{[\s\S]*?\n\}/, "").replace(/model BillingConfiguration \{[\s\S]*?\n\}/, "").replace(/model BillingConfigurationAudit \{[\s\S]*?\n\}/, "").replace("amountCny   Float", "amountCny   Int").replace(/model PaymentOrder \{[\s\S]*?\n\}/, block => block.split("\n").filter(line => !added.has(line.trim().split(/\s+/)[0]) && !line.includes("@@unique([userId, idempotencyKey])") && !line.includes("@@index([channel, nextCheckAt])")).join("\n"));
@@ -67,7 +67,7 @@ async function assertions() {
     if (networkFails) throw new Error("sensitive-url-with-key");
     return Response.json({ code: 1, ...gatewayResult });
   };
-  function req(path: string, body?: object, session = token, origin = "http://localhost:3000") {
+  function req(path: string, body?: object, session: string = token, origin = "http://localhost:3000") {
     return new NextRequest(`http://localhost:3000${path}`, { method: body ? "POST" : "GET", headers: { Cookie: `finance_sid=${session}`, Origin: origin, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
   }
   function evidence(order: { orderNo: string; amountCny: number; paymentMethod: string | null }, trade = randomUUID()) {

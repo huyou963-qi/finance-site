@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyAdminCredentials } from "@/lib/auth";
 import { getAdminUserDetail, updateAdminUser } from "@/lib/auth/adminUsers";
-import { requireAdminPermission } from "@/lib/auth/requireAdmin";
+import { adminErrorResponse, requireAdminPermission } from "@/lib/auth/requireAdmin";
 import type { Role } from "@/lib/auth/types";
 
 export async function GET(
@@ -13,8 +13,8 @@ export async function GET(
     const { id } = await ctx.params;
     return NextResponse.json(await getAdminUserDetail(id, actor.role));
   } catch (e) {
-    const msg = e instanceof Error ? e.message : "未知错误";
-    return NextResponse.json({ error: msg }, { status: msg === "用户不存在" ? 404 : msg.includes("未登录") ? 401 : 403 });
+    const { message, status } = adminErrorResponse(e, { fallbackStatus: 400 });
+    return NextResponse.json({ error: message }, { status: message === "用户不存在" ? 404 : status });
   }
 }
 
@@ -41,8 +41,7 @@ export async function PATCH(
       }, body.reason ?? "");
     return NextResponse.json({ user });
   } catch (e) {
-    const msg = e instanceof Error ? e.message : "未知错误";
-    const code = msg.includes("未登录") ? 401 : msg.includes("权限") ? 403 : 400;
-    return NextResponse.json({ error: msg }, { status: code });
+    const { message, status } = adminErrorResponse(e, { fallbackStatus: 400 });
+    return NextResponse.json({ error: message }, { status });
   }
 }

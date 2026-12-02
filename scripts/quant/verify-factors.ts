@@ -377,6 +377,7 @@ async function partB() {
         ocf: r.ocf,
         capex: r.capex,
         dividendsPaid: r.dividendsPaid,
+        buybackPaid: r.buybackPaid,
         totalAssets: r.totalAssets,
         totalLiabilities: r.totalLiabilities,
         equity: r.equity,

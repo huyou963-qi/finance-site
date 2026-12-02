@@ -36,6 +36,7 @@ import { MarketDrawingToolbar } from "@/components/chart/MarketDrawingToolbar";
 import { createDrawing, pointCount, updateDrawingPoint, type DrawingTool, type MarketDrawing } from "@/lib/chart/marketDrawings";
 import { useChartLayers } from "@/hooks/useChartLayers";
 import {
+  defaultLabelForSource,
   layerNeedsLeftScale,
   resolvePriceScaleId,
   type AxisBinding,
@@ -76,6 +77,7 @@ import {
 } from "@/lib/data/klineDebug";
 import { mergeKlinePayload } from "@/lib/data/klineMerge";
 import type { KlinePayload } from "@/lib/data/types";
+import { marketSymbolLabel } from "@/lib/data/marketInstruments";
 import {
   bollinger,
   kdj,
@@ -151,6 +153,7 @@ const LOGICAL_PREFETCH_EDGE = 240;
 
 export type StockChartWorkspaceProps = {
   symbol: string;
+  symbolName?: string;
   interval: string;
   recessionBands?: readonly NberRecessionBand[];
   /** 数据源固定 Yahoo（保留字段以兼容调用方；仅作 localStorage key 前缀） */
@@ -845,6 +848,7 @@ function IndicatorNumField({
 
 export function StockChartWorkspace({
   symbol,
+  symbolName,
   interval,
   source = "yahoo",
   priceAdjustment = "forward",
@@ -3244,7 +3248,24 @@ export function StockChartWorkspace({
     setScreenshotBusy(true);
     setScreenshotHint(null);
     try {
-      await copyElementScreenshotToClipboard(el, { backgroundColor: "#ffffff" });
+      const code = marketSymbolLabel(symbol);
+      const name = symbolName?.trim();
+      const title = name && name.toUpperCase() !== code.toUpperCase() ? `${code} · ${name}` : code;
+      const layers = layersApi.derived.filter((layer) => layer.points.length > 0).map((layer) => {
+        const source = layersApi.prefs.layers.find(({ id }) => id === layer.layerId)?.source;
+        const sourceLabel = source ? defaultLabelForSource(source) : layer.label;
+        const label = layer.label.trim();
+        return {
+          label: !label || label === sourceLabel || label.startsWith(`${sourceLabel} `)
+            ? label || sourceLabel
+            : `${sourceLabel} · ${label}`,
+          color: layer.color,
+        };
+      });
+      await copyElementScreenshotToClipboard(el, {
+        backgroundColor: "#ffffff",
+        chartHeader: { title, layers },
+      });
       setScreenshotHint("已复制");
       screenshotHintTimerRef.current = window.setTimeout(() => {
         setScreenshotHint(null);
@@ -3255,7 +3276,7 @@ export function StockChartWorkspace({
     } finally {
       setScreenshotBusy(false);
     }
-  }, [screenshotBusy]);
+  }, [layersApi.derived, layersApi.prefs.layers, screenshotBusy, symbol, symbolName]);
 
   useEffect(() => {
     return () => {

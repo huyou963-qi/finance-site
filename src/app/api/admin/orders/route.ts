@@ -34,12 +34,7 @@ export async function POST(req: NextRequest) {
     const order = await activatePaidOrder(orderId, admin, body.reason.trim());
     return NextResponse.json({ order });
   } catch (e) {
-    const { message, status } = adminErrorResponse(e);
-    const msg = e instanceof Error ? e.message : message;
-    const st =
-      msg.includes("过期") || msg.includes("不存在") || msg.includes("状态")
-        ? 400
-        : status;
-    return NextResponse.json({ error: msg }, { status: st });
+    const { message, status } = adminErrorResponse(e, { fallbackStatus: 400 });
+    return NextResponse.json({ error: message }, { status });
   }
 }

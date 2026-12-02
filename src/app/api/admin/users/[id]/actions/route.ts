@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requestAdminPasswordReset, verifyAdminCredentials } from "@/lib/auth";
-import { requireAdminPermission } from "@/lib/auth/requireAdmin";
+import { adminErrorResponse, requireAdminPermission } from "@/lib/auth/requireAdmin";
 import { performAdminUserAction } from "@/lib/auth/adminUsers";
 import { buildPasswordResetUrl, sendPasswordResetEmail } from "@/lib/mail";
 import { prisma } from "@/lib/prisma";
@@ -35,7 +35,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
     return NextResponse.json(await performAdminUserAction(id, actor, body.action, body.reason));
   } catch (error) {
-    const message = error instanceof Error ? error.message : "操作失败";
-    return NextResponse.json({ error: message }, { status: 400 });
+    const { message, status } = adminErrorResponse(error, { fallbackMessage: "操作失败", fallbackStatus: 400 });
+    return NextResponse.json({ error: message }, { status });
   }
 }

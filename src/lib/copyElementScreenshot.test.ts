@@ -2,23 +2,27 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { copyElementScreenshotToClipboard } from "./copyElementScreenshot";
 
-function setup(t: TestContext) {
+function setup(t: TestContext, width = 200) {
   const events = new EventTarget();
   const documentEvents = new EventTarget();
   const blob = new Blob(["png"], { type: "image/png" });
-  const rect = { left: 0, top: 0, right: 200, bottom: 100, width: 200, height: 100 };
+  const rect = { left: 0, top: 0, right: width, bottom: 100, width, height: 100 };
   let focused = true;
   let renders = 0;
   let timer: (() => void) | undefined;
   let cleared = 0;
   const watermark: { text: string; x: number; y: number; color: string }[] = [];
+  const translations: [number, number][] = [];
   const ctx = {
     scale() {}, fillRect() {}, drawImage() {}, save() {}, restore() {},
+    beginPath() {}, rect() {}, clip() {},
+    translate(x: number, y: number) { translations.push([x, y]); },
+    measureText(text: string) { return { width: text.length * 10 }; },
     fillStyle: "",
     fillText(text: string, x: number, y: number) { watermark.push({ text, x, y, color: this.fillStyle }); },
   };
   const canvas = {
-    width: 200, height: 100,
+    width, height: 100,
     getBoundingClientRect: () => rect,
     getContext: () => ctx,
     toBlob(callback: (value: Blob) => void) { renders++; callback(blob); },
@@ -57,7 +61,7 @@ function setup(t: TestContext) {
     });
   }
   return {
-    el, blob, clipboard, canvas, watermark,
+    el, blob, clipboard, canvas, watermark, translations,
     renders: () => renders,
     cleared: () => cleared,
     setFocus(value: boolean) { focused = value; },
@@ -86,6 +90,40 @@ test("watermark overlays the upper left without increasing screenshot dimensions
   assert.equal(s.canvas.width, 200);
   assert.equal(s.canvas.height, 100);
   assert.deepEqual(s.watermark, [{ text: "gekkotech.cn", x: 12, y: 12, color: "rgba(26, 26, 24, 0.25)" }]);
+});
+
+test("market screenshot adds a title above the chart and centers a faint watermark", async (t) => {
+  const s = setup(t, 1000);
+  await copyElementScreenshotToClipboard(s.el, {
+    pixelRatio: 2,
+    chartHeader: { title: "AAPL · 苹果公司", layers: [] },
+  });
+  assert.equal(s.canvas.width, 2000);
+  assert.equal(s.canvas.height, 292);
+  assert.deepEqual(s.translations, [[0, 46]]);
+  assert.deepEqual(s.watermark, [
+    { text: "gekkotech.cn", x: 500, y: 73, color: "rgba(26, 26, 24, 0.09)" },
+    { text: "AAPL · 苹果公司", x: 12, y: 12, color: "#18181b" },
+  ]);
+});
+
+test("market screenshot grows the legend instead of clipping long layer names", async (t) => {
+  const s = setup(t, 200);
+  await copyElementScreenshotToClipboard(s.el, {
+    chartHeader: {
+      title: "AAPL",
+      layers: [
+        { label: "SPY · 美国标普500指数对比组合", color: "#38bdf8" },
+        { label: "QQQ", color: "#f472b6" },
+      ],
+    },
+  });
+  assert.equal(s.canvas.width, 200);
+  assert.equal(s.canvas.height, 203);
+  assert.deepEqual(s.translations, [[0, 103]]);
+  assert.deepEqual(s.watermark.slice(1).map(({ text }) => text), [
+    "AAPL", "SPY · 美国标普500指数", "对比组合", "QQQ",
+  ]);
 });
 
 test("temporary focus loss retries once with the same image after focus returns", async (t) => {

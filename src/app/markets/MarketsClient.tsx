@@ -541,7 +541,10 @@ export function MarketsClient() {
     if (s !== symbol) setLoadedSymbol("");
     setSymbol(s);
     setQuery(marketSymbolLabel(s));
-    setPickedName(name ?? displayNameForSymbol(s));
+    setPickedName(
+      name || hits.find((hit) => normalizeTickerSymbol(hit.symbol) === s)?.name ||
+      (s === symbol ? pickedName : undefined) || displayNameForSymbol(s),
+    );
     setOpen(false);
     setHits([]);
     setSearchError(null);
@@ -632,7 +635,6 @@ export function MarketsClient() {
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
-              setPickedName(undefined);
               setOpen(true);
               setHits([]);
               setSearchLoading(true);
@@ -793,6 +795,7 @@ export function MarketsClient() {
         <StockChartWorkspace
           key={`${symbol || "none"}-${interval}-${effectiveAdjustment}`}
           symbol={symbol}
+          symbolName={pickedName}
           source={chartSource}
           interval={interval}
           priceAdjustment={effectiveAdjustment}

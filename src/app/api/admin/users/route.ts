@@ -3,7 +3,7 @@ import { registerUser, verifyAdminCredentials } from "@/lib/auth";
 import { listAdminUsers } from "@/lib/auth/adminUsers";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
-import { requireAdminPermission } from "@/lib/auth/requireAdmin";
+import { adminErrorResponse, requireAdminPermission } from "@/lib/auth/requireAdmin";
 import { isStaffRole, type Role } from "@/lib/auth/types";
 
 export async function GET(req: NextRequest) {
@@ -11,9 +11,8 @@ export async function GET(req: NextRequest) {
     await requireAdminPermission(req, "users:read");
     return NextResponse.json(await listAdminUsers(req.nextUrl.searchParams));
   } catch (e) {
-    const msg = e instanceof Error ? e.message : "未知错误";
-    const code = msg.includes("未登录") ? 401 : msg.includes("权限") ? 403 : 400;
-    return NextResponse.json({ error: msg }, { status: code });
+    const { message, status } = adminErrorResponse(e, { fallbackStatus: 400 });
+    return NextResponse.json({ error: message }, { status });
   }
 }
 
@@ -54,8 +53,7 @@ export async function POST(req: NextRequest) {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     return NextResponse.json({ user });
   } catch (e) {
-    const msg = e instanceof Error ? e.message : "未知错误";
-    const code = msg.includes("未登录") ? 401 : msg.includes("权限") ? 403 : 400;
-    return NextResponse.json({ error: msg }, { status: code });
+    const { message, status } = adminErrorResponse(e, { fallbackStatus: 400 });
+    return NextResponse.json({ error: message }, { status });
   }
 }
