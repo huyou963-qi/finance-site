@@ -104,6 +104,7 @@ CI job `l3` 使用 Postgres 17 service container，只创建 `finance_l3_*` 隔�
 4. 手机视口首页/宏观/行情/定价无水平溢出。
 5. 大模板宏观：route-mock prefs + observations，进入图表见 6 图、无 pageerror；手机无水平溢出（`e2e/macro-large-template.spec.ts`）。
 6. 行情 K 线：`/markets?symbol=AAPL` route-mock klines，canvas 可见并可切换复权（`e2e/markets-klines.spec.ts`）。
+7. 定价与下单：匿名浏览套餐与拦截下单（401）、登录后创建真实待支付订单、展示付款指引与「我的订单」回显、手机端无水平溢出（`e2e/pricing-order.spec.ts`）。
 
 失败时保留 screenshot、trace、video（`test-results/` / `playwright-report/`）。优先使用 role/label；易变 UI 再补 `data-testid`。
 

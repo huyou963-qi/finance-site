@@ -181,3 +181,18 @@ test("scheduler dispatch delegates to registry and MacroSection uses single-sour
   assert.match(macroSection, /\bHARDCODED_BUILTIN_TEMPLATE_LIST\b/);
   assert.match(macroSection, /\bMACRO_VIRTUAL_KEY_LABELS\b/);
 });
+
+test("retired IBKR config remnants stay removed and mysql2 stays out of runtime dependencies", () => {
+  const nextConfig = source(resolve(root, "next.config.ts"));
+  assert.doesNotMatch(nextConfig, /@stoqey\/ib/);
+
+  const eslintConfig = source(resolve(root, "eslint.config.mjs"));
+  assert.doesNotMatch(eslintConfig, /clientportal\.gw/);
+
+  const pkg = JSON.parse(source(resolve(root, "package.json")));
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(pkg.dependencies ?? {}, "mysql2"),
+    false,
+    "mysql2 is only used by historical migration scripts and must stay in devDependencies",
+  );
+});
