@@ -3,7 +3,8 @@
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EChartsOption, EChartsType } from "echarts";
-import ReactECharts from "echarts-for-react";
+import ReactEChartsCore from "echarts-for-react/lib/core";
+import { macroEcharts } from "@/lib/chart/macroEcharts";
 import type { MacroChartSlice } from "@/lib/macroChartOption";
 import {
   describeBoxplotChartEmptyReason,
@@ -597,7 +598,8 @@ export function MacroChartPanel({
         className={`min-h-0 w-full ${chartAreaHeight ? "flex-none" : "h-full flex-1"} ${drawingActive ? "cursor-crosshair" : selectedDrawingId ? "cursor-grab" : "cursor-default"}`}
         style={chartBoxStyle}
       >
-        <ReactECharts
+        <ReactEChartsCore
+          echarts={macroEcharts}
           option={opt}
           // 显式图高必须传到 ECharts 根节点，避免自动高度的 flex 链中
           // 100% 无法解析，造成大容器内的画布仍按较小高度初始化。

@@ -217,3 +217,38 @@ export function createLogger(
       }),
   };
 }
+
+/**
+ * Route Handler 便捷日志方法：自动绑定 `x-request-id` / `method` / `path` 并脱敏输出结构化 JSON。
+ */
+export function logApiError(
+  scope: string,
+  req: NextRequest | Request | null | undefined,
+  msg: string,
+  error?: unknown,
+  fields?: Record<string, unknown>,
+): void {
+  const log = createLogger(scope);
+  const payload = { ...(error !== undefined ? { error } : {}), ...fields };
+  if (req) {
+    runWithRequestContext(requestContextFromNextRequest(req), () => log.error(msg, payload));
+  } else {
+    log.error(msg, payload);
+  }
+}
+
+export function logApiWarn(
+  scope: string,
+  req: NextRequest | Request | null | undefined,
+  msg: string,
+  error?: unknown,
+  fields?: Record<string, unknown>,
+): void {
+  const log = createLogger(scope);
+  const payload = { ...(error !== undefined ? { error } : {}), ...fields };
+  if (req) {
+    runWithRequestContext(requestContextFromNextRequest(req), () => log.warn(msg, payload));
+  } else {
+    log.warn(msg, payload);
+  }
+}

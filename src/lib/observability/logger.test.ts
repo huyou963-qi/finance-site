@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createLogger, runWithRequestContext, type LogRecord } from "./logger";
+import { createLogger, logApiError, logApiWarn, runWithRequestContext, type LogRecord } from "./logger";
 
 describe("structured logger", () => {
   it("correlates requestId via AsyncLocalStorage and redacts secrets", () => {
@@ -54,5 +54,34 @@ describe("structured logger", () => {
     assert.equal(records.length, 1);
     assert.equal(records[0]!.level, "warn");
     assert.deepEqual(records[0]!.circular, { a: 1, self: "[Circular]" });
+  });
+
+  it("logApiError and logApiWarn attach x-request-id, method, and path from Request", (t) => {
+    const errorLines: string[] = [];
+    const warnLines: string[] = [];
+    t.mock.method(console, "error", (line: string) => errorLines.push(line));
+    t.mock.method(console, "warn", (line: string) => warnLines.push(line));
+
+    const req = new Request("https://gekkotech.cn/api/equity/stock-data/query", {
+      method: "POST",
+      headers: { "x-request-id": "req-abc12345" },
+    });
+    logApiError("stock-data:query", req, "query failed", new Error("boom"), { secretToken: "abc" });
+    logApiWarn("equity:stock-events", req, "status fallback", undefined, { symbol: "AAPL" });
+
+    assert.equal(errorLines.length, 1);
+    const errRec = JSON.parse(errorLines[0]!) as LogRecord;
+    assert.equal(errRec.scope, "stock-data:query");
+    assert.equal(errRec.requestId, "req-abc12345");
+    assert.equal(errRec.method, "POST");
+    assert.equal(errRec.path, "/api/equity/stock-data/query");
+    assert.equal(errRec.secretToken, "[REDACTED]");
+    assert.equal((errRec.error as { message: string }).message, "boom");
+
+    assert.equal(warnLines.length, 1);
+    const warnRec = JSON.parse(warnLines[0]!) as LogRecord;
+    assert.equal(warnRec.level, "warn");
+    assert.equal(warnRec.requestId, "req-abc12345");
+    assert.equal(warnRec.symbol, "AAPL");
   });
 });

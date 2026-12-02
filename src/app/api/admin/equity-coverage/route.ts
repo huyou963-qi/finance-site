@@ -3,6 +3,7 @@ import { adminErrorResponse, requireAdmin } from "@/lib/auth/requireAdmin";
 import { loadEquityCoverageReport } from "@/lib/equity/equityCoverageAdmin";
 import { loadDisclosureBatchHistory } from "@/lib/equity/disclosureBatchAdmin";
 import { prisma } from "@/lib/prisma";
+import { logApiError } from "@/lib/observability/logger";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +13,7 @@ export async function GET(req: NextRequest) {
     const [report, disclosureHistory] = await Promise.all([
       loadEquityCoverageReport(prisma),
       loadDisclosureBatchHistory(prisma, new Date()).catch((error: unknown) => {
-        console.error("Could not load SEC disclosure batch history", error);
+        logApiError("admin:equity-coverage", req, "Could not load SEC disclosure batch history", error);
         return null;
       }),
     ]);

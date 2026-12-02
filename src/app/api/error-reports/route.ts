@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { getUserByRequest } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { saveErrorReportImages, type IncomingImage } from "@/lib/errorReports/attachments";
+import { logApiError } from "@/lib/observability/logger";
 import { notifyErrorReport } from "@/lib/errorReports/notify";
 import { allowRateLimit } from "@/lib/errorReports/rateLimit";
 import { REQUEST_ID_HEADER, resolveRequestId } from "@/lib/observability/requestId";
@@ -159,7 +160,7 @@ export async function POST(req: NextRequest) {
         });
       }
     } catch (e) {
-      console.error("[error-reports] image save failed", requestId, e);
+      logApiError("error-reports", req, "image save failed", e, { requestId });
       return NextResponse.json(
         {
           id: row.id,
@@ -182,7 +183,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ id: row.id, requestId }, withRequestId({ status: 201 }));
   } catch (e) {
     const msg = e instanceof Error ? e.message : "未知错误";
-    console.error("[error-reports] POST failed", requestId, e);
+    logApiError("error-reports", req, "POST failed", e, { requestId });
     return NextResponse.json({ error: msg, requestId }, withRequestId({ status: 500 }));
   }
 }

@@ -6,6 +6,7 @@ import { resolveUsageAudience } from "@/lib/analytics/usageAudience";
 import { parseUsageCollectBody } from "@/lib/analytics/usageCollect";
 import { isAllowedAnalyticsOrigin } from "@/lib/http/sameOrigin";
 import { REQUEST_ID_HEADER, resolveRequestId } from "@/lib/observability/requestId";
+import { logApiError } from "@/lib/observability/logger";
 
 export const runtime = "nodejs";
 
@@ -91,7 +92,7 @@ export async function POST(req: NextRequest) {
     await prisma.usageEvent.createMany({ data: rows });
     return NextResponse.json({ ok: true, inserted: rows.length }, { headers });
   } catch (error) {
-    console.error("[analytics/collect]", requestId, error);
+    logApiError("analytics:collect", req, "collect failed", error, { requestId });
     // 埋点失败不影响页面：对外成功，避免客户端重试风暴
     return NextResponse.json({ ok: false }, { status: 200, headers });
   }

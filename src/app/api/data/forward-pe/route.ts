@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchForwardEpsFromFmp } from "@/lib/data/fmpForwardPe";
+import { logApiError } from "@/lib/observability/logger";
 
 /**
  * GET /api/data/forward-pe?symbol=AAPL
@@ -25,7 +26,7 @@ export async function GET(req: NextRequest) {
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : "未知错误";
-    console.error(`[forward-pe] ${symbol}: ${message}`);
+    logApiError("data:forward-pe", req, "forward pe fetch failed", message, { symbol });
     const empty =
       message.includes("未返回") ||
       message.includes("无效") ||

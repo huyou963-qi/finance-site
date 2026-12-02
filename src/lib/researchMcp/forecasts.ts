@@ -2,7 +2,11 @@ import { computeUsCpiNowcast, toPublicUsCpiPayload } from "@/lib/forecast/usCpi/
 import { computeUsNfpNowcast, toPublicUsNfpPayload } from "@/lib/forecast/usNfp/service";
 import { computeUsGdpNowcast, toPublicUsGdpPayload } from "@/lib/forecast/usGdp/service";
 import { MarketError } from "@/lib/market/schema";
+import { createBoundedCache } from "@/lib/observability/boundedCache";
+import { createLogger } from "@/lib/observability/logger";
 import { absoluteUrl } from "@/lib/seo/siteUrl";
+
+const forecastLog = createLogger("research-mcp:forecasts");
 
 export const forecastFeatures = {
   "us-cpi": "forecast-us-cpi",
@@ -34,23 +38,28 @@ async function computeSummary(key: Forecast) {
   return { forecast: key, generatedAt, targetQuarter, latestQuarter, asOf, nowcast, low, high, unit: "real_percent_qoq_annualized", websiteUrl };
 }
 
-const cache = new Map<Forecast, { expiresAt: number; result: Awaited<ReturnType<typeof computeSummary>> | null }>();
+type ForecastSummaryResult = Awaited<ReturnType<typeof computeSummary>>;
+const cache = createBoundedCache<ForecastSummaryResult | null>({
+  name: "research-mcp:forecasts",
+  maxEntries: 16,
+  ttlMs,
+});
 const inFlight = new Map<Forecast, ReturnType<typeof computeSummary>>();
 
 export async function getForecastSummary(key: Forecast) {
   const hit = cache.get(key);
-  if (hit && hit.expiresAt > Date.now()) {
-    if (hit.result) return hit.result;
+  if (hit !== undefined) {
+    if (hit) return hit;
     throw new MarketError("FORECAST_UNAVAILABLE", "站内数据暂不足以生成预测摘要");
   }
   const pending = inFlight.get(key);
   if (pending) return pending;
   const work = computeSummary(key).then(result => {
-    cache.set(key, { expiresAt: Date.now() + ttlMs, result });
+    cache.set(key, result, ttlMs);
     return result;
   }).catch(error => {
-    console.error("[research-mcp] forecast unavailable", key, error);
-    cache.set(key, { expiresAt: Date.now() + 60_000, result: null });
+    forecastLog.error("forecast unavailable", { forecast: key, error });
+    cache.set(key, null, 60_000);
     throw new MarketError("FORECAST_UNAVAILABLE", "站内数据暂时无法生成预测摘要");
   }).finally(() => inFlight.delete(key));
   inFlight.set(key, work);

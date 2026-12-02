@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { Link } from "@/i18n/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useVisibleFeatures } from "@/hooks/useVisibleFeatures";
@@ -28,13 +29,17 @@ import {
   type StockDataResponse,
   type StockDataRow,
 } from "@/lib/equity/stockData/types";
-import { CellSeriesPanel } from "./CellSeriesPanel";
 import { DataGrid } from "./DataGrid";
 import { IndicatorPanel } from "./IndicatorPanel";
 import { ParamEditor } from "./ParamEditor";
 import { StockPoolPanel, type PickedStock } from "./StockPoolPanel";
 import { TemplatePanel } from "./TemplatePanel";
 import { useTr } from "@/i18n/TextProvider";
+
+const CellSeriesPanel = dynamic(
+  () => import("./CellSeriesPanel").then((m) => m.CellSeriesPanel),
+  { ssr: false },
+);
 
 type Draft = { stocks: PickedStock[]; columns: ColumnSpec[] };
 type Editor = { mode: "add"; defs: IndicatorDef[] } | { mode: "edit"; keys: string[] };

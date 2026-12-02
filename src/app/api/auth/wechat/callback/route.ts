@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { logApiError } from "@/lib/observability/logger";
 import { bindWechatToUser, getUserByRequest, loginOrRegisterWechat } from "@/lib/auth";
 import {
   clearOAuthStateCookie,
@@ -41,7 +42,7 @@ export async function GET(req: NextRequest) {
     return finish(res);
   } catch (e) {
     const message = e instanceof Error ? e.message : "微信登录失败";
-    console.error("[wechat] callback failed:", message);
+    logApiError("auth:wechat", req, "callback failed", message);
     return finish(wechatResultRedirect({ error: message }));
   }
 }

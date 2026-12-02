@@ -3,6 +3,7 @@ import { getUserByRequest } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { parseWatchlistBackup, WATCHLIST_BACKUP_MAX_BYTES, validateWatchlistStockOrder, validateWatchlistTabOrder, parseWatchlistGroupId, parseWatchlistGroupName, parseWatchlistItem, parseWatchlistSymbol } from "@/lib/data/marketWatchlist";
 import { importMarketWatchlist, listMarketWatchlist } from "@/lib/data/marketWatchlistStore";
+import { logApiError } from "@/lib/observability/logger";
 import { requireSameOrigin, sameOriginErrorResponse } from "@/lib/http/sameOrigin";
 
 const headers = { "Cache-Control": "private, no-store" };
@@ -12,7 +13,7 @@ export async function GET(req: NextRequest) {
     const user = await getUserByRequest(req);
     return NextResponse.json({ userId: user?.id ?? null, ...(user ? await listMarketWatchlist(user.id) : { stocks: [], groups: [] }) }, { headers });
   } catch (error) {
-    console.error("[market-watchlist] load failed", error);
+    logApiError("tools:market-watchlist", req, "load failed", error);
     return NextResponse.json({ error: "无法加载自选股，请稍后重试" }, { status: 500, headers });
   }
 }
@@ -58,7 +59,7 @@ async function mutate(req: NextRequest, remove: boolean) {
   } catch (error) {
     const originErr = sameOriginErrorResponse(error);
     if (originErr) return NextResponse.json({ error: originErr.error }, { status: originErr.status, headers });
-    console.error("[market-watchlist] save failed", error);
+    logApiError("tools:market-watchlist", req, "save failed", error);
     return NextResponse.json({ error: "无法保存自选股，请稍后重试" }, { status: 500, headers });
   }
 }
@@ -140,7 +141,7 @@ export async function PATCH(req: NextRequest) {
     const originErr = sameOriginErrorResponse(error);
     if (originErr) return NextResponse.json({ error: originErr.error }, { status: originErr.status, headers });
     if (error && typeof error === "object" && "code" in error && error.code === "P2002") return NextResponse.json({ error: "组名已存在" }, { status: 400, headers });
-    console.error("[market-watchlist] group change failed", error);
+    logApiError("tools:market-watchlist", req, "group change failed", error);
     return NextResponse.json({ error: "无法保存分组，请稍后重试" }, { status: 500, headers });
   }
 }

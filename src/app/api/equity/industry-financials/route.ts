@@ -3,6 +3,7 @@ import { getViewerFromRequest, loadFeatureAccessPolicy } from "@/lib/access/feat
 import { resolveFeatureAccess } from "@/lib/access/featureCatalog";
 import { GICS_SECTOR_DEFS } from "@/lib/equity/gicsCatalog";
 import { industryFinancialResponse, loadIndustryFinancials } from "@/lib/equity/industryFinancialsStore";
+import { logApiError } from "@/lib/observability/logger";
 
 export async function GET(req: NextRequest) {
   const params = req.nextUrl.searchParams;
@@ -23,7 +24,7 @@ export async function GET(req: NextRequest) {
     if (!response) return NextResponse.json({ error: "报告期不在所选历史区间内" }, { status: 400 });
     return NextResponse.json(response, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
-    console.error("[industry-financials]", error);
+    logApiError("equity:industry-financials", req, "load failed", error);
     return NextResponse.json({ error: "行业财务暂时无法读取，请稍后重试" }, { status: 503 });
   }
 }
