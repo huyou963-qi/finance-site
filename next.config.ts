@@ -10,8 +10,6 @@ const nextConfig: NextConfig = {
    * 仅影响 `next dev`；`next build` / `next start` 生产环境本身不会显示该按钮。
    */
   devIndicators: false,
-  /** TWS Socket API（@stoqey/ib）仅服务端使用 */
-  serverExternalPackages: ["@stoqey/ib"],
   webpack: (config, { isServer }) => {
     if (!isServer) {
       config.resolve.fallback = {
