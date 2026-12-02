@@ -74,7 +74,17 @@ async function main(){
     deficit:reconciliation("treasury_mts_m01_deficit",[["treasury_mts_m06_financing_total",1]]),
     marketable:reconciliation("treasury_mspd_marketable_outstanding",["bills","notes","bonds","tips","frn","ffb"].map(k=>[`treasury_mspd_${k}_outstanding`,1]),3.5,"百万美元（7项独立取整容差）"),
   };
-  const rawAudit=[];
+  const rawAudit: Array<{
+    code: string;
+    dataset: string;
+    count: number;
+    first: string | undefined;
+    latest: string | undefined;
+    packageId: string | null | undefined;
+    releaseRule: unknown;
+    storage: string;
+    catalogMeaning: string;
+  }> = [];
   for(const config of FISCAL_RAW_SUBSCRIPTIONS){
     const dataset=config.key.slice(4),sub=instruments.find(r=>r.code===config.code)?.dataSubscription;
     const count=await prisma.treasurySourceSnapshot.count({where:{dataset}});

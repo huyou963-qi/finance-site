@@ -28,23 +28,27 @@ import {
 
 const CACHE_TTL_MS = 15_000;
 
-let cache: { policy: FeatureAccessPolicy; at: number } | null = null;
+type PolicyCacheEntry = { policy: FeatureAccessPolicy; at: number };
+const globalForFeatureAccess = globalThis as typeof globalThis & {
+  __financeFeatureAccessPolicyCache?: PolicyCacheEntry | null;
+};
 
 export function invalidateFeatureAccessCache(): void {
-  cache = null;
+  globalForFeatureAccess.__financeFeatureAccessPolicyCache = null;
 }
 
 /**
  * 读取策略。库中无行时用代码默认策略；读库失败则抛出原错误（fail-closed），
  * 由 FeatureGate / API 调用方映射为「暂时不可用」，不得退回默认策略放行。
- * 15 秒内存缓存：导航栏与每个页面守卫都要读，避免每次请求打库。
+ * 15 秒进程级内存缓存（挂在 globalThis 以保证 Route Handler 与 RSC 分包/测试加载器共享同一份失效状态）。
  */
 export async function loadFeatureAccessPolicy(): Promise<FeatureAccessPolicy> {
   const now = Date.now();
-  if (cache && now - cache.at < CACHE_TTL_MS) return cache.policy;
+  const cached = globalForFeatureAccess.__financeFeatureAccessPolicyCache;
+  if (cached && now - cached.at < CACHE_TTL_MS) return cached.policy;
   const row = await prisma.featureAccessPolicy.findUnique({ where: { id: "default" } });
   const policy = row ? normalizeFeatureAccessPolicy(row.policy) : defaultFeatureAccessPolicy();
-  cache = { policy, at: now };
+  globalForFeatureAccess.__financeFeatureAccessPolicyCache = { policy, at: now };
   return policy;
 }
 

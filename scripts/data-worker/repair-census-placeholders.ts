@@ -16,7 +16,15 @@ async function main() {
   if (limit >= new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))) throw new Error("Publication boundary must precede this month");
   const subs = await prisma.dataSubscription.findMany({ where: { sourceId: "us-census-trade-detail" },
     include: { instrument: { select: { id: true, code: true } } } });
-  const candidates = [];
+  const candidates: Array<{
+    code: string;
+    subscriptionId: string;
+    instrumentId: string;
+    cutoff: Date;
+    ended: boolean;
+    previousEnabled: boolean;
+    rows: Array<{ id: string; obsDate: Date; value: number }>;
+  }> = [];
   for (const sub of subs) {
     if (!/^census_us_trade_(?:exports|imports)_country_(?:nsa_)?\d{4}$/.test(sub.instrument.code)) continue;
     const ended = sub.instrument.code.includes("_country_nsa_") ? US_TRADE_COUNTRY_END_PERIODS[sub.instrument.code.slice(-4)] : undefined;

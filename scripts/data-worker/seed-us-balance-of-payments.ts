@@ -10,6 +10,7 @@ import {
   InstrumentKind,
   PrismaClient,
   SourceAdapterKind,
+  Prisma,
 } from "@prisma/client";
 import { computeNextRunAt } from "../../src/lib/data/scheduler/releaseRule";
 import {
@@ -78,7 +79,7 @@ async function main() {
         freqLabel: row.freqLabel,
         unit: row.unit,
         fredSeriesId: row.fredId,
-        metadata,
+        metadata: metadata as Prisma.InputJsonValue,
         externalRefs: {
           catalogKey: `fred:${row.fredId}`,
           agencyId: "us-fred",
@@ -91,7 +92,7 @@ async function main() {
         freqLabel: row.freqLabel,
         unit: row.unit,
         fredSeriesId: row.fredId,
-        metadata,
+        metadata: metadata as Prisma.InputJsonValue,
         externalRefs: {
           catalogKey: `fred:${row.fredId}`,
           agencyId: "us-fred",

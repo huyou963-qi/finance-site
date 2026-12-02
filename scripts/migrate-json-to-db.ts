@@ -42,6 +42,7 @@ type PendingDb = {
     token: string;
     username: string;
     email: string;
+    phone?: string;
     passHash: string;
     passSalt: string;
     createdAt: string;
@@ -143,6 +144,7 @@ async function migratePending(): Promise<void> {
         token: p.token,
         username: p.username,
         email: p.email,
+        phone: p.phone ?? "",
         passHash: p.passHash,
         passSalt: p.passSalt,
         createdAt: new Date(p.createdAt),

@@ -138,7 +138,7 @@ async function main() {
       `✓ ${expected.code} observations=${instrument._count.macroPoints}` +
         ` first=${firstObs?.toISOString().slice(0, 10) ?? "—"}` +
         ` last=${lastObs?.toISOString().slice(0, 10) ?? "—"}` +
-        ` next=${instrument.dataSubscription.nextRunAt?.toISOString() ?? "—"}`,
+        ` next=${instrument.dataSubscription?.nextRunAt?.toISOString() ?? "—"}`,
     );
   }
   if (errors) throw new Error(`[verify-gold-market] 失败：${errors}`);

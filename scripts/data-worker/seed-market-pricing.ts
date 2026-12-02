@@ -9,6 +9,7 @@ import {
   InstrumentKind,
   PrismaClient,
   SourceAdapterKind,
+  Prisma,
 } from "@prisma/client";
 import {
   MARKET_PRICING_FRED_SERIES,
@@ -73,7 +74,7 @@ async function main() {
         freqLabel: item.freqLabel,
         unit: item.unit,
         fredSeriesId: item.fredId,
-        metadata,
+        metadata: metadata as Prisma.InputJsonValue,
         externalRefs: {
           catalogKey: `fred:${item.fredId}`,
           agencyId: "us-fred",
@@ -86,7 +87,7 @@ async function main() {
         freqLabel: item.freqLabel,
         unit: item.unit,
         fredSeriesId: item.fredId,
-        metadata,
+        metadata: metadata as Prisma.InputJsonValue,
       },
     });
 

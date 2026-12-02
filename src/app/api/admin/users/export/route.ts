@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyAdminCredentials } from "@/lib/auth";
-import { requireAdminPermission } from "@/lib/auth/requireAdmin";
+import { adminErrorResponse, requireAdminPermission } from "@/lib/auth/requireAdmin";
 import { buildAdminUserWhere } from "@/lib/auth/adminUsers";
 import { prisma } from "@/lib/prisma";
 import crypto from "node:crypto";
@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
     const csv = `\uFEFF${[header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
     return new NextResponse(csv, { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="users-${new Date().toISOString().slice(0, 10)}.csv"`, "Cache-Control": "no-store" } });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "导出失败";
-    return NextResponse.json({ error: message }, { status: message.includes("未登录") ? 401 : message.includes("权限") ? 403 : 400 });
+    const { message, status } = adminErrorResponse(error, { fallbackMessage: "导出失败", fallbackStatus: 400 });
+    return NextResponse.json({ error: message }, { status });
   }
 }

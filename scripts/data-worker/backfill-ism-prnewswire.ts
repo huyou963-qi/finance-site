@@ -80,7 +80,7 @@ async function main() {
         worst = null;
         break; // 有仪器完全没数据：不设下界，全量回填（受 --max-pages 限制）
       }
-      if (worst === undefined || d < worst) worst = d;
+      if (worst === undefined || worst === null || d < worst) worst = d;
     }
     resumeFrom = worst ?? null;
   }

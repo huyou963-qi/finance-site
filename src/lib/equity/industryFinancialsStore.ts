@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { createBoundedCache, estimateJsonBytes } from "@/lib/observability/boundedCache";
 import { prisma } from "@/lib/prisma";
 import { GICS_SECTOR_DEFS } from "./gicsCatalog";
 import { latestCompletedQuarter } from "./fundamentalsAgg";
@@ -118,7 +119,13 @@ async function readIndustryFinancials(options: IndustryFinancialOptions, db: Pri
 }
 
 type CachedHistory = Awaited<ReturnType<typeof readIndustryFinancials>>;
-const cache = new Map<string, { value: CachedHistory; expiresAt: number; bytes: number }>();
+const cache = createBoundedCache<CachedHistory>({
+  name: "equity:industry-financials",
+  maxEntries: 11,
+  ttlMs: TTL_MS,
+  maxBytes: MAX_CACHE_BYTES,
+  sizeOf: estimateJsonBytes,
+});
 const pending = new Map<string, Promise<CachedHistory>>();
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -126,7 +133,7 @@ let queue: Promise<unknown> = Promise.resolve();
 export function loadIndustryFinancials(options: IndustryFinancialOptions, { bounded = false } = {}): Promise<CachedHistory> {
   const key = `${options.etf}:${options.quarters}:${options.membership}`;
   const hit = cache.get(key);
-  if (hit && hit.expiresAt > Date.now()) return Promise.resolve(hit.value);
+  if (hit) return Promise.resolve(hit);
   const running = pending.get(key);
   if (running) return running;
   const work = queue.catch(() => undefined).then(async () => {
@@ -137,13 +144,7 @@ export function loadIndustryFinancials(options: IndustryFinancialOptions, { boun
           return readIndustryFinancials(options, tx);
         }, { maxWait: 2000, timeout: 15000 })
       : await readIndustryFinancials(options, prisma);
-    const bytes = Buffer.byteLength(JSON.stringify(value));
-    for (const [entryKey, entry] of cache) if (entry.expiresAt <= Date.now()) cache.delete(entryKey);
-    cache.delete(key);
-    if (bytes <= MAX_CACHE_BYTES) {
-      while (cache.size >= 11 || [...cache.values()].reduce((sum, item) => sum + item.bytes, 0) + bytes > MAX_CACHE_BYTES) cache.delete(cache.keys().next().value!);
-      cache.set(key, { value, expiresAt: Date.now() + TTL_MS, bytes });
-    }
+    cache.set(key, value);
     return value;
   });
   queue = work;

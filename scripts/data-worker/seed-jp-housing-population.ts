@@ -1,5 +1,5 @@
 import { loadEnvConfig } from "@next/env";
-import { DataFetchMethod, DataGranularity, InstrumentKind, PrismaClient, SourceAdapterKind } from "@prisma/client";
+import { DataFetchMethod, DataGranularity, InstrumentKind, Prisma, PrismaClient, SourceAdapterKind } from "@prisma/client";
 import { PHASE5_DATA_SOURCES } from "../../src/lib/data/scheduler/phase5SeedCatalog";
 import {
   buildJpHousingPopulationMetadata,
@@ -16,8 +16,8 @@ async function upsertSeries(input: { code: string; name: string; unit: string; f
   const oldMetadata = previous?.metadata && typeof previous.metadata === "object" && !Array.isArray(previous.metadata) ? previous.metadata : {};
   const instrument = await prisma.instrument.upsert({
     where: { code: input.code },
-    create: { code: input.code, kind: InstrumentKind.MACRO_SERIES, name: `日本：${input.name}`, unit: input.unit, freqLabel: input.freqLabel, metadata: { ...oldMetadata, ...input.metadata }, externalRefs: { sourceId: input.sourceId, catalogKey: `mds:${input.code}` } },
-    update: { name: `日本：${input.name}`, unit: input.unit, freqLabel: input.freqLabel, metadata: { ...oldMetadata, ...input.metadata }, externalRefs: { sourceId: input.sourceId, catalogKey: `mds:${input.code}` } },
+    create: { code: input.code, kind: InstrumentKind.MACRO_SERIES, name: `日本：${input.name}`, unit: input.unit, freqLabel: input.freqLabel, metadata: { ...oldMetadata, ...input.metadata } as Prisma.InputJsonValue, externalRefs: { sourceId: input.sourceId, catalogKey: `mds:${input.code}` } },
+    update: { name: `日本：${input.name}`, unit: input.unit, freqLabel: input.freqLabel, metadata: { ...oldMetadata, ...input.metadata } as Prisma.InputJsonValue, externalRefs: { sourceId: input.sourceId, catalogKey: `mds:${input.code}` } },
   });
   await prisma.dataSubscription.upsert({
     where: { instrumentId: instrument.id },

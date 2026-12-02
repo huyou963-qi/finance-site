@@ -1,5 +1,5 @@
 import { loadEnvConfig } from "@next/env";
-import { PrismaClient, InstrumentKind, SourceAdapterKind, DataFetchMethod } from "@prisma/client";
+import { PrismaClient, InstrumentKind, SourceAdapterKind, DataFetchMethod, type DataGranularity } from "@prisma/client";
 import { FISCAL_FRED_SERIES } from "../../src/lib/data/scheduler/fiscalFredSeedCatalog";
 import { FISCAL_NATIVE_TREASURY, FISCAL_HOLDER_FRED, FISCAL_RAW_SUBSCRIPTIONS } from "../../src/lib/data/scheduler/usFiscalFoundation/catalog";
 import { RELEASE_PACKAGE_CATALOG } from "../../src/lib/data/scheduler/releasePackageCatalog";
@@ -8,7 +8,7 @@ import { fetchSubscriptionIncremental } from "../../src/lib/data/scheduler/fetch
 import { clearFredCatalogCache } from "../../src/lib/data/fredCatalog";
 loadEnvConfig(process.cwd());
 const prisma = new PrismaClient();
-const frequency = { DAILY: "日", WEEKLY: "周", MONTHLY: "月", QUARTERLY: "季", ANNUAL: "年" };
+const frequency: Record<DataGranularity, string> = { DAILY: "日", WEEKLY: "周", MONTHLY: "月", QUARTERLY: "季", ANNUAL: "年", IRREGULAR: "不定期" };
 
 async function main() {
   const syncOnly = process.argv.includes("--sync-only");

@@ -22,7 +22,7 @@ async function withMigratedDb<T>(fn: (url: string) => Promise<T>): Promise<T> {
     runPrismaMigrateDeploy(isolated.url);
     process.env.DATABASE_URL = isolated.url;
     process.env.APP_BASE_URL = process.env.APP_BASE_URL ?? "http://localhost:3000";
-    process.env.NODE_ENV = "test";
+    (process.env as Record<string, string | undefined>).NODE_ENV = "test";
     return await fn(isolated.url);
   } finally {
     await isolated.drop();
@@ -101,9 +101,9 @@ async function assertions(url: string): Promise<void> {
   );
   const { GET: klines } = await import("../../../src/app/api/data/klines/route");
   const { GET: accessFeatures } = await import("../../../src/app/api/access/features/route");
-  const { invalidateFeatureAccessCache } = await import("../../../src/lib/access/featureAccess");
+  const { invalidateFeatureAccessCache } = await import("@/lib/access/featureAccess");
   const { registerOrReplaceKlineProvider } = await import(
-    "../../../src/lib/data/providers/klineProviderRegistry"
+    "@/lib/data/providers/klineProviderRegistry"
   );
 
   function req(path: string, init?: { method?: string; body?: unknown; session?: string }) {
@@ -243,7 +243,9 @@ async function assertions(url: string): Promise<void> {
 
   invalidateFeatureAccessCache();
   // Prisma model delegates expose methods via Proxy; node:test mock.method sees an
-  // own property with value undefined. Override the own property for this assertion.
+  // own property with value undefined. Override the own property for this assertion
+  // and restore the original delegate method in finally.
+  const origFindUnique = prisma.featureAccessPolicy.findUnique;
   Object.defineProperty(prisma.featureAccessPolicy, "findUnique", {
     configurable: true,
     writable: true,
@@ -259,7 +261,11 @@ async function assertions(url: string): Promise<void> {
     assert.equal(unavailableBody.features, undefined, "fail-closed must not return default catalog");
     assertNoLeak(JSON.stringify(unavailableBody));
   } finally {
-    Reflect.deleteProperty(prisma.featureAccessPolicy, "findUnique");
+    Object.defineProperty(prisma.featureAccessPolicy, "findUnique", {
+      configurable: true,
+      writable: true,
+      value: origFindUnique,
+    });
     invalidateFeatureAccessCache();
   }
 

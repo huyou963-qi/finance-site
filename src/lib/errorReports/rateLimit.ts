@@ -1,19 +1,26 @@
+import { createBoundedCache } from "@/lib/observability/boundedCache";
+
 type Bucket = { count: number; resetAt: number };
 
-const buckets = new Map<string, Bucket>();
-const alertCooldown = new Map<string, number>();
+const buckets = createBoundedCache<Bucket>({
+  name: "error-reports:rate-limit",
+  maxEntries: 5_000,
+  ttlMs: 60 * 60_000,
+});
+
+const alertCooldown = createBoundedCache<number>({
+  name: "error-reports:alert-cooldown",
+  maxEntries: 2_000,
+  ttlMs: 60 * 60_000,
+});
 
 let lastPruneAt = 0;
 const PRUNE_EVERY_MS = 60_000;
 
-/** 清理已过期的限流 / 告警冷却键，避免 Map 无限增长。 */
+/** 清理已过期的限流 / 告警冷却键，避免缓存堆积。 */
 export function pruneRateLimitMaps(now = Date.now()): void {
-  for (const [key, bucket] of buckets) {
-    if (bucket.resetAt <= now) buckets.delete(key);
-  }
-  for (const [key, until] of alertCooldown) {
-    if (until <= now) alertCooldown.delete(key);
-  }
+  buckets.prune(now);
+  alertCooldown.prune(now);
   lastPruneAt = now;
 }
 
@@ -37,7 +44,7 @@ export function allowRateLimit(
   const existing = buckets.get(key);
   if (!existing || existing.resetAt <= now) {
     if (add > max) return false;
-    buckets.set(key, { count: add, resetAt: now + windowMs });
+    buckets.set(key, { count: add, resetAt: now + windowMs }, windowMs);
     return true;
   }
   if (existing.count + add > max) return false;
@@ -51,7 +58,7 @@ export function shouldSkipAlert(fingerprint: string, cooldownMs: number): boolea
   maybePrune(now);
   const until = alertCooldown.get(fingerprint);
   if (until && until > now) return true;
-  alertCooldown.set(fingerprint, now + cooldownMs);
+  alertCooldown.set(fingerprint, now + cooldownMs, cooldownMs);
   return false;
 }
 

@@ -12,11 +12,18 @@ import type {
 } from "@/lib/data/providers/klineProviderTypes";
 import type { KlineFetchWindowOptions, KlinePayload } from "@/lib/data/types";
 
-const registry = new Map<KlineProviderId, KlineMarketDataProvider>([
+const globalForKlineRegistry = globalThis as typeof globalThis & {
+  __financeKlineProviderRegistry?: Map<KlineProviderId, KlineMarketDataProvider>;
+};
+
+const registry = (globalForKlineRegistry.__financeKlineProviderRegistry ??= new Map<
+  KlineProviderId,
+  KlineMarketDataProvider
+>([
   ["yahoo", yahooKlineProvider],
   ["eastmoney", eastmoneyKlineProvider],
   ["fred", macroYieldKlineProvider],
-]);
+]));
 
 const responseCache = new KlineResponseCache(postgresKlineCacheStore);
 const emergencyCache = new KlineResponseCache(new MemoryKlineCacheStore());

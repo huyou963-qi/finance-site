@@ -1,6 +1,6 @@
 /** Seed the BLS/FRED Final Demand PPI source indices. */
 import { loadEnvConfig } from "@next/env";
-import { DataFetchMethod, InstrumentKind, PrismaClient, SourceAdapterKind } from "@prisma/client";
+import { DataFetchMethod, InstrumentKind, Prisma, PrismaClient, SourceAdapterKind } from "@prisma/client";
 import { computeNextRunAt } from "../../src/lib/data/scheduler/releaseRule";
 import {
   buildPpiInstrumentMetadata,
@@ -44,7 +44,7 @@ async function main() {
         freqLabel: item.freqLabel,
         unit: item.unit,
         fredSeriesId: item.fredId,
-        metadata: buildPpiInstrumentMetadata(item, existingMeta),
+        metadata: buildPpiInstrumentMetadata(item, existingMeta) as Prisma.InputJsonValue,
         externalRefs: { catalogKey: `fred:${item.fredId}`, agencyId: "us-fred", sourceId: "fred" },
       },
       update: {
@@ -52,7 +52,7 @@ async function main() {
         freqLabel: item.freqLabel,
         unit: item.unit,
         fredSeriesId: item.fredId,
-        metadata: buildPpiInstrumentMetadata(item, existingMeta),
+        metadata: buildPpiInstrumentMetadata(item, existingMeta) as Prisma.InputJsonValue,
         externalRefs: { catalogKey: `fred:${item.fredId}`, agencyId: "us-fred", sourceId: "fred" },
       },
     });

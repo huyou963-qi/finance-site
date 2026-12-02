@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyAdminCredentials } from "@/lib/auth";
-import { requireAdminPermission } from "@/lib/auth/requireAdmin";
+import { adminErrorResponse, requireAdminPermission } from "@/lib/auth/requireAdmin";
 import { adjustCredits, changeMembership } from "@/lib/auth/adminMembership";
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
@@ -13,7 +13,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (body.kind === "membership" && body.action) return NextResponse.json(await changeMembership(id, actor, { ...body, action: body.action }));
     throw new Error("操作类型不正确");
   } catch (error) {
-    const message = error instanceof Error ? error.message : "操作失败";
-    return NextResponse.json({ error: message }, { status: message.includes("未登录") ? 401 : message.includes("权限") ? 403 : 400 });
+    const { message, status } = adminErrorResponse(error, { fallbackMessage: "操作失败", fallbackStatus: 400 });
+    return NextResponse.json({ error: message }, { status });
   }
 }

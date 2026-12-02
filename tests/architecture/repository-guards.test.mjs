@@ -111,3 +111,73 @@ test("tests do not depend on ignored machine-local runtime files", () => {
     `tests reference ignored local files; use inline data or committed fixtures:\n${violations.join("\n")}`,
   );
 });
+
+test("requireAdmin enforces same-origin protection on state-changing requests", () => {
+  const guardSource = source(resolve(root, "src", "lib", "auth", "requireAdmin.ts"));
+  assert.match(guardSource, /\brequireSameOrigin\s*\(/);
+  assert.match(guardSource, /\bisStateChangingMethod\s*\(/);
+  assert.match(guardSource, /\bAdminAuthError\b/);
+  assert.doesNotMatch(guardSource, /includes\(\s*["']未登录["']\s*\)|includes\(\s*["']权限["']\s*\)/);
+});
+
+test("admin API routes use adminErrorResponse instead of brittle substring auth checks", () => {
+  const apiRoot = resolve(root, "src", "app", "api", "admin");
+  const violations = walk(apiRoot, (path) => path.endsWith("route.ts")).filter((file) => {
+    const text = source(file);
+    return /includes\(\s*["']未登录["']\s*\)|includes\(\s*["']权限["']\s*\)/.test(text);
+  });
+  assert.deepEqual(
+    violations,
+    [],
+    `admin routes still classify auth errors by Chinese substring matching:\n${violations.join("\n")}`,
+  );
+});
+
+test("scripts directory is covered by TypeScript typecheck in verify:quick", () => {
+  const scriptsTsconfig = JSON.parse(source(resolve(root, "tsconfig.scripts.json")));
+  assert.ok(
+    Array.isArray(scriptsTsconfig.include) &&
+      scriptsTsconfig.include.some((pattern) => String(pattern).startsWith("scripts/")),
+    "tsconfig.scripts.json must include scripts/**",
+  );
+  const pkg = JSON.parse(source(resolve(root, "package.json")));
+  assert.match(String(pkg.scripts?.["typecheck:scripts"] ?? ""), /tsc\s+--noEmit\s+-p\s+tsconfig\.scripts\.json/);
+  assert.match(String(pkg.scripts?.["verify:quick"] ?? ""), /\btypecheck:scripts\b/);
+});
+
+test("high-risk in-process server caches use canonical createBoundedCache", () => {
+  const managedCacheFiles = [
+    "src/lib/forecast/usCpi/service.ts",
+    "src/lib/forecast/usNfp/service.ts",
+    "src/lib/forecast/usGdp/service.ts",
+    "src/lib/market/data.ts",
+    "src/lib/equity/industryFinancialsStore.ts",
+    "src/lib/equity/sectorStageTransmission.ts",
+    "src/lib/equity/sectorRegimeForwardStudy.ts",
+    "src/app/api/equity/sector-performance/route.ts",
+    "src/lib/data/indicatorSearch.ts",
+    "src/lib/data/marketQuoteProvider.ts",
+    "src/lib/data/eastmoneySearch.ts",
+    "src/lib/errorReports/rateLimit.ts",
+  ];
+  const violations = managedCacheFiles.filter(
+    (rel) => !/\bcreateBoundedCache\s*[<(]/.test(source(resolve(root, rel))),
+  );
+  assert.deepEqual(
+    violations,
+    [],
+    `managed server caches must use createBoundedCache:\n${violations.join("\n")}`,
+  );
+});
+
+test("scheduler dispatch delegates to registry and MacroSection uses single-source template/label registries", () => {
+  const dispatcher = source(
+    resolve(root, "src", "lib", "data", "scheduler", "fetchSubscriptionIncremental.ts"),
+  );
+  assert.match(dispatcher, /\bresolveRestFetchIncremental\s*\(/);
+  assert.match(dispatcher, /\bresolveBulkFetchIncremental\s*\(/);
+
+  const macroSection = source(resolve(root, "src", "app", "macro", "MacroSection.tsx"));
+  assert.match(macroSection, /\bHARDCODED_BUILTIN_TEMPLATE_LIST\b/);
+  assert.match(macroSection, /\bMACRO_VIRTUAL_KEY_LABELS\b/);
+});

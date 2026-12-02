@@ -1,10 +1,9 @@
 import type { NextRequest } from "next/server";
+import { AppError } from "./appError";
 
-export class SameOriginError extends Error {
-  readonly status = 403;
-  readonly code = "INVALID_ORIGIN";
+export class SameOriginError extends AppError {
   constructor(message = "请从本站页面操作") {
-    super(message);
+    super(message, { code: "INVALID_ORIGIN", status: 403, expose: true });
     this.name = "SameOriginError";
   }
 }

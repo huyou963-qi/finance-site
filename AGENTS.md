@@ -6,6 +6,10 @@
 
 本地/内网部署的金融数据站：**宏观仪表盘**（ECharts + PostgreSQL/FMP/FRED）+ **美股 K 线行情**（Lightweight Charts + Yahoo Finance，全美股日线落库 + 精确复权）+ **美股行业**（GICS Sector ETF / 财报 / 经营叙事）+ 用户认证与部分工具页。
 
+## 新功能设计要求
+
+- **新增功能应在设计阶段考虑 MCP 和 AI 调用**。明确外部 AI 可完成的任务、需要的输入和可核验的输出。适合开放的能力应复用现有业务逻辑，并沿用网站的账号、功能权限与发布规则。暂不接入 MCP 时，在功能设计中说明原因。
+
 ## 页面设计约束
 
 - **修改单个模板时，严格沿用现有模板框架**：只调整目标模板的指标、运算、布局配置和说明。沿用项目已有的图表、数据提取和导航入口。若需求需要改动共用框架或新增页面、入口或功能，须先单独与用户确认范围。
@@ -394,6 +398,8 @@ npm run events:import-ingest -- <file.json>
 | 看 Actions 日志与 `pm2 list`（进程名 `finance-site-a|b`） | 用 `git status` 判断是否已部署最新版 |
 | deploy 失败时手动 `npm run data:apply` | `pg_dump` 同步开发库 |
 
+**生产库备份到家里群晖**：香港 cron 本机生成（业务表每天、`mds` 核心每周、PG17 物理备份月全量+周增量），群晖（192.168.1.12，容器 `finance-db-backup`，数据在共享文件夹 `db-backup`）只读 rsync 限速拉取并每周/每月自动恢复演练。香港公网出口只有约 1 Mbps：不要跨境直接跑 `pg_dump`，也不要做 WAL 实时流复制。部署与恢复步骤见 [docs/OPS_NAS_BACKUP.md](./docs/OPS_NAS_BACKUP.md)。
+
 **主机卡死排查落盘**（心跳 + 压力现场 + 开机捞 OOM）：见 [docs/OPS_HOST_DIAGNOSTICS.md](./docs/OPS_HOST_DIAGNOSTICS.md)；部署后在服务器装一次 cron（`host-diagnostics-snapshot.sh` 每 2 分钟）。
 
 ## 部署参考（内网 Windows）
@@ -404,3 +410,5 @@ npm run start   # 默认 3000
 ```
 
 构建前停止占用 Prisma 引擎的 node 进程。外网访问需自行配置反向代理与 DNS。
+
+「美国 GDP 支出法结构与增长拉动」：`data:seed-us-gdp-expenditure` / `data:sync-us-gdp-expenditure` / `data:verify-us-gdp-expenditure -- --db --live`；四条名义支出金额和四条官方贡献百分点，均季度季调折年，复用 `us.bea.gdp` 发布包，完整回读修订。目录「国民经济 > GDP：支出法名义金额 / GDP：实际增长拉动」。名义金额自 1947Q1、贡献自 1947Q2；占比只在模板以同季度名义 GDP 计算，不以链价金额推算。详见 [docs/US_GDP_EXPENDITURE.md](./docs/US_GDP_EXPENDITURE.md)。

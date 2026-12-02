@@ -94,7 +94,7 @@ test("已翻译的功能页：组件里没有未包裹的中文，且每条原�
   const unwrapped: string[] = [];
   const missing = new Set<string>();
   for (const file of files()) {
-    const code = readFileSync(file, "utf8");
+    const code = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
     const trName = /const tx = (useTr\(\)|await getServerTr\(\))/.test(code) ? "tx" : "tr";
     const threadHelpers = THREADED_PATHS.some((p) => file.includes(`/${p}`));
     const scan = scanFile(file, code, { trName, threadHelpers });

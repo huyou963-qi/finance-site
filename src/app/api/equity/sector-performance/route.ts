@@ -2,10 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { apiErrorResponse } from "@/lib/api/eventAuth";
 import { GICS_SECTOR_DEFS, type GicsSector, normalizeGicsSector } from "@/lib/equity/gicsCatalog";
 import { fetchFmpSectorPerformance } from "@/lib/equity/fmpEquity";
+import { createBoundedCache, estimateJsonBytes } from "@/lib/observability/boundedCache";
 
-type CacheEntry = { at: number; body: unknown };
-const cache = new Map<string, CacheEntry>();
 const TTL_MS = 30 * 60 * 1000;
+const cache = createBoundedCache<unknown>({
+  name: "api:equity:sector-performance",
+  maxEntries: 64,
+  ttlMs: TTL_MS,
+  maxBytes: 8 * 1024 * 1024,
+  sizeOf: estimateJsonBytes,
+});
 
 export async function GET(req: NextRequest) {
   try {
@@ -25,8 +31,8 @@ export async function GET(req: NextRequest) {
 
     const cacheKey = `${sectorRaw ?? "all"}|${from ?? ""}|${to ?? ""}`;
     const hit = cache.get(cacheKey);
-    if (hit && Date.now() - hit.at < TTL_MS) {
-      return NextResponse.json(hit.body);
+    if (hit !== undefined) {
+      return NextResponse.json(hit);
     }
 
     const series: Record<string, { date: string; averageChange: number }[]> = {};
@@ -47,7 +53,7 @@ export async function GET(req: NextRequest) {
     }
 
     const body = { from: from ?? null, to: to ?? null, series };
-    cache.set(cacheKey, { at: Date.now(), body });
+    cache.set(cacheKey, body);
     return NextResponse.json(body);
   } catch (e) {
     const { msg, status } = apiErrorResponse(e);

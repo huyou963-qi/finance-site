@@ -30,7 +30,7 @@ async function main() {
     assert.equal(observations[0].obsDate.toISOString().slice(0,10), r.start);
     if (process.argv.includes("--live")) {
       const url = new URL("https://api.stlouisfed.org/fred/series/observations");
-      url.search = new URLSearchParams({ series_id: r.fredId, api_key: process.env.FRED_API_KEY!, file_type: "json", observation_start: r.start });
+      url.search = new URLSearchParams({ series_id: r.fredId, api_key: process.env.FRED_API_KEY!, file_type: "json", observation_start: r.start }).toString();
       const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
       assert.ok(response.ok, `FRED HTTP ${response.status}`);
       const payload = await response.json() as { observations: { date: string; value: string }[] };

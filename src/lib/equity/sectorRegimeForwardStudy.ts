@@ -1,3 +1,4 @@
+import { createBoundedCache, estimateJsonBytes } from "@/lib/observability/boundedCache";
 import { prisma } from "@/lib/prisma";
 import {
   GICS_SECTOR_DEFS,
@@ -261,10 +262,13 @@ const MODEL_META: Record<
   },
 };
 
-const responseCache = new Map<
-  string,
-  { expiresAt: number; value: SectorRegimeForwardStudyResponse }
->();
+const responseCache = createBoundedCache<SectorRegimeForwardStudyResponse>({
+  name: "equity:sector-regime-forward-study",
+  maxEntries: 4,
+  ttlMs: CACHE_TTL_MS,
+  maxBytes: 16 * 1024 * 1024,
+  sizeOf: estimateJsonBytes,
+});
 let dataVersionCache: { expiresAt: number; value: string } | null = null;
 
 function iso(date: Date): string {
@@ -1225,9 +1229,9 @@ export async function getSectorRegimeForwardStudy(): Promise<SectorRegimeForward
   const version = await loadDataVersion();
   const key = `${SECTOR_REGIME_FORWARD_STUDY_VERSION}|${version}`;
   const cached = responseCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return cached.value;
+  if (cached) return cached;
   const value = await buildStudy();
   responseCache.clear();
-  responseCache.set(key, { expiresAt: Date.now() + CACHE_TTL_MS, value });
+  responseCache.set(key, value);
   return value;
 }

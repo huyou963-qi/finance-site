@@ -1,7 +1,7 @@
 import path from "node:path";
 import { statSync } from "node:fs";
 import { loadEnvConfig } from "@next/env";
-import { InstrumentKind, PrismaClient } from "@prisma/client";
+import { InstrumentKind, Prisma, PrismaClient } from "@prisma/client";
 import * as XLSX from "xlsx";
 import {
   matchUsOverviewHeader,
@@ -253,7 +253,7 @@ async function main() {
       data: {
         freqLabel: attrs.freqLabel,
         unit: attrs.unit,
-        metadata: nextMeta,
+        metadata: nextMeta as Prisma.InputJsonValue,
       },
     });
     updated += 1;

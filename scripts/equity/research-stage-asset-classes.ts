@@ -432,7 +432,7 @@ async function main() {
         dInflZ: (end.inflZ! - start.inflZ!) / cell.months,
         drawdown0: cell.drawdown ?? NaN,
         prior12m: cell.prior12m ?? NaN,
-      } as Row);
+      } as unknown as Row);
     }
   }
 

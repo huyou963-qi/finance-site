@@ -10,6 +10,7 @@ import {
   DataGranularity,
   PrismaClient,
   SourceAdapterKind,
+  Prisma,
 } from "@prisma/client";
 import { COT_MM_PRODUCTS } from "../../src/lib/data/cot/cotProductCatalog";
 import { buildCotInstrumentMetadata, CFTC_COT_SOURCE } from "../../src/lib/data/scheduler/cotSeedCatalog";
@@ -323,7 +324,7 @@ async function seedGoldEtfHoldings() {
     );
     const instrument = await prisma.instrument.update({
       where: { id: existing.id },
-      data: { unit: "吨", freqLabel: monthly ? "月" : "日", metadata },
+      data: { unit: "吨", freqLabel: monthly ? "月" : "日", metadata: metadata as Prisma.InputJsonValue },
     });
     await prisma.dataSubscription.upsert({
       where: { instrumentId: instrument.id },
@@ -409,7 +410,7 @@ async function seedImfOfficialGoldReserves() {
     );
     const instrument = await prisma.instrument.update({
       where: { id: existing.id },
-      data: { freqLabel: "月", unit: definition.unit, metadata },
+      data: { freqLabel: "月", unit: definition.unit, metadata: metadata as Prisma.InputJsonValue },
     });
     await prisma.dataSubscription.upsert({
       where: { instrumentId: instrument.id },
@@ -514,7 +515,7 @@ async function markPendingAndDerived() {
       officialUrl: row.officialUrl,
       message: row.message,
     });
-    await prisma.instrument.update({ where: { id: instrument.id }, data: { metadata } });
+    await prisma.instrument.update({ where: { id: instrument.id }, data: { metadata: metadata as Prisma.InputJsonValue } });
   }
   for (const row of DERIVED_SERIES) {
     const instrument = await prisma.instrument.findUnique({ where: { code: row.code } });

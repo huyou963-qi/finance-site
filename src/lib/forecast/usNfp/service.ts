@@ -6,6 +6,7 @@
  * （特征、贡献、截距、输入时效）属于核心算法，只给管理员。页面与 API 对非管理员调用
  * `toPublicUsNfpPayload` 后再下发，且不把 `model` 传进客户端组件。
  */
+import { createBoundedCache } from "@/lib/observability/boundedCache";
 import { loadUsNfpNowcastInputs, type LoadedNfpInputs, type NfpFreshness } from "./inputs";
 import {
   FEATURES,
@@ -105,23 +106,36 @@ export function toPublicUsNfpPayload(payload: UsNfpNowcastPayload): UsNfpNowcast
   return rest;
 }
 
-let cache: { at: number; payload: UsNfpNowcastPayload } | null = null;
-const curveCache = new Map<string, { at: number; points: BacktestPoint[] }>();
+const payloadCache = createBoundedCache<UsNfpNowcastPayload>({
+  name: "forecast:us-nfp:payload",
+  maxEntries: 1,
+  ttlMs: CACHE_TTL_MS,
+});
+const curveCache = createBoundedCache<BacktestPoint[]>({
+  name: "forecast:us-nfp:curve",
+  maxEntries: 24,
+  ttlMs: CURVE_TTL_MS,
+});
 
 export async function getUsNfpNowcast(opts?: { force?: boolean }): Promise<UsNfpNowcastPayload> {
-  if (!opts?.force && cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.payload;
+  if (!opts?.force) {
+    const hit = payloadCache.get("latest");
+    if (hit) return hit;
+  }
   const payload = await computeUsNfpNowcast();
-  cache = { at: Date.now(), payload };
+  payloadCache.set("latest", payload);
   return payload;
 }
 
 function backtestFor(loaded: LoadedNfpInputs, key: string, rule: AsOfRule, reuse: boolean): BacktestPoint[] {
   const cacheKey = `${loaded.latestNfpMonth}:${key}`;
-  const hit = curveCache.get(cacheKey);
-  if (reuse && hit && Date.now() - hit.at < CURVE_TTL_MS) return hit.points;
+  if (reuse) {
+    const hit = curveCache.get(cacheKey);
+    if (hit) return hit;
+  }
   const rows = buildDataset(loaded, rule).filter((r) => r.month <= loaded.latestNfpMonth);
   const points = runBacktest(rows, BACKTEST_FROM);
-  curveCache.set(cacheKey, { at: Date.now(), points });
+  curveCache.set(cacheKey, points);
   return points;
 }
 

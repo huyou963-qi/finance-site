@@ -6,6 +6,7 @@
  * （方程、输入、权重、系数、数据时效）属于核心算法，只给管理员——页面与 API 对非管理员调用
  * `toPublicUsGdpPayload` 剥离后再下发。
  */
+import { createBoundedCache } from "@/lib/observability/boundedCache";
 import { GDPNOW_PAGE_URL, loadGdpNow } from "./gdpNow";
 import { GDP_EQUATION_LABELS, GDP_INDICATORS, GDP_MODEL_CONFIG } from "./indicators";
 import { loadUsGdpNowcastInputs, type GdpFreshness, type LoadedGdpInputs } from "./inputs";
@@ -129,13 +130,24 @@ export function toPublicUsGdpPayload(payload: UsGdpNowcastPayload): UsGdpNowcast
   return rest;
 }
 
-let cache: { at: number; payload: UsGdpNowcastPayload } | null = null;
-const curveCache = new Map<string, { at: number; points: BacktestPoint[] }>();
+const payloadCache = createBoundedCache<UsGdpNowcastPayload>({
+  name: "forecast:us-gdp:payload",
+  maxEntries: 1,
+  ttlMs: CACHE_TTL_MS,
+});
+const curveCache = createBoundedCache<BacktestPoint[]>({
+  name: "forecast:us-gdp:curve",
+  maxEntries: 24,
+  ttlMs: CURVE_TTL_MS,
+});
 
 export async function getUsGdpNowcast(opts?: { force?: boolean }): Promise<UsGdpNowcastPayload> {
-  if (!opts?.force && cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.payload;
+  if (!opts?.force) {
+    const hit = payloadCache.get("latest");
+    if (hit) return hit;
+  }
   const payload = await computeUsGdpNowcast();
-  cache = { at: Date.now(), payload };
+  payloadCache.set("latest", payload);
   return payload;
 }
 
@@ -148,9 +160,9 @@ function backtest(loaded: LoadedGdpInputs, rule: AsOfRule): BacktestPoint[] {
 function backtestFor(loaded: LoadedGdpInputs, key: string, rule: AsOfRule): BacktestPoint[] {
   const cacheKey = `${loaded.latestQuarter}:${key}`;
   const hit = curveCache.get(cacheKey);
-  if (hit && Date.now() - hit.at < CURVE_TTL_MS) return hit.points;
+  if (hit) return hit;
   const points = backtest(loaded, rule);
-  curveCache.set(cacheKey, { at: Date.now(), points });
+  curveCache.set(cacheKey, points);
   return points;
 }
 
