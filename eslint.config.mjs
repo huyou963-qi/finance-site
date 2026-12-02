@@ -17,7 +17,6 @@ const eslintConfig = [
       ".next.corrupt-*/**",
       ".codex-artifacts/**",
       "node_modules/**",
-      "clientportal.gw/**",
       "dist/**",
       "out/**",
       "coverage/**",
