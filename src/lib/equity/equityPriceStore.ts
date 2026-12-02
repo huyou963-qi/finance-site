@@ -248,9 +248,9 @@ function rowToRaw(r: DbBarRow): RawDailyBar {
   };
 }
 
-async function readSplits(symbols: string[]): Promise<Map<string, SplitEvent[]>> {
+async function readSplits(symbols: string[], db: Prisma.TransactionClient = prisma): Promise<Map<string, SplitEvent[]>> {
   if (symbols.length === 0) return new Map();
-  const rows = await prisma.equitySplit.findMany({
+  const rows = await db.equitySplit.findMany({
     where: { symbol: { in: symbols } },
     orderBy: [{ symbol: "asc" }, { exDate: "asc" }],
     select: { symbol: true, exDate: true, ratio: true },
@@ -264,15 +264,30 @@ async function readSplits(symbols: string[]): Promise<Map<string, SplitEvent[]>>
   return out;
 }
 
+export type EnsureDailyBarsOptions = {
+  /** 并行回补并发数，默认 1（保持原串行行为） */
+  concurrency?: number;
+  /** 软超时：超过后跳过剩余远端回补，已完成的仍生效；默认不限制 */
+  budgetMs?: number;
+};
+
 /**
  * 确保 symbols 的日线已回填至最新（缺口拼接），返回确实无数据的标的。
  */
-export async function ensureDailyBars(symbols: string[]): Promise<{ missing: string[] }> {
+export async function ensureDailyBars(
+  symbols: string[],
+  opts: EnsureDailyBarsOptions = {},
+): Promise<{ missing: string[] }> {
   const unique = [...new Set(symbols.map(normalizeSymbol).filter(Boolean))];
   const nowMs = Date.now();
   const coverage = await readCoverage(unique);
   const missing: string[] = [];
+  const concurrency = Math.max(1, opts.concurrency ?? 1);
+  const budgetMs = opts.budgetMs;
+  const started = Date.now();
 
+  type Job = { sym: string; action: "full" | "tail"; sinceSec?: number };
+  const jobs: Job[] = [];
   for (const sym of unique) {
     const cov = coverage.get(sym);
     const action = needsRemote(cov, null, nowMs);
@@ -280,17 +295,32 @@ export async function ensureDailyBars(symbols: string[]): Promise<{ missing: str
       if (cov?.notFound) missing.push(sym);
       continue;
     }
-    const sinceSec =
-      action === "tail" && cov?.lastDate
-        ? Math.floor(cov.lastDate.getTime() / 1000)
-        : undefined;
-    const res = await syncSymbolFromRemote(sym, {
-      full: action === "full",
-      sinceSec,
+    jobs.push({
+      sym,
+      action,
+      sinceSec:
+        action === "tail" && cov?.lastDate
+          ? Math.floor(cov.lastDate.getTime() / 1000)
+          : undefined,
     });
-    if (!res) missing.push(sym);
-    await sleep(BATCH_DELAY_MS);
   }
+
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(concurrency, jobs.length) }, async () => {
+    while (cursor < jobs.length) {
+      if (budgetMs != null && Date.now() - started >= budgetMs) break;
+      const i = cursor++;
+      const job = jobs[i];
+      if (!job) break;
+      const res = await syncSymbolFromRemote(job.sym, {
+        full: job.action === "full",
+        sinceSec: job.sinceSec,
+      });
+      if (!res) missing.push(job.sym);
+      if (concurrency === 1) await sleep(BATCH_DELAY_MS);
+    }
+  });
+  await Promise.all(workers);
 
   return { missing };
 }
@@ -370,10 +400,13 @@ async function fetchRawDailyBarRows(
 export async function getAdjustedDailyBars(
   symbol: string,
   query: DailyBarsQuery = {},
+  options: { dbOnly?: boolean } = {},
 ): Promise<{ bars: AdjustedBar[]; source: string | null; found: boolean }> {
   const sym = normalizeSymbol(symbol);
-  const { missing } = await ensureDailyBars([sym]);
-  if (missing.includes(sym)) return { bars: [], source: null, found: false };
+  if (!options.dbOnly) {
+    const { missing } = await ensureDailyBars([sym]);
+    if (missing.includes(sym)) return { bars: [], source: null, found: false };
+  }
 
   const mode = query.mode ?? "forward";
   const bounded =
@@ -561,4 +594,33 @@ export async function getOwnershipMarketContext(symbol: string, asOf: string) {
     ? volumes.reduce<number>((sum,v) => sum + (v ?? 0), 0) / 20 : null;
   return { splits, adv20, volumeDays: volumes.length, latest, source: coverage?.source ?? null,
     issue: adv20 == null ? "需要最近七日内结束的20根有效日线成交量" : null };
+}
+
+/**
+ * 多标的日线窗口 + 拆股事件，一次读取、只读库（不触发远端回补）。
+ * 返回原始口径（close 已按拆股调整、adjClose 含分红），复权与因子计算交给
+ * priceAdjustment / factorCompute。供「股票数据」页按截止日、区间批量取行情。
+ */
+export async function getRawDailyBarWindowsDbOnly(options: {
+  symbols: readonly string[];
+  from: Date;
+  to: Date;
+}, db: Prisma.TransactionClient = prisma): Promise<{ bars: Map<string, RawDailyBar[]>; splits: Map<string, SplitEvent[]> }> {
+  const symbols = [...new Set(options.symbols.map(normalizeSymbol).filter(Boolean))];
+  if (symbols.length === 0 || options.from > options.to) return { bars: new Map(), splits: new Map() };
+  const [rows, splits] = await Promise.all([
+    db.equityDailyBar.findMany({
+      where: { symbol: { in: symbols }, date: { gte: options.from, lte: options.to } },
+      orderBy: [{ symbol: "asc" }, { date: "asc" }],
+      select: { symbol: true, ...BAR_SELECT },
+    }),
+    readSplits(symbols, db),
+  ]);
+  const bars = new Map<string, RawDailyBar[]>();
+  for (const r of rows) {
+    const list = bars.get(r.symbol) ?? [];
+    list.push(rowToRaw(r));
+    bars.set(r.symbol, list);
+  }
+  return { bars, splits };
 }

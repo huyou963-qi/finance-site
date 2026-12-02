@@ -1,12 +1,11 @@
 import type { ObservationPoint } from "../types";
+import { nbsFetchEsData } from "../nbsDataApi";
 import {
   NBS_PMI_CID_BY_SHEET,
-  NBS_PMI_HISTORY_API_URL,
-  NBS_PMI_HISTORY_ROOT_ID,
+  NBS_PMI_HISTORY_ROOT_ID, // pragma: allowlist secret
   NBS_PMI_INDICATOR_ID_BY_CODE,
   NBS_PMI_INSTRUMENTS,
 } from "./catalog";
-import { fetchChinaOfficial } from "../chinaOfficialProxy";
 
 type ApiValue = {
   _id?: string;
@@ -85,29 +84,18 @@ async function fetchSheet(
     if (!indicatorId) throw new Error(`国家数据 PMI：缺 UUID 映射 ${definition.code}`);
     codeByIndicatorId.set(indicatorId, definition.code);
   }
-  const start = sheetName === "制造业" ? "200501MM" : "200701MM";
-  const response = await fetchChinaOfficial(NBS_PMI_HISTORY_API_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Referer: "https://data.stats.gov.cn/dg/website/page.html",
-      "User-Agent": process.env.NBS_USER_AGENT?.trim() || "finance-site-data-scheduler/1.0",
-    },
-    body: JSON.stringify({
-      cid: NBS_PMI_CID_BY_SHEET[sheetName],
-      indicatorIds: [...codeByIndicatorId.keys()],
-      daCatalogId: "",
-      das: [{ text: "全国", value: "000000000000" }],
-      dts: [`${start}-${currentPeriod()}`],
-      showType: "1",
-      rootId: NBS_PMI_HISTORY_ROOT_ID,
-    }),
-    signal: AbortSignal.timeout(90_000),
+  const startYear = sheetName === "制造业" ? 2005 : 2007;
+  const endYear = Number(currentPeriod().slice(0, 4));
+  const payload = await nbsFetchEsData({
+    cid: NBS_PMI_CID_BY_SHEET[sheetName],
+    indicatorIds: [...codeByIndicatorId.keys()],
+    startYear,
+    endYear,
+    period: "monthly",
+    rootId: NBS_PMI_HISTORY_ROOT_ID, // pragma: allowlist secret
+    context: `国家数据 PMI 历史 ${sheetName}`,
   });
-  if (!response.ok) {
-    throw new Error(`国家数据 PMI 历史接口 HTTP ${response.status}`);
-  }
-  return parseNbsPmiHistoryResponse(await response.json(), codeByIndicatorId);
+  return parseNbsPmiHistoryResponse(payload, codeByIndicatorId);
 }
 
 /** 新版国家数据 UUID/JSON：制造业 2005-01 起，非制造业 2007-01 起。 */

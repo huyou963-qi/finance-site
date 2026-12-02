@@ -251,6 +251,9 @@ const FOLDER_ID_TO_DIMENSION: Record<string, MacroTemplateDimensionId> = {
   "folder-builtin-us-industry-inventory": "industry-inventory",
   "folder-builtin-us-oil-diesel": "topic",
   "folder-builtin-cn-balance-of-payments": "external-dollar",
+  "folder-builtin-cn-inflation": "inflation",
+  "folder-builtin-cn-consumption": "consumer-balance",
+  "folder-builtin-cn-housing": "housing",
 };
 
 /** 内置模板 id → 展示归类 */
@@ -297,6 +300,13 @@ const BUILTIN_PLACEMENT: Record<string, MacroTemplatePlacement> = {
     dimensionId: "industry-inventory",
   },
   "builtin-us-oil-diesel-monitor": { scope: "global", dimensionId: "topic" },
+  "builtin-cn-inflation-overview": { scope: "CN", dimensionId: "inflation" },
+  "builtin-cn-inflation-pass-through": { scope: "CN", dimensionId: "inflation" },
+  "builtin-cn-inflation-subitems": { scope: "CN", dimensionId: "inflation" },
+  "builtin-cn-consumption-spending": { scope: "CN", dimensionId: "consumer-balance" },
+  "builtin-cn-consumption-capacity": { scope: "CN", dimensionId: "consumer-balance" },
+  "builtin-cn-housing-activity": { scope: "CN", dimensionId: "housing" },
+  "builtin-cn-housing-price-finance": { scope: "CN", dimensionId: "housing" },
 };
 
 function dimensionFromFolderId(folderId: string | null | undefined): MacroTemplateDimensionId | null {

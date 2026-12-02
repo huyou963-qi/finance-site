@@ -42,7 +42,7 @@
 
 当前成分回溯的生产库审计显示，2016Q4–2025Q4 金融板块单季经营现金流和自由现金流的平均股票权重覆盖分别约 99% 和 67%，公用事业约 97% 和 83%，能源约 100% 和 88%。经营现金流曲线使用已披露的独立样本。FCF 继续在经营现金流和现金资本开支齐全的公司内逐家计算。缺失的现金资本开支不能用投资总额、账面固定资产或零替代。
 
-生产库的历史季末持仓在 40 季中每只 ETF 仅有 1 季。用 SEC [Select Sector SPDR Trust 的系列标识](https://www.sec.gov/Archives/edgar/data/1064641/000119312526345236/0001193125-26-345236-index.htm) 与 [N-PORT 公告](https://www.sec.gov/data-research/sec-markets-data/form-n-port-data-sets) 补充 2019Q3–2026Q2，共 11 × 28 份真实季末持仓。在本地导入 14,113 条普通股持仓。保留申报的权重及来源链接，以 CUSIP 对应证券，尚未识别的股票保留在覆盖分母。同日已有持仓快照优先。2019Q3 之前仍需要单独的官方持仓来源。
+生产库的历史季末持仓在 40 季中每只 ETF 仅有 1 季。用 SEC [Select Sector SPDR Trust 的系列标识](https://www.sec.gov/Archives/edgar/data/1064641/000119312526345236/0001193125-26-345236-index.htm) 与 [N-PORT 公告](https://www.sec.gov/data-research/sec-markets-data/form-n-port-data-sets) 补充 2019Q3–2026Q2，共 11 × 28 份真实季末持仓。在本地导入 14,113 条普通股持仓。保留申报的权重及来源链接，以 CUSIP 对应证券，尚未识别的股票保留在覆盖分母。同日已有持仓快照优先。N-PORT 季报可在季末之后公布，仅用于回顾视图，严格时点回测排除此来源。2019Q3 之前仍需要单独的官方持仓来源。
 
 ```bash
 npm run db:backfill-sector-nport-holdings -- --from=2019-09-30 --through=2026-06-30 --xml-dir=.data/nport-xml

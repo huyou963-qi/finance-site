@@ -49,7 +49,7 @@ export interface BoundedCache<V> {
   has(key: string): boolean;
   delete(key: string): boolean;
   clear(): void;
-  prune(): number;
+  prune(atNow?: number): number;
   stats(): BoundedCacheStats;
 }
 
@@ -213,8 +213,8 @@ export function createBoundedCache<V>(options: BoundedCacheOptions<V>): BoundedC
       entries.clear();
       totalBytes = 0;
     },
-    prune(): number {
-      return pruneAt(now());
+    prune(atNow?: number): number {
+      return pruneAt(atNow ?? now());
     },
     stats(): BoundedCacheStats {
       const lookups = hits + misses;

@@ -8,9 +8,8 @@ export type SeedCatalogEntry = {
 
 export const SEED_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
   "consumer-structure": { script: "seed-consumer-structure", labelZh: "美国消费结构：四条月度名义PCE" },
-  "us-gdp-expenditure": { script: "seed-us-gdp-expenditure", labelZh: "美国GDP支出法结构与增长拉动" },
-  "us-money-credit": { script: "seed-us-money-credit", labelZh: "美国H.6货币供应量与H.8银行信用" },
   "consumer-pressure": { script: "seed-consumer-pressure", labelZh: "美国居民消费现金流与信用压力" },
+  "us-money-credit": { script: "seed-us-money-credit", labelZh: "美国H.6货币供应量与H.8银行信用" },
   "us-financing": { script: "seed-us-financing", labelZh: "美国商业票据周度余额" },
   // Alphabetically last: legacy corrections must survive older catalog seeds.
   "zzz-audited-definitions": { script: "seed-audited-definitions", labelZh: "官方源审计：旧指标定义与单位校正（不改观测）" },
@@ -81,7 +80,13 @@ export const SEED_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
   "nbs-cpi": { script: "seed-nbs-cpi", labelZh: "中国国家统计局 CPI（官方 Excel + 国家数据）" },
   "nbs-ppi": { script: "seed-nbs-ppi", labelZh: "中国国家统计局 PPI（国家数据）" },
   "nbs-industrial": { script: "seed-nbs-industrial", labelZh: "中国国家统计局规模以上工业增加值" },
+  "nbs-industrial-enterprise": {
+    script: "seed-nbs-industrial-enterprise",
+    labelZh: "中国国家统计局工业企业财务与产能利用率",
+  },
   "nbs-gdp": { script: "seed-nbs-gdp", labelZh: "中国国家统计局 GDP" },
+  "nbs-population": { script: "seed-nbs-population", labelZh: "中国国家统计局人口" },
+  "nbs-product-output": { script: "seed-nbs-product-output", labelZh: "中国国家统计局主要产品产量" },
   "nbs-fai": { script: "seed-nbs-fai", labelZh: "中国国家统计局固定资产投资" },
   "nbs-realestate": { script: "seed-nbs-realestate", labelZh: "中国国家统计局房地产开发与70城住房价格" },
   "mof-fiscal": { script: "seed-mof-fiscal", labelZh: "中国财政部财政收支" },
@@ -133,6 +138,14 @@ export const SEED_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
     script: "seed-caixin-pmi-te",
     labelZh: "中国制造业PMI（民间口径，TE 抓取）",
   },
+  "caixin-services-pmi-te": {
+    script: "seed-caixin-services-pmi-te",
+    labelZh: "中国服务业PMI（民间口径，TE 抓取）",
+  },
+  "caixin-composite-pmi-te": {
+    script: "seed-caixin-composite-pmi-te",
+    labelZh: "中国综合PMI（民间口径，TE 抓取）",
+  },
   "euro-composite-pmi-te": {
     script: "seed-euro-composite-pmi-te",
     labelZh: "欧元区综合PMI（TE 抓取）",
@@ -157,9 +170,8 @@ export const SEED_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
 
 export const VERIFY_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
   "consumer-structure": { script: "verify-consumer-structure", labelZh: "美国消费结构：四条月度名义PCE", verifyNeedsDb: true },
-  "us-gdp-expenditure": { script: "verify-us-gdp-expenditure", labelZh: "美国GDP支出法结构与增长拉动自检", verifyNeedsDb: true },
-  "us-money-credit": { script: "verify-us-money-credit", labelZh: "美国货币供应量与银行信用自检", verifyNeedsDb: true },
   "consumer-pressure": { script: "verify-consumer-pressure", labelZh: "美国居民消费压力核心指标", verifyNeedsDb: true },
+  "us-money-credit": { script: "verify-us-money-credit", labelZh: "美国货币供应量与银行信用自检", verifyNeedsDb: true },
   "us-financing": { script: "verify-us-financing", labelZh: "美国商业票据周度余额自检", verifyNeedsDb: true },
   "market-internals": { script: "verify-market-internals", labelZh: "美股日频广度与风格因子自检", verifyNeedsDb: true },
   "jp-housing-population": { script: "verify-jp-housing-population", labelZh: "日本住房与人口核心自检", verifyNeedsDb: true },
@@ -231,7 +243,14 @@ export const VERIFY_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
   "nbs-cpi": { script: "verify-nbs-cpi", labelZh: "中国国家统计局 CPI 自检", verifyNeedsDb: true },
   "nbs-ppi": { script: "verify-nbs-ppi", labelZh: "中国国家统计局 PPI 自检", verifyNeedsDb: true },
   "nbs-industrial": { script: "verify-nbs-industrial", labelZh: "中国国家统计局规模以上工业增加值自检", verifyNeedsDb: true },
+  "nbs-industrial-enterprise": {
+    script: "verify-nbs-industrial-enterprise",
+    labelZh: "中国国家统计局工业企业财务与产能利用率自检",
+    verifyNeedsDb: true,
+  },
   "nbs-gdp": { script: "verify-nbs-gdp", labelZh: "中国国家统计局 GDP 自检", verifyNeedsDb: true },
+  "nbs-population": { script: "verify-nbs-population", labelZh: "中国国家统计局人口自检", verifyNeedsDb: true },
+  "nbs-product-output": { script: "verify-nbs-product-output", labelZh: "中国国家统计局主要产品产量自检", verifyNeedsDb: true },
   "nbs-fai": { script: "verify-nbs-fai", labelZh: "中国国家统计局固定资产投资自检", verifyNeedsDb: true },
   "nbs-realestate": { script: "verify-nbs-realestate", labelZh: "中国国家统计局房地产开发与70城住房价格自检", verifyNeedsDb: true },
   "mof-fiscal": { script: "verify-mof-fiscal", labelZh: "中国财政部财政收支自检", verifyNeedsDb: true },
@@ -307,6 +326,16 @@ export const VERIFY_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
   "caixin-pmi": {
     script: "verify-caixin-pmi",
     labelZh: "中国制造业PMI（民间口径）自检",
+    verifyNeedsDb: true,
+  },
+  "caixin-services-pmi": {
+    script: "verify-caixin-services-pmi",
+    labelZh: "中国服务业PMI（民间口径）自检",
+    verifyNeedsDb: true,
+  },
+  "caixin-composite-pmi": {
+    script: "verify-caixin-composite-pmi",
+    labelZh: "中国综合PMI（民间口径）自检",
     verifyNeedsDb: true,
   },
   "euro-composite-pmi": {

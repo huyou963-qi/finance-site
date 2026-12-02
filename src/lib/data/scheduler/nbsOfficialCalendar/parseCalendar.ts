@@ -21,6 +21,13 @@ const PACKAGE_SCHEDULES: Record<
   "cn.nbs.cpi": { titles: ["居民消费价格指数月度报告"] },
   "cn.nbs.ppi": { titles: ["工业生产者价格指数月度报告"] },
   "cn.nbs.industrial-production": { titles: ["规模以上工业生产月度报告"] },
+  "cn.nbs.industrial-product-output": { titles: ["规模以上工业生产月度报告"] },
+  "cn.nbs.energy-product-output": { titles: ["能源生产情况"] },
+  // 官方年历标题；业务口径对应规模以上工业企业利润/经济效益。
+  "cn.nbs.industrial-enterprise-finance": { titles: ["工业经济效益月度报告"] },
+  "cn.nbs.industrial-capacity-utilization": {
+    titles: ["全国工业产能利用率季度报告"],
+  },
   "cn.nbs.gdp": {
     titles: ["国民经济运行情况"],
     // 官方说明：1/4/7/10 月分别发布年度或季度国民经济运行情况。
@@ -30,9 +37,12 @@ const PACKAGE_SCHEDULES: Record<
     titles: ["固定资产投资（不含农户）月度报告"],
   },
   "cn.nbs.retail-sales": { titles: ["社会消费品零售总额月度报告"] },
-  "cn.nbs.real-estate": {
-    // 开发数据随国民经济运行稿发布；混合包要等两份来源同月都已发布。
-    titles: ["国民经济运行情况", "商品住宅销售价格指数月度报告"],
+  "cn.nbs.real-estate-property": {
+    // 房地产开发与销售随国民经济运行情况稿发布（表1附件）。
+    titles: ["国民经济运行情况"],
+  },
+  "cn.nbs.real-estate-prices": {
+    titles: ["商品住宅销售价格指数月度报告"],
   },
 };
 
@@ -210,16 +220,6 @@ export function nextNbsOfficialReleaseForPackage(
   const schedule = PACKAGE_SCHEDULES[packageId];
   if (!schedule) return null;
   const fromMs = from.getTime() - 60_000;
-  if (packageId === "cn.nbs.real-estate") {
-    const candidates = releases.filter((release) => schedule.titles.includes(release.title));
-    for (const month of [...new Set(candidates.map((r) => `${r.releaseYear}-${r.releaseMonth}`))]) {
-      const rows = candidates.filter((r) => `${r.releaseYear}-${r.releaseMonth}` === month);
-      if (!schedule.titles.every((title) => rows.some((r) => r.title === title))) continue;
-      const latest = rows.reduce((a, b) => a.releaseAt > b.releaseAt ? a : b);
-      if (latest.releaseAt.getTime() >= fromMs) return latest;
-    }
-    return null;
-  }
   return (
     releases.find(
       (release) =>

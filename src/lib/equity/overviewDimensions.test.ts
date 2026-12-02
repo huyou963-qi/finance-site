@@ -69,6 +69,48 @@ function chart(charts: DimensionChart[], id: DimensionChart["id"]): DimensionCha
 
 const EIGHT = QUARTER_ENDS.map((_d, i) => q(i));
 
+test("issuer half-years support same-period growth and only roll contiguous filings", () => {
+  const filed = (start: string, end: string, revenue = 100) =>
+    q(0, { period: end, fiscalDate: end, periodStart: start, revenue });
+  const rows = [
+    filed("2022-01-01", "2022-06-30"),
+    filed("2023-01-01", "2023-06-30", 125),
+    filed("2023-07-01", "2023-12-31", 150),
+    filed("2024-07-01", "2024-12-31", 180),
+  ];
+  const { charts } = buildOverviewDimensions(rows, "general", "H");
+  const growth = chart(charts, "growth");
+  assert.match(growth.note!, /上年同期/);
+  assert.deepEqual(series(growth, "营收 YoY").slice(0, 3), [null, 0.25, null]);
+  assert.ok(Math.abs(series(growth, "营收 YoY")[3]! - 0.2) < 1e-9);
+  assert.deepEqual(series(chart(charts, "quality"), "现金含量 (TTM)"), [null, null, 1.5, null]);
+});
+
+test("issuer TTM drops overlapping quarter disclosures, and missing inventory stays unknown", () => {
+  const rows = EIGHT.slice(0, 4).map((row, i) => {
+    const { inventory: _missing, ...lines } = row.lines!;
+    return { ...row, lines, periodStart: ["2023-01-01", "2023-04-01", "2023-06-21", "2023-10-01"][i]! };
+  });
+  const quarter = buildOverviewDimensions(rows, "general", "Q");
+  assert.equal(chart(quarter.charts, "quality").series.some((s) => s.name === "现金含量 (TTM)"), false);
+  const annual = buildOverviewDimensions([{
+    ...rows[3]!, periodStart: "2023-01-01",
+  }], "general", "FY");
+  assert.equal(series(chart(annual.charts, "efficiency"), "应收天数")[0], 182.5);
+  assert.equal(chart(annual.charts, "efficiency").series.some((s) => s.name === "现金转换周期"), false);
+});
+
+test("issuer cash-return and net-debt charts keep partial amounts distinct from explicit zeroes", () => {
+  const first = q(0, { period: "2023", fiscalDate: "2023-12-31", periodStart: "2023-01-01", taxonomy: "ifrs-full", cash: null, buybackPaid: null });
+  const last = q(0, { period: "2024", fiscalDate: "2024-12-31", periodStart: "2024-01-01", taxonomy: "ifrs-full", buybackPaid: 0 });
+  const rows = [first, last].map(row => ({ ...row, lines: { ...row.lines, currentDebt: 0 } }));
+  const { charts } = buildOverviewDimensions(rows, "general", "FY");
+  const cf = chart(charts, "cashflow");
+  assert.deepEqual(series(cf, "分红 + 回购"), [null, 3]);
+  assert.deepEqual(series(cf, "分红"), [3, null]);
+  assert.deepEqual(series(chart(charts, "balance"), "净负债 / EBITDA"), [null, 2]);
+});
+
 test("general profile produces six dimensions in order", () => {
   const { charts, periods } = buildOverviewDimensions(EIGHT, "general");
   assert.deepEqual(charts.map((c) => c.index), [1, 2, 3, 4, 5, 6]);

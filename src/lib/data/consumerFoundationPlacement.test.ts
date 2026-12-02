@@ -6,13 +6,18 @@ import { US_RETAIL_SALES_FRED_SERIES } from "./scheduler/usRetailSalesFredSeedCa
 import { CONSUMER_BALANCE_FRED_SERIES } from "./scheduler/consumerBalanceFredSeedCatalog";
 import { SEED_CATALOG_REGISTRY, VERIFY_CATALOG_REGISTRY } from "./scheduler/seedCatalogRegistry";
 import { RELEASE_PACKAGE_CATALOG } from "./scheduler/releasePackageCatalog";
-import { CONSUMER_MONITOR_DRAFT_PRESETS } from "./consumerMonitorPresets";
+import { CONSUMER_STRUCTURE_SERIES, CONSUMER_MONITOR_SELECTED_IDS } from "./scheduler/consumerStructureCatalog";
+import { instrumentMatchesPackageMember } from "./scheduler/releasePackageCatalog";
 
-test("withdrawn full-table expansion has no automatic seeds, packages or presets", () => {
-  assert.equal(SEED_CATALOG_REGISTRY["consumer-pce"], undefined);
-  assert.equal(VERIFY_CATALOG_REGISTRY["consumer-pce"], undefined);
-  assert.ok(!RELEASE_PACKAGE_CATALOG.some(pkg => pkg.id.startsWith("us.bea.pce_detail_")));
-  assert.equal(CONSUMER_MONITOR_DRAFT_PRESETS.length, 0);
+test("bounded consumer structure uses four native monthly series and one existing release", () => {
+  assert.equal(CONSUMER_STRUCTURE_SERIES.length, 4);
+  assert.equal(new Set(CONSUMER_MONITOR_SELECTED_IDS).size, 22);
+  assert.ok(SEED_CATALOG_REGISTRY["consumer-structure"]);
+  assert.ok(VERIFY_CATALOG_REGISTRY["consumer-structure"]);
+  for (const row of CONSUMER_STRUCTURE_SERIES) {
+    assert.deepEqual(RELEASE_PACKAGE_CATALOG.filter(pkg => instrumentMatchesPackageMember({ code: "sched_fred_" + row.fredId, fredSeriesId: row.fredId }, pkg.members)).map(pkg => pkg.id), ["us.bea.personal_income"]);
+    assert.deepEqual(resolveUsCatalogPlacement({ key: "fred:" + row.fredId }), { category: "国民经济", subgroup: "消费与国内需求" });
+  }
 });
 
 test("existing Census retail identities belong to domestic consumption, never external trade", () => {

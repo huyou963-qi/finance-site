@@ -15,7 +15,17 @@
 - **修改单个模板时，严格沿用现有模板框架**：只调整目标模板的指标、运算、布局配置和说明。沿用项目已有的图表、数据提取和导航入口。若需求需要改动共用框架或新增页面、入口或功能，须先单独与用户确认范围。
 - 任何新页面或页面改动都必须同时设计、实现并检查电脑版与手机版，包括导航入口、子页面切换、内容布局和交互；不能只在桌面端提供功能入口。
 - 使用响应式布局时，隐藏某个端的导航或控件前，必须在该端提供同等可发现、可操作的入口，并遵守相同的功能权限过滤。
-- **未经用户确认发布（release）的功能，不得出现在客户可见的位置**：顶部导航、页面内按钮/链接/快捷入口、首页卡片、文案里的引导都算。新功能页在 `featureCatalog.ts` 登记为 `IN_DEVELOPMENT`，由管理员在 `/admin/feature-access` 切换上线；页面内指向其他功能的链接同样要用 `useVisibleFeatures().can(...)` 过滤。功能做了一半、或用户没说要上线时，不要顺手加入口——先问。
+- **管理员永远可见全部功能页**：功能页权限配置（`/admin/feature-access`）只管游客/普通用户/Pro 三类身份，不管管理员。每个登记在 `featureCatalog.ts` 的页面都必须有经 `useVisibleFeatures().can(...)` 过滤的导航入口（电脑版+手机版），开发中的页面也一样——过滤后客户看不到、管理员看得到；不加入口会让管理员也找不到页面。详见 [docs/FEATURE_ACCESS.md](./docs/FEATURE_ACCESS.md)。
+- **未经用户确认发布（release）的功能，不得出现在客户可见的位置**：顶部导航、页面内按钮/链接/快捷入口、首页卡片、文案里的引导都算。新功能页在 `featureCatalog.ts` 登记为 `IN_DEVELOPMENT`，由管理员在 `/admin/feature-access` 切换上线；页面内指向其他功能的链接同样要用 `useVisibleFeatures().can(...)` 过滤。功能做了一半、或用户没说要上线时，不要顺手加**未经权限过滤**的入口——先问。
+
+## 界面多语言
+
+- 英文版面向海外用户，语言由网址决定：中文无前缀，英文 `/en/...`（middleware 转发到同一页面，页面文件不挪目录）；中文为默认，英文缺键回退中文；开关是功能目录里的 `site-language-en`（开发中，仅管理员可见）。
+- 站内链接用 `@/i18n/navigation` 的 `Link` 和 `useLocalePathname()`，不要直接用 `next/link` / `usePathname()`。
+- auth 相关报错/提示文字改动或新增时，同步在 `src/i18n/serverMessages.ts` 写英文（有单测扫描）。英文均为 AI 初译 + 人工抽查。
+- 海外用户只用邮箱注册：英文站（且英文对该访问者开放）注册可不填手机号，中文站仍必须填中国大陆手机号；规则在 `src/lib/auth/phonePolicy.ts`，接口用 `requestSignupChannel(req)` 判定，勿只看 cookie。
+- 外壳（导航、登录、定价、首页）文案放 `src/i18n/messages/zh.json` / `en.json`，已翻译文件登记在 `src/i18n/messages.test.ts`，不得再写硬编码中文。
+- 功能页用「中文原文即键」：`tr("中文")`（`useTr()` / `getServerTr()`），英文在 `src/i18n/text/en/*.json`；改中文文案要同步改英文字典，`textCoverage.test.ts` 检查已翻译模块无漏包裹、无缺英文。工具 `scripts/i18n/wrap-cjk.ts`。详见 [docs/I18N.md](./docs/I18N.md)。
 
 ## 用户管理
 
@@ -75,8 +85,9 @@ finance-site/
 ### 功能页权限
 
 - 四类用户：游客 / 普通用户 / Pro（付费或 7 天试用）/ 管理员（永远最高权限）；管理员在 `/admin/feature-access` 配置，落 `public.feature_access_policy` 单例
+- **访问漏斗**：游客自首次访问起免费体验 7 天（cookie `finance_guest_started`，到期引导注册）→ 注册送 7 天 Pro 试用 → 试用结束后 Pro 专属功能引导付费升级
 - 每页两种状态：**开发中**按游客/普通/Pro 三列控制可见；**已上线**所有人可见，只配「Pro 专属」（游客引导注册送试用、普通用户引导升级）
-- 目录与判定：`src/lib/access/featureCatalog.ts`（纯函数，有单测）；页面守卫 `<FeatureGate featureId>`；导航过滤 `useVisibleFeatures()`
+- 目录与判定：`src/lib/access/featureCatalog.ts`（纯函数，有单测）；游客计时 `src/lib/access/guestTrial.ts`；页面守卫 `<FeatureGate featureId>`；导航过滤 `useVisibleFeatures()`
 - 只控制页面入口，页面内部的 Pro 权益仍走 `requireProUser`；新增功能页需同步登记，详见 [docs/FEATURE_ACCESS.md](./docs/FEATURE_ACCESS.md)
 
 ## 环境变量
@@ -182,7 +193,13 @@ npm run db:studio        # Prisma Studio
 
 「中国国家统计局规模以上工业增加值」：`data:seed-nbs-industrial` → `data:sync-nbs-industrial` / `data:verify-nbs-industrial -- --db`；总项、经济类型、三大门类与 41 个行业回填当月/累计同比，总项环比取月度发布稿（官方未发布分项环比）。
 
+「中国国家统计局工业企业财务与产能利用率」：`data:seed-nbs-industrial-enterprise` → `data:sync-nbs-industrial-enterprise` / `data:verify-nbs-industrial-enterprise -- --db`；V1 接入利润/营收/产成品存货 headline 与工业/制造/采矿产能利用率，发布包 `cn.nbs.industrial-enterprise-finance` / `cn.nbs.industrial-capacity-utilization`，Spec [docs/specs/cn-industry-inventory.spec.md](./docs/specs/cn-industry-inventory.spec.md)。
+
 「中国国家统计局 GDP」：`data:seed-nbs-gdp` → `data:sync-nbs-gdp` / `data:verify-nbs-gdp -- --db`；季度生产法名义值、实际同比、总项实际环比与三大需求贡献率，年度生产法与支出法名义值及实际同比；仅保留国家统计局公开口径，不推算分项环比。
+
+「中国国家统计局人口」：`data:seed-nbs-population` → `data:sync-nbs-population` / `data:verify-nbs-population -- --db`；年末总人口/男女性/城乡村存量，出生率/死亡率/自然增长率，0–14/15–64/65+ 与抚养比，平均预期寿命；国家数据年度 UUID 接口，发布包 `cn.nbs.population`（168h probe）。官方连续公开的是出生/死亡率而非绝对人数，不推算出生/死亡人口。
+
+「中国国家统计局主要产品产量」：`data:seed-nbs-product-output` → `data:sync-nbs-product-output` / `data:verify-nbs-product-output -- --db`；工业主要产品与能源主要产品**月度当期产量**、主要农产品**年度产量**；国家数据 UUID 接口。发布包 `cn.nbs.industrial-product-output`（对齐规模以上工业生产月报）、`cn.nbs.energy-product-output`（能源生产情况）、`cn.nbs.agriculture-product-output`（年频 168h probe）。国家数据无连续月度农产品实物产量；不入库同比副本、不推算环比。
 
 「中国宏观经济 Overview」：两套四图模板覆盖 GDP 量价与需求贡献、PMI 新订单、工业/社零/固投、固投三大领域、两本账广义财政支出、CPI/PPI 与进出口；基建累计同比扩展既有 `nbs-fai` 发布稿解析，文档 [docs/CN_ECONOMY_OVERVIEW_ANALYSIS.md](./docs/CN_ECONOMY_OVERVIEW_ANALYSIS.md)，Spec [docs/specs/cn-economy-overview.spec.md](./docs/specs/cn-economy-overview.spec.md)。
 
@@ -224,7 +241,7 @@ npm run db:studio        # Prisma Studio
 
 「Cass 货运指数（Shipments/Expenditures）」：`data:seed-cass-freight-index` / `data:verify-cass-freight-index -- --db`；Cass Information Systems 编制、原生落在 FRED（`FRGSHPUSM649NCIS`/`FRGEXPUSM649NCIS`，Release「Cass Freight Index Report」rid=280，历史起 2016-01），走常规 FRED_API 接入，无需抓取；两条序列同源同批发布，月频 `probe_interval`（72 小时）探测，见 `us.cass.freight_index` 发布包。同一 seed 还管 BTS 铁路货运两条；四条都在 `FRED_US_ITEMS` 里、显式归「国民经济 > 物流与出行」。
 
-「海外PMI（中国制造业 PMI 民间口径 + 欧元区综合 PMI）」：`data:seed-caixin-pmi-te` / `data:seed-euro-composite-pmi-te` → `data:sync-caixin-pmi-te` / `data:sync-euro-composite-pmi-te` → `data:sync-calendar` / `data:verify-caixin-pmi` / `data:verify-euro-composite-pmi`（加 `--db`）；S&P Global 编制（中国序列 TE 页现冠名 RatingDog，2025 年前为 Caixin/财新；FRED 均无镜像，已核实），走 TE 指标页叙述段抓取（页面无 `#calendar`/历史表），归入美国「对外与汇率 · 海外PMI」（比照 CFTC COT 惯例，用于美股外需传导分析），历史仅自接入起累积。
+「海外PMI（中国制造业/服务业/综合 PMI 民间口径 + 欧元区综合 PMI）」：`data:seed-caixin-pmi-te` / `data:seed-caixin-services-pmi-te` / `data:seed-caixin-composite-pmi-te` / `data:seed-euro-composite-pmi-te` → 对应 `data:sync-*-te` → `data:sync-calendar` / `data:verify-caixin-pmi` / `data:verify-caixin-services-pmi` / `data:verify-caixin-composite-pmi` / `data:verify-euro-composite-pmi`（加 `--db`）；S&P Global 编制（中国序列 TE 页现冠名 RatingDog，2025 年前为 Caixin/财新；FRED 均无镜像，已核实），走 TE 指标页叙述段抓取（页面无 `#calendar`/历史表），归入美国「对外与汇率 · 海外PMI」（比照 CFTC COT 惯例，用于美股外需传导分析），历史仅自接入起累积；发布包 `cn.spglobal.manufacturing-pmi` / `cn.spglobal.services-pmi` / `cn.spglobal.composite-pmi`。
 
 「美国非金融企业公司债存量/净发行（Z.1）」：`data:seed-corporate-bond-financing` → `data:sync-catalog`（常规 FRED_API，走标准调度）/ `data:verify-corporate-bond-financing`（加 `--db`）；`CBLBSNNCB`（存量 Level）+`NCBCBLQ027S`（净发行 Transactions，折年率）两条美联储 Z.1 资金流量表原生 FRED 序列，同一 Release，季度 `probe_interval`（168h）探测；SIFMA 官网"总发债规模"统计需填 HubSpot 表单下载（注册墙），按合规规则拒绝抓取，改用更权威的央行一手数据替代，归入「利率与信用市场 · 公司债市场」。
 
@@ -330,6 +347,7 @@ npm run events:import-ingest -- <file.json>
 - [ ] 新增宏观指标是有明确来源 + 稳定更新方式的标准基础数据；二次指标走指标运算，未入库复合/派生序列
 - [ ] 客户侧文案/公开 API 未暴露数据商管线、内部 docs、表名或密钥暗示（见 `.cursor/rules/commercial-ui-disclosure.mdc`）
 - [ ] 没有为用户未确认发布的功能新增客户可见入口（导航、页内按钮/链接、快捷入口）；新功能页默认 `IN_DEVELOPMENT`
+- [ ] 新功能页已加经 `can()` 过滤的导航入口（电脑版+手机版），管理员能从导航进入
 
 ## 观测性与安全（摘要）
 

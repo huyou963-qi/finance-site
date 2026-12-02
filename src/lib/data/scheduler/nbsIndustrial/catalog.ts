@@ -1,8 +1,8 @@
 /** 国家统计局：规模以上工业增加值。官方只发布总项环比，分项发布当月/累计同比。 */
+import { NBS_DATA_API_BASE, NBS_MONTHLY_ROOT_ID } from "../nbsDataApi"; // pragma: allowlist secret
 import { NBS_PPI_COMPONENTS } from "../nbsPpi/catalog";
 
-export const NBS_DATA_API_BASE = "https://data.stats.gov.cn/dg/website/publicrelease/web/external";
-export const NBS_MONTHLY_ROOT_ID = "fc982599aa684be7969d7b90b1bd0e84";
+export { NBS_DATA_API_BASE, NBS_MONTHLY_ROOT_ID }; // pragma: allowlist secret
 export const NBS_INDUSTRIAL_INDEX_URL = "https://www.stats.gov.cn/sj/zxfb/";
 export const NBS_INDUSTRIAL_SYNC_SCRIPT = "scripts/data-worker/sync-nbs-industrial.ts";
 export type IndustrialMeasure = "yoy" | "cumulative_yoy" | "mom";

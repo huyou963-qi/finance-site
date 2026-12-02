@@ -100,6 +100,11 @@ async function assertions(url: string): Promise<void> {
     "../../../src/app/api/tools/macro-chart-prefs/route"
   );
   const { GET: klines } = await import("../../../src/app/api/data/klines/route");
+  const { GET: accessFeatures } = await import("../../../src/app/api/access/features/route");
+  const { invalidateFeatureAccessCache } = await import("../../../src/lib/access/featureAccess");
+  const { registerOrReplaceKlineProvider } = await import(
+    "../../../src/lib/data/providers/klineProviderRegistry"
+  );
 
   function req(path: string, init?: { method?: string; body?: unknown; session?: string }) {
     const headers: Record<string, string> = {
@@ -138,6 +143,48 @@ async function assertions(url: string): Promise<void> {
   assert.equal(freeBody.user.username, "l3-free-user");
   assert.equal(freeBody.user.role, "user");
   assertNoLeak(JSON.stringify(freeBody));
+
+  const { prisma } = await import("../../../src/lib/prisma");
+  const { POST: backtest } = await import("../../../src/app/api/equity/backtest/route");
+  const { POST: robustness } = await import("../../../src/app/api/equity/robustness/route");
+  const { createBacktestWithAccess } = await import("../../../src/lib/auth/requirePro");
+  const { getMemberUsage } = await import("../../../src/lib/billing/memberUsage");
+  const { withResearchBudget } = await import("../../../src/lib/researchMcp/usage");
+  const { userId } = await prisma.session.findUniqueOrThrow({ where: { token: freeToken } });
+  await prisma.user.update({ where: { id: userId }, data: { plan: "pro", researchMcpMonthlyPoints: 2 } });
+
+  assert.equal((await backtest(req("/api/equity/backtest", { session: freeToken, body: { config: {} } }))).status, 400);
+  assert.equal((await robustness(req("/api/equity/robustness", { session: freeToken, body: { config: {}, spec: {} } }))).status, 400);
+  assert.equal((await getMemberUsage(userId)).used, 0, "invalid requests cannot spend the shared quota");
+
+  // Simulate downstream work after admission without launching background market-data jobs.
+  const queued = async () => "queued";
+  const [web, ai] = await Promise.all([
+    createBacktestWithAccess(userId, queued),
+    withResearchBudget(userId, 1, queued),
+  ]);
+  assert.equal(web.usedCredit, false);
+  assert.equal(ai, "queued");
+  assert.equal((await getMemberUsage(userId)).used, 2, "web and AI spend from the same account balance");
+  const memberProfile = await (await me(req("/api/auth/me", { session: freeToken }))).json();
+  assert.equal(memberProfile.user.memberUsage.remaining, 0);
+
+  await prisma.user.update({ where: { id: userId }, data: { researchMcpMonthlyPoints: 3 } });
+  const lastPoint = await Promise.allSettled([
+    createBacktestWithAccess(userId, queued),
+    withResearchBudget(userId, 1, queued),
+  ]);
+  assert.equal(lastPoint.filter(result => result.status === "fulfilled").length, 1, "only one request can spend the last point");
+  assert.equal((await getMemberUsage(userId)).used, 3);
+  await assert.rejects(createBacktestWithAccess(userId, queued), { code: "MEMBER_QUOTA_EXCEEDED" });
+  await assert.rejects(withResearchBudget(userId, 1, queued), { code: "QUOTA_EXCEEDED" });
+  await prisma.user.update({ where: { id: userId }, data: { creditBalance: 1 } });
+  await assert.rejects(createBacktestWithAccess(userId, async () => { throw new Error("failed to queue"); }), /failed to queue/);
+  assert.equal((await createBacktestWithAccess(userId, queued)).usedCredit, true);
+  assert.equal(await prisma.creditLedgerEntry.count({ where: { userId, reason: "consume_backtest", delta: -1 } }), 1);
+  await prisma.user.update({ where: { id: userId }, data: { plan: "standard", trialEndsAt: new Date(Date.now() + 60_000) } });
+  assert.equal((await createBacktestWithAccess(userId, queued)).usedCredit, false, "trial backtests stay included");
+  await prisma.user.update({ where: { id: userId }, data: { trialEndsAt: null } });
 
   assert.equal((await adminFeatureAccess(req("/api/admin/feature-access"))).status, 401);
   assert.equal(
@@ -180,6 +227,42 @@ async function assertions(url: string): Promise<void> {
   );
   assert.equal(prefsPutSystemAsFree.status, 403);
 
+  invalidateFeatureAccessCache();
+  const anonFeatures = await accessFeatures(req("/api/access/features"));
+  assert.equal(anonFeatures.status, 200);
+  assert.equal(anonFeatures.headers.get("cache-control"), "no-store");
+  const anonFeaturesBody = (await anonFeatures.json()) as {
+    features: string[];
+    locked: string[];
+  };
+  assert.ok(Array.isArray(anonFeaturesBody.features));
+  assert.ok(Array.isArray(anonFeaturesBody.locked));
+  assert.ok(anonFeaturesBody.features.includes("macro"));
+  assert.ok(anonFeaturesBody.features.includes("markets"));
+  assertNoLeak(JSON.stringify(anonFeaturesBody));
+
+  invalidateFeatureAccessCache();
+  // Prisma model delegates expose methods via Proxy; node:test mock.method sees an
+  // own property with value undefined. Override the own property for this assertion.
+  Object.defineProperty(prisma.featureAccessPolicy, "findUnique", {
+    configurable: true,
+    writable: true,
+    value: async () => {
+      throw Object.assign(new Error("pool timed out"), { code: "P2024" });
+    },
+  });
+  try {
+    const unavailable = await accessFeatures(req("/api/access/features"));
+    assert.equal(unavailable.status, 503);
+    const unavailableBody = (await unavailable.json()) as { error: string; features?: unknown };
+    assert.equal(unavailableBody.error, "功能权限暂时无法读取，请稍后重试");
+    assert.equal(unavailableBody.features, undefined, "fail-closed must not return default catalog");
+    assertNoLeak(JSON.stringify(unavailableBody));
+  } finally {
+    Reflect.deleteProperty(prisma.featureAccessPolicy, "findUnique");
+    invalidateFeatureAccessCache();
+  }
+
   assert.equal(
     (await klines(req("/api/data/klines?fromSec=100&symbol=AAPL"))).status,
     400,
@@ -193,7 +276,63 @@ async function assertions(url: string): Promise<void> {
   const badSourceBody = await badSource.text();
   assertNoLeak(badSourceBody);
 
-  console.log("PASS: health, auth/me, admin feature-access, macro-chart-prefs, klines validation");
+  // Happy path without live Yahoo: replace the yahoo provider with a deterministic fixture.
+  const day = 86_400;
+  const start = 1_700_000_000;
+  registerOrReplaceKlineProvider({
+    id: "yahoo",
+    capabilities: {
+      label: "L3 fixture",
+      supportsExplicitTimeRange: true,
+      supportsBeforePagination: true,
+      honorsPriceAdjustment: true,
+    },
+    isAvailable: () => true,
+    async fetch(fetchReq) {
+      const candles = Array.from({ length: 5 }, (_, i) => ({
+        time: (start + i * day) as import("lightweight-charts").UTCTimestamp,
+        open: 100 + i,
+        high: 101 + i,
+        low: 99 + i,
+        close: 100.5 + i,
+      }));
+      return {
+        source: "yahoo",
+        symbol: fetchReq.symbol,
+        interval: fetchReq.interval,
+        candles,
+        volumes: candles.map(() => 1_000),
+        hasMoreOlder: false,
+        attribution: "l3-fixture",
+      };
+    },
+  });
+
+  const happy = await klines(req("/api/data/klines?symbol=AAPL&interval=1d&limit=5&adjust=forward"));
+  assert.equal(happy.status, 200);
+  const happyBody = (await happy.json()) as {
+    source: string;
+    symbol: string;
+    interval: string;
+    candles: { time: number; open: number; high: number; low: number; close: number }[];
+    volumes?: number[];
+    hasMoreOlder?: boolean;
+  };
+  assert.equal(happyBody.source, "yahoo");
+  assert.equal(happyBody.symbol, "AAPL");
+  assert.equal(happyBody.interval, "1d");
+  assert.equal(happyBody.candles.length, 5);
+  assert.equal(happyBody.volumes?.length, 5);
+  assert.equal(happyBody.hasMoreOlder, false);
+  for (const candle of happyBody.candles) {
+    assert.ok(candle.high >= candle.low);
+    assert.ok(candle.open > 0 && candle.close > 0);
+  }
+  assertNoLeak(JSON.stringify(happyBody));
+
+  console.log(
+    "PASS: health, auth/me, admin feature-access, access/features, macro-chart-prefs, klines validation+happy",
+  );
 }
 
 async function main(): Promise<void> {

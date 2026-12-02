@@ -1,5 +1,4 @@
 import { allItemsInGroup } from "@/lib/data/catalogTree";
-import { US_GDP_EXPENDITURE_SERIES } from "./scheduler/usGdpExpenditureCatalog";
 import { randomUUID } from "@/lib/randomId";
 import { buildUsCatalogLayoutCountry } from "./buildUsCatalogLayout";
 import type { CatalogLayoutCategory, CatalogLayoutCountry } from "./catalogLayout";
@@ -37,7 +36,51 @@ function chinaPlacement(item: UnifiedCatalogItem): GlobalCatalogPlacement | null
     if (/(state_owned|private|collective|cooperative|joint_stock|foreign_hkmt)/.test(code)) return p("国民经济", "工业增加值：经济类型");
     return p("国民经济", "工业增加值：总项与门类");
   }
+  if (code.startsWith("nbs_cn_ipo_")) {
+    if (/_(iron_ore|phosphate_ore|crude_salt|sulfuric_acid|caustic_soda|soda_ash|ethylene|chemical_fertilizer|pesticide|primary_plastic|synthetic_rubber|detergent|pharma_api|tcm_patent|chemical_fiber|synthetic_fiber|tire|plastic_products)_/.test(code)) {
+      return p("国民经济", "工业产品产量：采矿与化工");
+    }
+    if (/_(feed|refined_edible_oil|sugar|fresh_chilled_meat|dairy|baijiu|beer|wine|soft_drinks|cigarettes)_/.test(code)) {
+      return p("国民经济", "工业产品产量：食品轻工");
+    }
+    if (/_(yarn|cloth|silk_fabric|machine_paper|newsprint)_/.test(code)) {
+      return p("国民经济", "工业产品产量：纺织造纸");
+    }
+    if (/_(cement|flat_glass|tempered_glass|laminated_glass|insulating_glass|pig_iron|crude_steel|steel_products|rebar|wire_rod|cold_rolled_sheet|wide_strip|welded_pipe|ferroalloy|alumina|ten_nonferrous|refined_copper|lead|zinc|primary_aluminum|aluminum_alloy|copper_products|aluminum_products)_/.test(code)) {
+      return p("国民经济", "工业产品产量：建材与冶金");
+    }
+    if (/_(automobile|sedan|suv|truck|locomotive|emu|civil_steel_ship|generator_set|ac_motor)_/.test(code)) {
+      return p("国民经济", "工业产品产量：交运设备");
+    }
+    if (/_(optical_cable|li_ion_battery|solar_cell|refrigerator|freezer|air_conditioner|washing_machine|computer|microcomputer|program_switch|base_station|fax|mobile_phone|color_tv|ic|optoelectronic|electrical_instrument|smart_watch|nev|smartphone)_/.test(code)) {
+      return p("国民经济", "工业产品产量：电子电器");
+    }
+    return p("国民经济", "工业产品产量：装备制造");
+  }
+  if (code.startsWith("nbs_cn_epo_")) {
+    if (/_(electricity|thermal_power|hydro_power|nuclear_power|wind_power|solar_power)_/.test(code)) {
+      return p("国民经济", "能源产量：电力");
+    }
+    if (/_(crude_oil_processed|gasoline|kerosene|diesel|fuel_oil|naphtha|lpg|petroleum_coke|bitumen)_/.test(code)) {
+      return p("国民经济", "能源产量：炼油产品");
+    }
+    return p("国民经济", "能源产量：一次能源");
+  }
+  if (code.startsWith("nbs_cn_apo_")) {
+    if (/_(meat|pork|beef|mutton|milk|eggs|aquatic)_/.test(code)) {
+      return p("国民经济", "农产品产量：畜牧水产");
+    }
+    return p("国民经济", "农产品产量：农作物");
+  }
+  if (code.startsWith("nbs_cn_ie_")) return p("国民经济", "工业企业财务");
+  if (code.startsWith("nbs_cn_caputil_")) return p("国民经济", "工业产能利用率");
   if (code.startsWith("nbs_cn_gdp_")) return p("国民经济", /支出|最终消费|资本形成|净出口/.test(label) ? "GDP：支出法" : "GDP：生产法与总项");
+  if (code.startsWith("nbs_cn_pop_")) {
+    if (/birth_rate|death_rate|natural_growth_rate/.test(code)) return p("劳动力市场", "人口动态");
+    if (/age_|dependency_/.test(code)) return p("劳动力市场", "年龄结构与抚养比");
+    if (/life_expectancy/.test(code)) return p("劳动力市场", "预期寿命");
+    return p("劳动力市场", "人口规模");
+  }
   if (code.startsWith("nbs_cn_fai_")) return p("国民经济", "固定资产投资");
   if (code.startsWith("nbs_cn_retail_goods_")) return p("国民经济", /粮油|饮料|烟酒|服装|化妆|日用|书报|体育/.test(label) ? "商品零售：日常消费" : "商品零售：耐用及大宗消费");
   if (code.startsWith("nbs_cn_retail_")) return p("国民经济", "社会消费品零售");
@@ -92,10 +135,6 @@ export function resolveGlobalCatalogPlacement(item: UnifiedCatalogItem): GlobalC
   if (item.countryCode === "US") {
     const known = resolveUsCatalogPlacement({ key: item.key, label: item.label, legacyCategory: item.categoryName });
     if (known.category !== "未分配" && known.subgroup) return { category: known.category, subgroup: known.subgroup };
-  }
-  if (item.countryCode === "US") {
-    const gdp = US_GDP_EXPENDITURE_SERIES.find(row => item.key === `fred:${row.fredId}` || item.key === `mds:${row.code}`);
-    if (gdp) return p("国民经济", gdp.group);
   }
   if (item.countryCode === "US" && item.key.startsWith("mds:nyfed_hhdc_")) return p("金融条件与银行", "居民消费信贷");
   if (item.countryCode === "US" && /^fred:BOGZ1FL1930(20005|30205|34005)Q$/.test(item.key)) return p("金融条件与银行", "居民流动性资产");

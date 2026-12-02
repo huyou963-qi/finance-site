@@ -83,15 +83,13 @@ export function kdj(
   return { k: kOut, d: dOut, j: jOut };
 }
 
-function ema(values: number[], period: number): number[] {
+export function ema(values: ArrayLike<number>, period: number): number[] {
   const out: number[] = [];
   const k = 2 / (period + 1);
   for (let i = 0; i < values.length; i++) {
-    if (i === 0) {
-      out.push(values[0]);
-    } else {
-      out.push(values[i] * k + out[i - 1] * (1 - k));
-    }
+    const value = values[i]!;
+    const previous = out[i - 1] ?? NaN;
+    out.push(Number.isFinite(previous) ? value * k + previous * (1 - k) : value);
   }
   return out;
 }
@@ -145,10 +143,12 @@ export function rsi(candles: CandlestickData[], period = 14): LineData[] {
   }
   avgGain /= period;
   avgLoss /= period;
-  let rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
+  const valueFor = (gain: number, loss: number) => loss === 0
+    ? (gain === 0 ? 50 : 100)
+    : 100 - 100 / (1 + gain / loss);
   out.push({
     time: candles[period].time as TimeT,
-    value: 100 - 100 / (1 + rs),
+    value: valueFor(avgGain, avgLoss),
   });
   for (let i = period + 1; i < closes.length; i++) {
     const ch = closes[i] - closes[i - 1];
@@ -156,10 +156,9 @@ export function rsi(candles: CandlestickData[], period = 14): LineData[] {
     const loss = ch < 0 ? -ch : 0;
     avgGain = (avgGain * (period - 1) + gain) / period;
     avgLoss = (avgLoss * (period - 1) + loss) / period;
-    rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
     out.push({
       time: candles[i].time as TimeT,
-      value: 100 - 100 / (1 + rs),
+      value: valueFor(avgGain, avgLoss),
     });
   }
   return out;

@@ -170,14 +170,14 @@ test("high-risk in-process server caches use canonical createBoundedCache", () =
   );
 });
 
-test("scheduler dispatch delegates to adapterRegistry and MacroSection uses single-source template/label registries", () => {
+test("scheduler dispatch delegates to registry and MacroSection uses single-source template/label registries", () => {
   const dispatcher = source(
     resolve(root, "src", "lib", "data", "scheduler", "fetchSubscriptionIncremental.ts"),
   );
-  assert.match(dispatcher, /\bresolveRestAdapter\s*\(/);
-  assert.match(dispatcher, /\bresolveBulkAdapter\s*\(/);
+  assert.match(dispatcher, /\bresolveRestFetchIncremental\s*\(/);
+  assert.match(dispatcher, /\bresolveBulkFetchIncremental\s*\(/);
 
   const macroSection = source(resolve(root, "src", "app", "macro", "MacroSection.tsx"));
-  assert.match(macroSection, /\bHARDCODED_BUILTIN_TEMPLATES\b/);
-  assert.match(macroSection, /\bALL_MACRO_VIRTUAL_KEY_LABELS\b/);
+  assert.match(macroSection, /\bHARDCODED_BUILTIN_TEMPLATE_LIST\b/);
+  assert.match(macroSection, /\bMACRO_VIRTUAL_KEY_LABELS\b/);
 });

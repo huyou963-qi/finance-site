@@ -1,10 +1,10 @@
 /** 国家统计局中国 CPI：官方月报 Excel 首发 + 国家数据 UUID 接口历史回填。 */
 
+import { NBS_DATA_API_BASE, NBS_MONTHLY_ROOT_ID } from "../nbsDataApi"; // pragma: allowlist secret
+
 export const NBS_CPI_INDEX_URL = "https://www.stats.gov.cn/sj/zxfbhjd/";
 export const NBS_CPI_SYNC_SCRIPT = "scripts/data-worker/sync-nbs-cpi.ts";
-export const NBS_DATA_API_BASE =
-  "https://data.stats.gov.cn/dg/website/publicrelease/web/external";
-export const NBS_MONTHLY_ROOT_ID = "fc982599aa684be7969d7b90b1bd0e84";
+export { NBS_DATA_API_BASE, NBS_MONTHLY_ROOT_ID }; // pragma: allowlist secret
 
 export type NbsCpiMeasure = "index" | "yoy" | "mom";
 export type NbsCpiComponent = {

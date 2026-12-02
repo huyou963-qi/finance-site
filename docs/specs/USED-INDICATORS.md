@@ -6,7 +6,7 @@
 > 再生成基线（FRED 部分）：
 > `grep -o 'fredId: "[A-Z0-9_]*"' src/lib/data/*AnalysisLayout.ts | sort -u`
 
-生成日期：2026-07-04（基于当前 main 分支）；2026-07-04 追加「美国货币政策与金融条件」域 15 条；2026-08-10 追加「中国财政」「中国金融条件与流动性」和「中国宏观经济 Overview」域；2026-08-11 追加「中国国际收支」域；2026-08-12 追加「美国国际收支」域（Agent E 验收）
+生成日期：2026-07-04（基于当前 main 分支）；2026-07-04 追加「美国货币政策与金融条件」域 15 条；2026-08-10 追加「中国财政」「中国金融条件与流动性」和「中国宏观经济 Overview」域；2026-08-11 追加「中国国际收支」域；2026-08-12 追加「美国国际收支」域（Agent E 验收）；2026-12-01 追加「中国通胀专题」域 18 条；2026-12-01 追加「中国住房与地产」域 12 条
 
 ## 美国
 
@@ -191,3 +191,53 @@
 | `safe_cn_iip_8d7e57a2760c` / `safe_cn_debt_ce941250bdad` | 储备资产/外债总额 | 国家外汇管理局 | 中国国际收支 ①-4 派生隐藏输入 |
 
 本地派生占用：`calc:cn-bop-reserve-assets-to-external-debt`。该比率按共同季度计算 `100 × 储备资产 ÷ 外债总额`，不是 SAFE 官方序列，也不是短期外债覆盖率；后续维度不得改名重复占用或把它写成 Guidotti–Greenspan 指标。
+
+### 中国消费专题（2026-12-01，模板落地）
+
+| instrument code / key | 显示名 | 来源 | 占用模板 |
+|-----------------------|--------|------|----------|
+| `nbs_cn_retail_g_yoy` / `nbs_cn_retail_c_yoy` | 商品零售/餐饮收入同比 | 国家统计局 | 中国消费 ①-1 |
+| `nbs_cn_retail_u_yoy` / `nbs_cn_retail_r_yoy` | 城镇/乡村社零同比 | 国家统计局 | 中国消费 ①-2 |
+| `nbs_cn_retail_alg_yoy` / `nbs_cn_retail_alc_yoy` | 限上商品/限上餐饮同比 | 国家统计局 | 中国消费 ①-3 |
+| `nbs_cn_retail_goods_5615be12_yoy` / `nbs_cn_retail_goods_4bc87791_yoy` | 限上汽车类/家电类同比 | 国家统计局 | 中国消费 ①-4 |
+| `pbc_cn_household_short_loan_cumulative` / `pbc_cn_household_medium_long_loan_cumulative` | 住户短期/中长期贷款累计增加 | 中国人民银行 | 中国消费 ②-1 |
+| `pbc_cn_household_deposit_cumulative` | 住户存款累计增加 | 中国人民银行 | 中国消费 ②-2 |
+| `nbs_cn_realestate_c90d590dd6f930c528` | 新建商品房销售额同比增长 | 国家统计局 | 中国消费 ②-3 |
+| `nbs_cn_realestate_2175047f5c92028793` | 个人按揭贷款同比增长 | 国家统计局 | 中国消费 ②-4 |
+
+引用但不占用：`nbs_cn_retail_h_yoy`（中国经济 Overview ①-4）。V2 缺口（未占用）：居民可支配收入、城镇调查失业率、消费者信心、网上零售。
+
+### 中国住房与地产（2026-12-01，模板落地）
+
+| instrument code / key | 显示名 | 来源 | 占用模板 |
+|-----------------------|--------|------|----------|
+| `nbs_cn_realestate_4dc0aeb5a790ea08ca` / `nbs_cn_realestate_a1ba414f7791c26d94` | 住宅新开工/施工面积同比 | 国家统计局 | 中国住房 ①-1 |
+| `nbs_cn_realestate_a4edc57797d2680480` / `nbs_cn_realestate_9264d2cceb3056ef45` | 住宅销售面积/销售额同比 | 国家统计局 | 中国住房 ①-2 |
+| `nbs_cn_realestate_6058afa5cc3612a07b` | 住宅待售面积同比 | 国家统计局 | 中国住房 ①-3 |
+| `nbs_cn_realestate_7f419caf6f9beaef30` | 住宅竣工面积同比 | 国家统计局 | 中国住房 ①-4 |
+| `nbs_cn_realestate_b576ba2d58e8f37874` / `nbs_cn_realestate_c910eedcf7b84bd059` | 北京新建/二手同比指数 | 国家统计局 | 中国住房 ②-1 |
+| `nbs_cn_realestate_04e78911a849a3da50` / `nbs_cn_realestate_a45630c8784d41ee0f` | 定金及预收款/国内贷款同比 | 国家统计局 | 中国住房 ②-2 |
+| `nbs_cn_realestate_b7733224dd5419125b` | 本年到位资金同比 | 国家统计局 | 中国住房 ②-3 |
+| `nbs_cn_realestate_eb2e9f0a2dee8affeb` | 自筹资金同比 | 国家统计局 | 中国住房 ②-4 |
+
+引用但不占用：`nbs_cn_realestate_4035448cce98117aa2`（Overview 开发投资）、`nbs_cn_realestate_c90d590dd6f930c528` / `nbs_cn_realestate_2175047f5c92028793` / `pbc_cn_household_medium_long_loan_cumulative`（中国消费）、`pbc_cn_lpr_*`（金融条件）。
+
+### 中国通胀专题（2026-12-01，模板落地）
+
+| instrument code / key | 显示名 | 来源 | 占用模板 |
+|-----------------------|--------|------|----------|
+| `nbs_cn_cpi_food_tobacco_yoy` / `nbs_cn_cpi_food_tobacco_mom` | 食品烟酒及在外餐饮同比/环比 | 国家统计局 | 中国通胀 ①-1、①-2 |
+| `nbs_cn_cpi_core_yoy` / `nbs_cn_cpi_core_mom` | 不包括食品和能源同比/环比 | 国家统计局 | 中国通胀 ①-1、①-4 |
+| `nbs_cn_cpi_transport_yoy` | 交通通信同比 | 国家统计局 | 中国通胀 ①-2 |
+| `nbs_cn_ppi_petroleum_coal_yoy` | 石油、煤炭及其他燃料加工业同比 | 国家统计局 | 中国通胀 ①-2 |
+| `nbs_cn_cpi_consumer_goods_yoy` / `nbs_cn_cpi_services_yoy` / `nbs_cn_cpi_residence_yoy` | 消费品/服务/居住同比 | 国家统计局 | 中国通胀 ①-3 |
+| `nbs_cn_cpi_non_food_mom` | 非食品环比 | 国家统计局 | 中国通胀 ①-4 |
+| `nbs_cn_cpi_*_base_weight`（总项/八大类及食品细项） | 2025 基期定基权数 | 国家统计局城市司基期轮换专访 | 中国通胀 ③ 环比矩阵权重列 |
+| `nbs_cn_ppi_production_materials_yoy` / `nbs_cn_ppi_consumer_materials_yoy` | 生产资料/生活资料同比 | 国家统计局 | 中国通胀 ②-1 |
+| `nbs_cn_mfg_input_prices` / `nbs_cn_mfg_output_prices` | 制造业 PMI 投入/出厂价格 | 国家统计局 | 中国通胀 ②-2 |
+| `nbs_cn_ppi_oil_gas_mining_yoy` / `nbs_cn_ppi_power_heat_yoy` | 油气开采/电力热力同比 | 国家统计局 | 中国通胀 ②-3 |
+| `nbs_cn_non_mfg_input_prices` / `nbs_cn_non_mfg_sales_prices` | 非制造业 PMI 投入/销售价格 | 国家统计局 | 中国通胀 ②-4 |
+
+引用但不占用：`nbs_cn_cpi_headline_yoy`、`nbs_cn_ppi_headline_yoy`（仍属中国经济 Overview ②-3）。本维度无本地派生序列。
+
+模板 ③「CPI 分项 · 环比矩阵」`selectedKeys` 为空；表格自取 13 个分项的官方 `*_mom` / `*_yoy`（含总项与核心等），只作横截面展示，不另记占用，也不新增 Instrument。

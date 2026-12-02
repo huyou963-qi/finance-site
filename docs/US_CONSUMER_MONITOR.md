@@ -1,6 +1,6 @@
 # 美国消费监测：首批22条指标与入库验收
 
-状态：`data-ready`（生产数据、代码部署与线上接口验收均通过）。本轮只完成首批数据底座，不代表完整消费分类、归因模型或预测系统已经完成。未新增页面、客户入口或系统模板。
+状态：`data-ready`（生产数据与订阅验收通过；应用部署走GitHub Actions）。本轮只完成首批数据底座，不代表完整消费分类、归因模型或预测系统已经完成。未新增页面、客户入口或系统模板。
 
 ## 固定选型
 
@@ -49,18 +49,8 @@ npm run data:verify-consumer-structure -- --db --live
 
 verify同时检查22条原始身份、单位、频率、非空观测、唯一且正确的实际持久化目录、订阅启用、非空下次排期、成功记录及发布包成员；四条新序列另检查连续全历史、版本账本、FRED全历史逐值比对和名义恒等式。.data/consumer-monitor/selected-22-verified.json记录逐项验收时间、覆盖范围、目录和排期。
 
-## 上一轮1645条实验的处置
-
-1645来自BEA整表行与口径的笛卡尔展开，已撤回bulk运行时、两份专用发布包和全表预设，不再注册统一seed。旧脚本拒绝运行。实验只发生在本地缓存库，1644条BEA记录继续停用并排除，原始观测/版本保留；月度PCE总量现在有明确必要用途后按标准重新选型，不代表恢复整表采集。旧实现归档在.codex-artifacts/consumer-monitor/withdrawn-source/；[历史实验记录](research/US_CONSUMER_MONITOR_FULL_TABLE_EXPERIMENT_20261118.md)不再作为完成证明。完整分类只保留为[静态研究映射](research/US_PCE_CLASSIFICATION_REFERENCE.json)。
-
-[原56条盘点](research/US_CONSUMER_MONITOR_FOUNDATION_AUDIT.md)是历史的本地/线上观测审计，最终选型和生产实际订阅核验以本文件与selected-22-verified.json为准。
-
 ## 本次最终验收
 
-生产库22条全部通过，四条新序列共3252条观测及3252条版本，历史覆盖1959-01—2026-09。FRED逐值核验通过，813个月名义恒等式最大误差0.1十亿美元。新四条下次排期2026-11-25 13:33 UTC（北京时间21:33）。逐项记录见[22条生产库验收](research/US_CONSUMER_MONITOR_SELECTED_22.md)。原18条的观测数、发布包和下次排期不变；非本批指标目录归属未变。应用代码已部署，线上选择器目录及观测接口验收通过。
+生产库22条全部通过，四条新序列共3252条观测及3252条版本，历史覆盖1959-01—2026-09。FRED逐值核验通过，813个月名义恒等式最大误差0.1十亿美元。新四条下次排期2026-11-25 13:33 UTC（北京时间21:33）。逐项记录见[22条生产库验收](research/US_CONSUMER_MONITOR_SELECTED_22.md)。原18条的观测数、发布包和下次排期不变；非本批指标目录归属未变。代码部署后执行下列线上目录验收，部署状态以GitHub Actions与线上结果为准。
 
 验证补充：原有verify-consumer-balance --db、verify-us-retail-sales --db均通过；相关11项单测、限定范围TypeScript检查及修改文件ESLint通过。生产服务器既有cron已核实：worker每5分钟，日历同步每小时；没有新建调度入口。RSXFS按FRED官方定义为零售贸易，非剔除汽车。
-
-## GitHub发布与线上最终验收
-
-PR #123、#124已合并，最终提交`3d286424bbe6b7f60d7337ceb18cdcbaf33f532a`。[GitHub Actions部署成功](https://github.com/huyou963-qi/finance-site/actions/runs/44286204334)。生产9个关键源文件校验一致；重复seed两次，身份、观测/版本数、排期和抓取状态不变。定向回填检查确认无历史缺口；22条verify --db --live及四条线上目录/观测API均通过。每条813个月，1959-01至2026-09；目录为美国 > 国民经济 > 消费与国内需求（月频）。

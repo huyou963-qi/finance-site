@@ -1,21 +1,20 @@
 import { SourceAdapterKind, type DataSource } from "@prisma/client";
-import { fetchBisIncremental } from "./adapters/bisAdapter";
 import { fetchFredIncremental, fredBootstrapObservationStart } from "./adapters/fredAdapter";
 import {
   fetchOverviewIncremental,
   overviewTemplateForInstrument,
 } from "./adapters/overviewXlsxAdapter";
 import { fetchWorldBankIncremental } from "./adapters/worldbankAdapter";
-import {
-  readScrapeObject,
-  resolveBulkAdapter,
-  resolveRestAdapter,
-} from "./adapterRegistry";
 import { fetchFredCompositeIncremental } from "./fredComposite";
 import { fredFastChannelFor } from "./fredFastChannel/catalog";
 import { extendWithFastChannel } from "./fredFastChannel/fetchFastChannel";
 import { fiscalCompositeSpec } from "./fiscalCompositeFred";
 import { usovCompositeSpec } from "./usovCompositeFred";
+import {
+  readScrapeObject,
+  resolveBulkFetchIncremental,
+  resolveRestFetchIncremental,
+} from "./fetchIncrementalRegistry";
 import type { SubscriptionWithRelations } from "./runSubscription";
 import type { FetchIncrementalResult } from "./types";
 import { parseReleaseRule } from "./releaseRule";
@@ -59,7 +58,7 @@ function readWorldBankOptions(metadata: unknown):
   };
 }
 
-/** 按 DataSource / metadata 经统一 Adapter Registry 分发增量拉取 */
+/** 按 DataSource / metadata 分发增量拉取（provider 表见 fetchIncrementalRegistry） */
 export async function fetchSubscriptionIncremental(
   sub: SubscriptionWithRelations,
   fetchStart: string,
@@ -102,12 +101,7 @@ export async function fetchSubscriptionIncremental(
 
   if (sub.source.adapterKind === SourceAdapterKind.REST_API) {
     await sleep(dispatchDelayMs(sub.source, sub.instrument.metadata));
-    const scrape = readScrapeObject(sub.instrument.metadata);
-    const resolved = resolveRestAdapter(sub.source.id, sub.sourceId, scrape);
-    if (resolved) {
-      return resolved.handler({ sub, fetchStart, scrape });
-    }
-    return fetchBisIncremental(sub.sourceSeriesKey, fetchStart);
+    return resolveRestFetchIncremental(sub)(sub, fetchStart);
   }
 
   if (sub.source.adapterKind === SourceAdapterKind.WORLD_BANK_API) {
@@ -120,11 +114,8 @@ export async function fetchSubscriptionIncremental(
   }
 
   if (sub.source.adapterKind === SourceAdapterKind.BULK_FILE) {
-    const scrape = readScrapeObject(sub.instrument.metadata);
-    const resolved = resolveBulkAdapter(scrape);
-    if (resolved) {
-      return resolved.handler({ sub, fetchStart, scrape });
-    }
+    const registered = resolveBulkFetchIncremental(sub);
+    if (registered) return registered(sub, fetchStart);
     const template = overviewTemplateForInstrument(sub.instrument.code);
     if (!template) {
       throw new Error(`BULK_FILE 未识别仪器 ${sub.instrument.code}`);

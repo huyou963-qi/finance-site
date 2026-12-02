@@ -2,12 +2,12 @@
  * 基本面概览「七个维度」图表规格（纯函数，读时计算，不落库）。
  *
  * 维度：① 增长 ② 盈利能力 ③ 利润质量 ④ 现金流 ⑤ 资产负债 ⑥ 运营效率 ⑦ 估值。
- * ①–⑥ 由本模块按季度报表生成；⑦ 估值是日频时间轴，仍由 valuationHistory 计算。
+ * ①–⑥ 由本模块按财报披露频率生成；⑦ 估值是日频时间轴，仍由 valuationHistory 计算。
  * 银行 / 保险 / 券商 / REIT 按 detectStatementProfile 判定的披露格式换成行业指标，
  * 只用公司财报里实际披露的科目；不良率、资本充足率、出租率等监管或经营口径不在财报里，不做推算。
  *
  * 口径：
- * - TTM = 连续 4 季求和，4 季跨度须 240–300 天，否则视为断档留空；
+ * - TTM = 连续 4 季或 2 个半年求和，年度直接使用完整财年；
  * - 期间平均余额 = 本季末与 4 季前季末两点均值（与 fundamentalRatios 一致）；
  * - 同比 = 与约一年前（330–400 天）的季度相比，季度断档时留空。
  */
@@ -48,6 +48,9 @@ export type DimensionChart = {
 };
 
 export type OverviewQuarter = QuarterFundamentalRow & {
+  /** Actual filing period start, when available. */
+  periodStart?: string;
+  taxonomy?: "us-gaap" | "ifrs-full";
   revenueYoY?: number | null;
   epsYoY?: number | null;
   grossMargin?: number | null;
@@ -55,8 +58,8 @@ export type OverviewQuarter = QuarterFundamentalRow & {
   lines?: StatementLines;
 };
 
-/** Q = 逐季（TTM 为滚动 4 季）；FY = 逐财年（每行即全年，同比取上一行） */
-export type OverviewFrequency = "Q" | "FY";
+/** Q/H = disclosed quarters/half-years; FY = full fiscal years. */
+export type OverviewFrequency = "Q" | "H" | "FY";
 
 export type OverviewDimensions = {
   profile: StatementProfile;
@@ -80,6 +83,27 @@ const DAY_MS = 86_400_000;
 
 function days(a: string, b: string): number {
   return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
+}
+
+/** Exact issuer timelines can skip years or quarters; require a unique same-period comparison. */
+export function findComparableIssuerPeriod(
+  rows: readonly { fiscalDate: string; periodStart?: string }[],
+  i: number,
+): number | null {
+  const current = rows[i]!;
+  if (!current.periodStart) return null;
+  let match: number | null = null;
+  for (let index = i - 1; index >= 0; index--) {
+    const previous = rows[index]!;
+    const endGap = days(previous.fiscalDate, current.fiscalDate);
+    if (endGap > 400) break;
+    if (endGap < 330 || !previous.periodStart) continue;
+    const startGap = days(previous.periodStart, current.periodStart);
+    if (startGap < 330 || startGap > 400) continue;
+    if (match != null) return null;
+    match = index;
+  }
+  return match;
 }
 
 function div(num: number | null | undefined, den: number | null | undefined): number | null {
@@ -120,26 +144,31 @@ class QuarterSeries {
     return v != null && Number.isFinite(v) ? v : null;
   }
 
-  /** 约一年前的下标（季度 4 行前 / 财年 1 行前，且相隔 330–400 天），否则 null */
+  /** Prefer the actual disclosed dates when they are available. */
   yearAgo(i: number): number | null {
-    const lag = this.frequency === "FY" ? 1 : 4;
+    if (this.rows[i]!.periodStart) return findComparableIssuerPeriod(this.rows, i);
+    const lag = this.frequency === "FY" ? 1 : this.frequency === "H" ? 2 : 4;
     if (i < lag) return null;
     const d = days(this.rows[i - lag]!.fiscalDate, this.rows[i]!.fiscalDate);
     return d >= 330 && d <= 400 ? i - lag : null;
   }
 
-  /** 全年合计：季度为滚动 4 季，财年即本行 */
+  /** 全年合计：滚动 4 季或 2 个半年，财年即本行 */
   ttm(i: number, sel: Sel): number | null {
     if (this.frequency === "FY") {
       const v = sel(this.rows[i]!);
       return v != null && Number.isFinite(v) ? v : null;
     }
-    if (i < 3) return null;
-    const span = days(this.rows[i - 3]!.fiscalDate, this.rows[i]!.fiscalDate);
-    if (span < 240 || span > 300) return null;
+    const size = this.frequency === "H" ? 2 : 4;
+    if (i < size - 1) return null;
+    const first = i - size + 1;
+    const span = days(this.rows[first]!.fiscalDate, this.rows[i]!.fiscalDate);
+    if (this.frequency === "H" ? span < 150 || span > 210 : span < 240 || span > 300) return null;
     let acc = 0;
-    for (let k = i - 3; k <= i; k++) {
-      const v = sel(this.rows[k]!);
+    for (let k = first; k <= i; k++) {
+      const row = this.rows[k]!;
+      if (k > first && row.periodStart && days(this.rows[k - 1]!.fiscalDate, row.periodStart) !== 1) return null;
+      const v = sel(row);
       if (v == null || !Number.isFinite(v)) return null;
       acc += v;
     }
@@ -204,19 +233,25 @@ function operatingIncome(s: QuarterSeries, q: OverviewQuarter): number | null {
  */
 function totalDebt(s: QuarterSeries, q: OverviewQuarter): number | null {
   if (q.longTermDebt == null) return null;
-  return q.longTermDebt + (s.line(q, "currentDebt") ?? 0) + (s.line(q, "shortTermBorrowings") ?? 0);
+  const current = s.line(q, "currentDebt");
+  const short = s.line(q, "shortTermBorrowings");
+  if (q.periodStart && (current == null || (q.taxonomy !== "ifrs-full" && short == null))) return null;
+  // IFRS CurrentBorrowings is the current borrowing subtotal.
+  return q.longTermDebt + (current ?? 0) + (q.taxonomy === "ifrs-full" ? 0 : short ?? 0);
 }
 
 /** 净负债 = 有息负债 − 现金 − 短期投资（为负即净现金） */
 function netDebt(s: QuarterSeries, q: OverviewQuarter): number | null {
   const debt = totalDebt(s, q);
-  if (debt == null) return null;
-  return debt - (q.cash ?? 0) - (s.line(q, "shortTermInvestments") ?? 0);
+  const shortTermInvestments = s.line(q, "shortTermInvestments");
+  if (debt == null || (q.periodStart && (q.cash == null || shortTermInvestments == null))) return null;
+  return debt - (q.cash ?? 0) - (shortTermInvestments ?? 0);
 }
 
 /** 股东回报 = 分红 + 回购（XBRL 符号不统一，一律取绝对值） */
 function shareholderReturn(q: OverviewQuarter): number | null {
   if (q.dividendsPaid == null && q.buybackPaid == null) return null;
+  if (q.periodStart && (q.dividendsPaid == null || q.buybackPaid == null)) return null;
   return Math.abs(q.dividendsPaid ?? 0) + Math.abs(q.buybackPaid ?? 0);
 }
 
@@ -420,6 +455,10 @@ function generalCashflow(s: QuarterSeries): DimensionChart {
         data: s.map((q) => (q.ocf != null && q.capex != null ? q.ocf - Math.abs(q.capex) : null)),
       },
       { name: "分红 + 回购", type: "bar", axis: 0, unit: "money", color: C.purple, data: s.map(shareholderReturn) },
+      { name: "分红", type: "bar", axis: 0, unit: "money", color: C.cyan,
+        data: s.map((q) => q.periodStart && q.buybackPaid == null && q.dividendsPaid != null ? Math.abs(q.dividendsPaid) : null) },
+      { name: "回购", type: "bar", axis: 0, unit: "money", color: C.orange,
+        data: s.map((q) => q.periodStart && q.dividendsPaid == null && q.buybackPaid != null ? Math.abs(q.buybackPaid) : null) },
       {
         name: "回报覆盖率 (TTM)",
         type: "line",
@@ -517,7 +556,7 @@ function generalEfficiency(s: QuarterSeries): DimensionChart {
   const dio = daysOf((q) => s.line(q, "inventory"), cogs);
   const dpo = daysOf((q) => s.line(q, "accountsPayable"), cogs);
   /** 从未披露存货的公司（软件、服务）存货天数按 0 计入现金转换周期 */
-  const noInventory = s.rows.every((q) => s.line(q, "inventory") == null);
+  const noInventory = s.rows.every((q) => !q.periodStart && s.line(q, "inventory") == null);
   const ccc = s.rows.map((_q, i) => {
     const a = dso[i];
     const b = noInventory ? 0 : dio[i];
@@ -1112,7 +1151,11 @@ export function chartHasData(chart: DimensionChart): boolean {
 
 /** 年度视图下文案去掉 TTM / 单季字样（每行本身就是全年） */
 function annualLabel(text: string): string {
-  return text.replace(/ \(TTM\)/g, "").replace(/TTM ?/g, "全年").replace(/单季/g, "年度");
+  return text.replace(/ \(TTM\)/g, "").replace(/TTM ?/g, "全年").replace(/单季/g, "年度").replace(/上年同季/g, "上一财年");
+}
+
+function semiannualLabel(text: string): string {
+  return text.replace(/单季/g, "半年度").replace(/上年同季/g, "上年同期");
 }
 
 export function buildOverviewDimensions(
@@ -1125,10 +1168,11 @@ export function buildOverviewDimensions(
     // 整条为空的系列不进图例，避免出现点不亮的条目
     const series = chart.series.filter((ser) => ser.data.some((v) => v != null));
     if (frequency === "Q") return { ...chart, series };
+    const label = frequency === "H" ? semiannualLabel : annualLabel;
     return {
       ...chart,
-      note: chart.note ? annualLabel(chart.note) : chart.note,
-      series: series.map((ser) => ({ ...ser, name: annualLabel(ser.name) })),
+      note: chart.note ? label(chart.note) : chart.note,
+      series: series.map((ser) => ({ ...ser, name: label(ser.name) })),
     };
   });
   return { profile, frequency, periods: s.rows.map((q) => q.period), charts };

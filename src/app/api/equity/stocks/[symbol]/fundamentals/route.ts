@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { apiErrorResponse } from "@/lib/api/eventAuth";
+import { readIssuerReports } from "@/lib/equity/issuerFinancialReportStore";
 import { getQuarterlyFundamentalsDbFirst } from "@/lib/equity/equityFundamentalsStore";
 import { getDailyClosesDbFirst } from "@/lib/equity/equityPriceStore";
 import { aggregatePeerQuarterMedians } from "@/lib/equity/fundamentalsAgg";
-import { aggregateFiscalYears, computeQuarterRatios } from "@/lib/equity/fundamentalRatios";
+import { aggregateFiscalYears, computeQuarterRatios, withStatementDerived } from "@/lib/equity/fundamentalRatios";
 import { loadStockContext } from "@/lib/equity/stockDetail";
 import { computeTtm, computeValuation } from "@/lib/equity/ttm";
 import { computeValuationHistory } from "@/lib/equity/valuationHistory";
 import { chooseOverviewProfile, computeFfoPerShareTtm } from "@/lib/equity/overviewDimensions";
+import { readAuditedIssuerValuation } from "@/lib/equity/issuerValuationHistory";
 
 type Ctx = { params: Promise<{ symbol: string }> };
 
@@ -29,9 +31,10 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       70,
     );
 
+    const issuerReports = await readIssuerReports(stock.cik);
     const rows = await getQuarterlyFundamentalsDbFirst(stock.symbol, {
       quarters,
-      lazy: true,
+      lazy: issuerReports.length === 0,
       cik: stock.cik,
     });
 
@@ -63,31 +66,33 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       );
     }
 
+    const issuerValuation = !rows.length && issuerReports.length ? await readAuditedIssuerValuation(stock.symbol, stock.cik) : null;
+    if (issuerValuation) {
+      valuationHistory = issuerValuation.history;
+      price = issuerValuation.price;
+    }
     const latest = rows.length ? rows[rows.length - 1]! : null;
     const valuation = computeValuation(ttm, latest, price, stock.marketCap);
+    if (issuerValuation) {
+      valuation.peTtm = issuerValuation.history.peCurrent;
+      valuation.pb = issuerValuation.history.pbCurrent;
+    }
 
     const peerMedians = await aggregatePeerQuarterMedians(
       stock.peerSymbols.filter((s) => s !== stock.symbol),
     );
 
-    const withDerived = <T extends { revenue: number | null; netIncome: number | null; ocf: number | null; capex: number | null }>(r: T) => ({
-      ...r,
-      fcf: r.ocf != null && r.capex != null ? r.ocf - r.capex : null,
-      netMargin:
-        r.netIncome != null && r.revenue != null && r.revenue !== 0
-          ? r.netIncome / r.revenue
-          : null,
-    });
-
     return NextResponse.json({
       symbol: stock.symbol,
-      quarters: rows.map(withDerived),
-      fiscalYears: fiscalYears.map(withDerived),
+      issuerReports,
+      quarters: rows.map(withStatementDerived),
+      fiscalYears: fiscalYears.map(withStatementDerived),
       ratios,
       ttm,
       valuation,
       valuationHistory,
       valuationMetric,
+      issuerValuationBasis: issuerValuation?.basis ?? null,
       profile,
       industry: stock.industry
         ? { nameEn: stock.industry.nameEn, medians: peerMedians }

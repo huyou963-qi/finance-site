@@ -13,6 +13,8 @@ export type KlineFetchWindowOptions = {
 /** 单条宏观序列（世界银行序列请带 key 以便多图分配） */
 export type MacroSeriesItem = {
   name: string;
+  /** 英文展示名（库内 Instrument.nameEn），英文站优先显示 */
+  nameEn?: string;
   data: (number | null)[];
   /** 如 fmp:GDP 或历史 wb:/fred: 键（若仍使用旧路由） */
   key?: string;
@@ -37,7 +39,7 @@ export type KlinePayload = {
   symbol: string;
   interval: string;
   candles: CandlestickData[];
-  /** 与 candles 等长；缺失时前端可用价差估算柱高 */
+  /** 与 candles 等长；缺失时不绘制成交量 */
   volumes?: number[];
   /** False means volume is unavailable; never substitute a synthetic volume. */
   volumeAvailable?: boolean;

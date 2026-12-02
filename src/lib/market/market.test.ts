@@ -37,21 +37,24 @@ test("indicator search ranks exact matches and respects country and explicit ser
   const [m] = await market;
   const us = { countryCode: "US" };
   const exportSeries = { ...wti, code: "a_us_exports", fredSeriesId: null, name: "出口：Canada", description: "美国货物出口", metadata: us };
-  const foreignCpi = { ...wti, code: "a_jp_cpi", fredSeriesId: null, name: "CPI：全国：总项", metadata: { countryCode: "JP" } };
-  const headline = { ...wti, code: "sched_fred_CPIAUCSL", fredSeriesId: "CPIAUCSL", name: "CPI（全部城市消费者）", metadata: us };
+  const foreignCpi = { ...wti, code: "jpov_cpi", fredSeriesId: null, name: "CPI：全国：总项", metadata: {} };
+  const headline = { ...wti, code: "sched_fred_CPIAUCSL", fredSeriesId: "CPIAUCSL", name: "CPI（全部城市消费者）", metadata: {} };
   const core = { ...headline, code: "sched_fred_CPILFESL", fredSeriesId: "CPILFESL", name: "核心 CPI（剔除食物与能源）" };
   const unadjusted = { ...core, code: "sched_fred_CPILFENS", fredSeriesId: "CPILFENS", name: "核心 CPI（未季调）" };
   const positions = { ...wti, code: "cot_mm_wti_cme_long", fredSeriesId: null, name: "COT管理基金多头:WTI Crude (CME)", description: null, metadata: us };
+  const supplyChain = { ...wti, code: "a_nyfed_gscpi", fredSeriesId: null, name: "全球供应链压力指数（GSCPI）", nameEn: "Global Supply Chain Pressure Index", description: null, metadata: us };
   const futures = { ...wti, code: "nymex_wti_futures", fredSeriesId: null, name: "WTI 原油期货", description: null };
-  const rows = [foreignCpi, exportSeries, positions, futures, ...Array.from({ length: 201 }, (_, index) => ({
-    ...headline, code: `a_cpi_${index}`, fredSeriesId: null, name: "CPI 分项",
+  const debtCodes = ["debtcap_us_leverage_household", "debtcap_cn_leverage_household", "debtcap_jp_leverage_household", "debtcap_de_leverage_household"];
+  const debtRows = debtCodes.map(code => ({ ...wti, code, fredSeriesId: null, name: "居民部门杠杆率" }));
+  const rows = [foreignCpi, exportSeries, positions, futures, supplyChain, ...debtRows, ...Array.from({ length: 201 }, (_, index) => ({
+    ...headline, code: `a_cpi_${index}`, fredSeriesId: null, name: "CPI 分项", metadata: us,
   })), core, unadjusted, headline, wti, { ...brent, metadata: { countryCode: "EA" } }];
   t.mock.method(prisma.instrument, "findMany", async ({ take }: { take?: number }) => rows.slice(0, take));
   for (const query of ["美国CPI", "美国 CPI", "US CPI", "U.S. ＣＰＩ", "美国消费者物价指数", "CPIAUCSL", "fred:cpiaucsl"]) {
     const result = await m.searchMarketIndicators({ query, limit: 3 });
     assert.equal(result.indicators[0]?.symbol, "CPIAUCSL", query);
     assert.deepEqual(result.indicators[0]?.basis, { type: "price_index", scope: "headline", seasonalAdjustment: "adjusted" });
-    assert.ok(result.indicators.every(indicator => indicator.code !== exportSeries.code), query);
+    assert.ok(result.indicators.every(indicator => ![exportSeries.code, supplyChain.code].includes(indicator.code)), query);
   }
   for (const [query, code] of [
     ["美国核心CPI", core.code], ["US core CPI not seasonally adjusted", unadjusted.code],
@@ -61,6 +64,14 @@ test("indicator search ranks exact matches and respects country and explicit ser
     assert.equal((await m.searchMarketIndicators({ query, limit: 1 })).indicators[0]?.code, code, query);
   }
   assert.deepEqual((await m.searchMarketIndicators({ query: "美国CPI", limit: 40 })).indicators.map(i => i.market), Array(40).fill("US"));
+  assert.equal((await m.searchMarketIndicators({ query: "日本CPI" })).indicators[0]?.code, foreignCpi.code);
+  assert.equal((await m.searchMarketIndicators({ query: "美国WTI现货" })).indicators[0]?.code, wti.code);
+  assert.equal((await m.searchMarketIndicators({ query: "GSCPI" })).indicators[0]?.code, supplyChain.code);
+  assert.equal((await m.searchMarketIndicators({ query: "CPIAUC" })).indicators[0]?.code, headline.code);
+  for (const [index, country] of ["美国", "中国", "日本", "德国"].entries()) {
+    const query = `${country}居民部门杠杆率`;
+    assert.deepEqual((await m.searchMarketIndicators({ query })).indicators.map(i => i.code), [debtCodes[index]]);
+  }
   assert.deepEqual((await m.searchMarketIndicators({ query: "美国Brent现货" })).indicators, []);
   assert.deepEqual((await m.searchMarketIndicators({ query: "WTI持仓" })).indicators.map(i => i.basis), [{ type: "positioning" }]);
 });
@@ -117,6 +128,45 @@ test("exact-date Brent–WTI calculation, unit conversion and mixed-basis refusa
   assert.equal(calc.calculateSeries({ ...p, leftConversion: "usd_per_gallon_to_usd_per_barrel" }, { ...r.series[0]!, indicator: { ...r.series[0]!.indicator, unit: "USD/gal" } }, r.series[1]!).points[0]!.value, 73 * 42 - 70);
   await assert.rejects(tools.runMarketTool("query_market_data", {}, { ...principal, scopes: [] }), /缺少权限/);
 });
+test("同比自动读取上年基期，输出只含请求区间并区分基期缺失与零", async t => {
+  fixture(t);
+  const [, , calc] = await market;
+  const monthly = { ...wti, id: "a57797d3-1091-45a9-acab-52e6999bed1d", freqLabel: "月" };
+  t.mock.method(prisma.instrument, "findFirst", async () => monthly);
+  const reads: [string, string][] = [];
+  const observations = [
+    ["2025-08-01", 100], ["2025-10-01", 0],
+    ["2026-08-31", 120], ["2026-09-30", 90], ["2026-10-31", 5],
+  ] as const;
+  t.mock.method(prisma.macroObservation, "findMany", async ({ where }: { where: { obsDate: { gte: Date; lte: Date } } }) => {
+    const { gte, lte } = where.obsDate;
+    reads.push([gte.toISOString().slice(0, 10), lte.toISOString().slice(0, 10)]);
+    return observations.map(([date, value]) => ({ obsDate: new Date(date), value }))
+      .filter(row => row.obsDate >= gte && row.obsDate <= lte);
+  });
+  const input = { leftIndicatorId: monthly.id, startDate: "2026-08-01", endDate: "2026-10-31" };
+  const result = await calc.calculateMarketSeries({ ...input, operation: "yoy" });
+  assert.deepEqual(reads, [["2026-08-01", "2026-10-31"], ["2025-08-01", "2025-10-31"]]);
+  assert.deepEqual(result.points, [
+    { date: "2026-08-31", value: 20 }, { date: "2026-09-30", value: null }, { date: "2026-10-31", value: null },
+  ]);
+  assert.equal(result.validSamples, 1);
+  assert.equal(result.missingSamples, 2);
+  assert.ok("yoyCoverage" in result);
+  assert.deepEqual(result.yoyCoverage, { baseAlignment: "same_month", missingBaseDates: ["2026-09-30"], zeroBaseDates: ["2026-10-31"] });
+  assert.match(result.lookback?.revisionFingerprint ?? "", /^[0-9a-f]{64}$/);
+  const change = await calc.calculateMarketSeries({ ...input, operation: "pct_change" });
+  assert.equal(change.points[0]!.value, null);
+  assert.equal(Object.hasOwn(change, "lookback"), false);
+
+  const daily = { ...monthly, id: "b57797d3-1091-45a9-acab-52e6999bed1d", freqLabel: "日" };
+  t.mock.method(prisma.instrument, "findFirst", async () => daily);
+  const exact = await calc.calculateMarketSeries({ ...input, leftIndicatorId: daily.id, operation: "yoy" });
+  assert.ok("yoyCoverage" in exact);
+  assert.equal(exact.validSamples, 0);
+  assert.deepEqual(exact.yoyCoverage?.missingBaseDates, ["2026-08-31", "2026-09-30", "2026-10-31"]);
+});
+
 test("existing oil chart discovery and details reuse template; price chart has exact-date nulls", async t => {
   fixture(t); const [, , , charts] = await market;
   const found = await charts.searchCharts({ query: "原油 Brent WTI", tags: ["oil"] });
@@ -128,6 +178,41 @@ test("existing oil chart discovery and details reuse template; price chart has e
   assert.deepEqual(data.categories, ["2026-10-14", "2026-10-15", "2026-10-16"]);
   assert.ok(data.series.some(s => s.data[1] === null));
   await assert.rejects(charts.getChart({ chartId: "private-user-template:0" }), /不存在/);
+});
+test("housing chart uses prior-year observations and reports transformed units", async t => {
+  fixture(t); const [indicators, , calc, charts] = await market;
+  const permit = { ...wti, code: "sched_fred_PERMIT", fredSeriesId: "PERMIT", name: "建筑许可", unit: "千套", freqLabel: "月" };
+  const starts = { ...brent, code: "sched_fred_HOUST1F", fredSeriesId: "HOUST1F", name: "单户新屋开工", unit: "千套", freqLabel: "月" };
+  t.mock.method(prisma.instrument, "findFirst", async ({ where }: { where: { OR: Record<string, unknown>[] } }) =>
+    [permit, starts].find(row => where.OR.some(c => c.id === row.id || c.fredSeriesId === row.fredSeriesId)) ?? null);
+  t.mock.method(prisma.macroObservation, "findMany", async ({ where }: { where: { obsDate: { gte: Date; lte: Date } } }) =>
+    [{ obsDate: new Date("2025-10-01"), value: 100 }, { obsDate: new Date("2026-10-01"), value: 110 }]
+      .filter(row => row.obsDate >= where.obsDate.gte && row.obsDate <= where.obsDate.lte));
+  const chart = await charts.getChart({ chartId: "builtin-us-housing-activity:0" });
+  for (const query of ["房地产", "美国住房", "美国住房市场", "美国住房 开工"]) {
+    const found = await charts.searchCharts({ query, limit: 1 }, { includeIndicatorCoverage: false });
+    assert.equal(found.charts[0]?.chartId, chart.chartId, query);
+    assert.equal(found.charts[0]?.supportsData, true);
+    assert.deepEqual(found.charts[0]?.indicatorBasis.map(i => [i.catalogKey, i.scope]), [
+      ["fred:PERMIT", "total"], ["fred:HOUST1F", "single_family"],
+    ]);
+  }
+  t.mock.method(prisma.instrument, "findMany", async () => [permit, starts]);
+  for (const [query, scope] of [["美国建筑许可总量", "total"], ["美国单户住宅开工", "single_family"]]) {
+    const basis = (await indicators.searchMarketIndicators({ query })).indicators[0]?.basis;
+    assert.equal(basis?.type, "housing_activity");
+    assert.equal(basis.scope, scope);
+  }
+  for (const query of ["美国单户建筑许可", "single-family building permits", "PERMIT1F"]) {
+    const missing = await indicators.searchMarketIndicators({ query });
+    assert.deepEqual(missing.indicators, [], query);
+    assert.match(missing.scopeNote ?? "", /PERMIT（住宅建筑许可总量）作为不同口径/);
+  }
+  const data = await charts.renderChartData(chart, "2026-10-01", "2026-10-31", undefined, { includeYearOverYearLookback: true });
+  assert.deepEqual(data.categories, ["2026-10-01"]);
+  assert.deepEqual(data.series.map(series => [series.unit, series.data[0]]), [["%", 10], ["%", 10]]);
+  const yoy = await calc.calculateMarketSeries({ operation: "yoy", leftIndicatorId: "fred:PERMIT", startDate: "2026-10-01", endDate: "2026-10-31" });
+  assert.deepEqual(yoy.points, data.categories.map((date, i) => ({ date, value: data.series[0]!.data[i] })));
 });
 test("attach after heading is atomic, optimistic, audited, idempotent and draft-only", async t => {
   fixture(t); const [, , , , attach] = await market;

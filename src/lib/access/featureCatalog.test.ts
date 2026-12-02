@@ -19,13 +19,6 @@ const PRO: FeatureViewer = { role: "user", hasProAccess: true };
 const STANDARD: FeatureViewer = { role: "user", hasProAccess: false, trialEnded: true };
 const VISITOR: FeatureViewer = { role: null, hasProAccess: false };
 
-test("management guidance is hidden by default without hiding the stock page", () => {
-  const policy = defaultFeatureAccessPolicy();
-  for (const viewer of [VISITOR, STANDARD, PRO]) assert.equal(resolveFeatureAccess(policy, "equity-guidance", viewer), "hidden");
-  assert.equal(resolveFeatureAccess(policy, "equity-guidance", ADMIN), "allowed");
-  assert.equal(featureIdForPath("/equity/stocks/NVDA"), "markets");
-});
-
 test("industry financials and renamed history have independent feature entries", () => {
   assert.equal(featureIdForPath("/equity/industries"), "equity-industries");
   assert.equal(featureIdForPath("/equity/sectors"), "equity-sectors");
@@ -51,7 +44,8 @@ test("catalog ids are unique and groups are declared", () => {
   assert.equal(new Set(ids).size, ids.length);
   for (const f of FEATURE_CATALOG) {
     assert.ok(FEATURE_GROUP_ORDER.includes(f.group), `未登记的分组: ${f.group}`);
-    assert.ok(f.embedded ? f.paths.length === 0 : f.paths.length > 0, f.id);
+    if (f.kind === "setting") assert.equal(f.paths.length, 0, f.id);
+    else assert.ok(f.paths.length > 0, f.id);
     for (const p of f.paths) assert.ok(p.startsWith("/"), p);
     if (f.adminOnly) assert.equal(f.defaults.status, "development", f.id);
   }
@@ -104,6 +98,35 @@ test("已上线 Pro 专属：游客引导注册、普通用户引导升级、Pro
   assert.equal(resolveFeatureAccess(policy, "weekly", STANDARD), "needs-upgrade");
   assert.equal(resolveFeatureAccess(policy, "weekly", PRO), "allowed");
   assert.equal(resolveFeatureAccess(policy, "weekly", ADMIN), "allowed");
+});
+
+test("游客 7 天体验到期后：免费与 Pro 页均引导注册；登录用户不受影响", () => {
+  const expired: FeatureViewer = { role: null, hasProAccess: false, guestTrialExpired: true };
+  const policy = defaultFeatureAccessPolicy();
+  assert.equal(resolveFeatureAccess(policy, "macro", expired), "needs-register");
+  assert.equal(resolveFeatureAccess(policy, "quant-factor-research", expired), "needs-register");
+  assert.equal(resolveFeatureAccess(policy, "macro", VISITOR), "allowed");
+  assert.equal(resolveFeatureAccess(policy, "macro", STANDARD), "allowed");
+  assert.equal(resolveFeatureAccess(policy, "quant-factor-research", STANDARD), "needs-upgrade");
+
+  const map = viewerFeatureMap(policy, expired);
+  assert.ok(map.listed.includes("macro"));
+  assert.ok(map.locked.includes("macro"));
+  assert.ok(map.locked.includes("quant-factor-research"));
+});
+
+test("游客体验到期：开发中且对游客预览的改为引导注册，未预览仍 hidden", () => {
+  const expired: FeatureViewer = { role: null, hasProAccess: false, guestTrialExpired: true };
+  const preview = withRule("weekly", {
+    status: "development",
+    preview: { visitor: true, standard: false, pro: false },
+  });
+  assert.equal(resolveFeatureAccess(preview, "weekly", expired), "needs-register");
+  const hidden = withRule("weekly", {
+    status: "development",
+    preview: { visitor: false, standard: false, pro: false },
+  });
+  assert.equal(resolveFeatureAccess(hidden, "weekly", expired), "hidden");
 });
 
 test("导航：开发中不可见的隐藏；Pro 专属照常列出并标记 locked", () => {
@@ -215,4 +238,10 @@ test("路由映射取最长前缀", () => {
   assert.equal(featureIdForPath("/quant/backtest/abc"), "quant-backtest");
   assert.equal(featureIdForPath("/pricing"), null);
   assert.equal(featureIdForPath("/macrofoo"), null);
+});
+
+test("英文界面默认保持开发中（上线由管理员在 /admin/feature-access 操作，不改代码默认值）", () => {
+  const def = FEATURE_CATALOG.find((f) => f.id === "site-language-en");
+  assert.ok(def);
+  assert.equal(def.defaults.status, "development");
 });

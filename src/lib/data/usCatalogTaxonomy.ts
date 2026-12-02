@@ -1,6 +1,5 @@
-import { CP_FRED_IDS } from "./scheduler/usFinancing/catalog";
-import { US_GDP_EXPENDITURE_SERIES } from "./scheduler/usGdpExpenditureCatalog";
 import { US_MONEY_CREDIT_SERIES } from "./scheduler/usMoneyCreditCatalog";
+import { CP_FRED_IDS } from "./scheduler/usFinancing/catalog";
 /**
  * 美国宏观指标目录 — 权威分类（大类 + 子类）
  * 用于 fredCatalog、MDS metadata、MacroCatalogLayout 重建。
@@ -252,12 +251,10 @@ const FRED_LOGISTICS = new Set([
 ]);
 
 function placementFromFredId(fredId: string): UsCatalogPlacement | null {
-  const gdp = US_GDP_EXPENDITURE_SERIES.find(row => row.fredId === fredId.toUpperCase());
-  if (gdp) return p("国民经济", gdp.group);
-  const money = US_MONEY_CREDIT_SERIES.find(r => r.fredId === fredId.toUpperCase());
-  if (money) return p(money.category as UsCatalogTopLevel, money.group);
   if (["BOGZ1FL193020005Q", "BOGZ1FL193030205Q", "BOGZ1FL193034005Q"].includes(fredId)) return p("金融条件与银行", "居民流动性资产");
   if (fredId.startsWith("RCCCBACTIVEUTILPCT")) return p("金融条件与银行", "居民消费信贷");
+  const money = US_MONEY_CREDIT_SERIES.find(r => r.fredId === fredId.toUpperCase());
+  if (money) return p(money.category as UsCatalogTopLevel, money.group);
   const id = fredId.toUpperCase();
   if (id === "TNWBSHNO" || id === "TDSP") return p("金融条件与银行", "居民资产负债与偿债");
   if (id === "TOTALSL" || id === "REVOLSL") return p("金融条件与银行", "居民消费信贷");
@@ -402,7 +399,12 @@ function placementFromMdsCode(code: string): UsCatalogPlacement | null {
   }
   // 海外制造业/服务业景气调查（S&P Global 编制，TE 抓取）——对美股外需传导信号，
   // 与美元指数/BOP 同属对外与汇率维度，非国内数据故不进 US_CATALOG 其余子类。
-  if (code === "caixin_cn_mfg_pmi" || code.startsWith("spgi_")) {
+  if (
+    code === "caixin_cn_mfg_pmi" ||
+    code === "caixin_cn_svc_pmi" ||
+    code === "caixin_cn_composite_pmi" ||
+    code.startsWith("spgi_")
+  ) {
     return p("对外与汇率", "海外PMI");
   }
   return null;

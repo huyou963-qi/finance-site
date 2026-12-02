@@ -23,8 +23,19 @@ async function main() {
   if (selected?.some((id) => !RELEASE_PACKAGE_CATALOG.some((p) => p.id === id))) throw new Error("Unknown release package");
   const definitions = selected ? RELEASE_PACKAGE_CATALOG.filter((p) => selected.includes(p.id)) : RELEASE_PACKAGE_CATALOG;
   const instruments = await prisma.instrument.findMany({
-    select: { id: true, code: true, fredSeriesId: true },
+    select: {
+      id: true,
+      code: true,
+      fredSeriesId: true,
+      dataSubscription: { select: { sourceSeriesKey: true } },
+    },
   });
+  const instrumentRows = instruments.map((inst) => ({
+    id: inst.id,
+    code: inst.code,
+    fredSeriesId: inst.fredSeriesId,
+    sourceSeriesKey: inst.dataSubscription?.sourceSeriesKey ?? null,
+  }));
 
   const claimedInstrument = new Set<string>();
   let memberLinks = 0;
@@ -65,7 +76,7 @@ async function main() {
       },
     });
 
-    const matched = instruments.filter(
+    const matched = instrumentRows.filter(
       (inst) =>
         !claimedInstrument.has(inst.id) &&
         instrumentMatchesPackageMember(inst, def.members),

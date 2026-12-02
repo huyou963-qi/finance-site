@@ -19,12 +19,14 @@ import {
   type StatementLine,
   type StatementLines,
 } from "@/lib/equity/statementTemplate";
+import { useTr } from "@/i18n/TextProvider";
 
 /** 一期报表：独立列（营收、净利润等）+ lines 里的其余科目 */
 export type StatementPeriod = Partial<Record<HeadlineField, number | null>> & {
   period: string;
   fiscalDate: string;
   lines?: StatementLines;
+  source?: { url: string; form: string; start: string; filed: string; currency: string; taxonomy: string };
 };
 
 type Props = {
@@ -32,6 +34,7 @@ type Props = {
   rows: StatementPeriod[];
   valueMode: "value" | "yoy";
   yoyLag: number;
+  yoyPeriods?: (number | null)[];
   /** 展示的行下标区间 [start, end]（含两端）；省略 = 全部。区间外的行仍用于计算同比 */
   visibleRange?: [number, number];
 };
@@ -58,11 +61,10 @@ function formatValue(line: StatementLine, v: number | null): string {
   return formatCompactMoney(line.outflow && v !== 0 ? -v : v);
 }
 
-function cell(rows: StatementPeriod[], i: number, line: StatementLine, valueMode: Props["valueMode"], yoyLag: number) {
+function cell(rows: StatementPeriod[], i: number, line: StatementLine, valueMode: Props["valueMode"], priorIndex: number | null) {
   const v = rawValue(rows[i]!, line);
   if (valueMode === "value") return { text: formatValue(line, v), cls: v == null ? "text-fs-muted" : "text-fs-text" };
-  const j = i - yoyLag;
-  const prev = j >= 0 ? rawValue(rows[j]!, line) : null;
+  const prev = priorIndex != null && priorIndex >= 0 ? rawValue(rows[priorIndex]!, line) : null;
   if (line.kind === "ratio") {
     const d = v != null && prev != null ? v - prev : null;
     return { text: formatPp(d), cls: signClass(d) };
@@ -77,7 +79,8 @@ function cell(rows: StatementPeriod[], i: number, line: StatementLine, valueMode
  * 三张报表明细：一次看一张表，最新一期在最左（手机屏幕窄，先看到的就是最新数据）。
  * 本公司在所选期间完全没有数据的科目整行隐藏，不同行业的公司只显示自己披露的科目。
  */
-export function StockStatementsTable({ rows, valueMode, yoyLag, visibleRange }: Props) {
+export function StockStatementsTable({ rows, valueMode, yoyLag, yoyPeriods, visibleRange }: Props) {
+  const tr = useTr();
   const [statement, setStatement] = useState<StatementCode>("IS");
 
   // 报表格式由本公司自己披露的科目判定；银行、保险等的利润表按行业习惯排序
@@ -108,7 +111,7 @@ export function StockStatementsTable({ rows, valueMode, yoyLag, visibleRange }: 
   return (
     <div className="space-y-2">
       <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-      <div role="tablist" aria-label="选择报表" className="grid grid-cols-3 gap-1 rounded-md border border-fs-border/60 p-0.5 sm:inline-grid sm:w-auto">
+      <div role="tablist" aria-label={tr("选择报表")} className="grid grid-cols-3 gap-1 rounded-md border border-fs-border/60 p-0.5 sm:inline-grid sm:w-auto">
         {STATEMENTS.map(code => (
           <button
             key={code}
@@ -120,56 +123,62 @@ export function StockStatementsTable({ rows, valueMode, yoyLag, visibleRange }: 
               statement === code ? "bg-fs-accent/20 text-fs-accent-text" : "text-fs-muted hover:text-fs-text"
             }`}
           >
-            {STATEMENT_NAMES[code]}
+            {tr(STATEMENT_NAMES[code])}
             <span className="ml-1 hidden text-[10px] opacity-70 sm:inline">{counts[code]}</span>
           </button>
         ))}
       </div>
-      <span className="text-[11px] text-fs-muted" title="按本公司披露的报表科目自动判定">
-        报表格式：{STATEMENT_PROFILE_NAMES[profile]}
+      <span className="text-[11px] text-fs-muted" title={tr("按本公司披露的报表科目自动判定")}>{tr("报表格式：")}{tr(STATEMENT_PROFILE_NAMES[profile])}
       </span>
       </div>
 
       {visible.length === 0 ? (
-        <div className="flex h-24 items-center justify-center rounded-md border border-fs-border/60 text-sm text-fs-muted">
-          所选期间暂无{STATEMENT_NAMES[statement]}数据
-        </div>
+        <div className="flex h-24 items-center justify-center rounded-md border border-fs-border/60 text-sm text-fs-muted">{tr("所选期间暂无")}{tr(STATEMENT_NAMES[statement])}{tr("数据")}</div>
       ) : (
         <div className="overflow-x-auto rounded-md border border-fs-border/60">
           <table className="min-w-full text-left text-sm">
             <thead className="text-xs text-fs-muted">
               <tr>
-                <th className="sticky left-0 z-10 bg-fs-bg px-2 py-1.5 sm:px-3">科目</th>
+                <th className="sticky left-0 z-10 bg-fs-bg px-2 py-1.5 sm:px-3">{tr("科目")}</th>
                 {order.map(i => (
-                  <th key={rows[i]!.period} className="whitespace-nowrap px-2 py-1.5 text-right font-normal sm:px-3" title={`截止 ${rows[i]!.fiscalDate}`}>
-                    {rows[i]!.period}
+                  <th key={rows[i]!.period} className="whitespace-nowrap px-2 py-1.5 text-right font-normal sm:px-3" title={tr("截止 {fiscalDate}", { fiscalDate: rows[i]!.fiscalDate })}>
+                    {rows[i]!.source ? (
+                      <span className="flex flex-col gap-0.5">
+                        <a href={rows[i]!.source!.url} target="_blank" rel="noreferrer" className="text-fs-accent-text underline"
+                          title={tr("{form} · {start} 至 {fiscalDate} · 申报 {filed}", {
+                            form: rows[i]!.source!.form, start: rows[i]!.source!.start, fiscalDate: rows[i]!.fiscalDate, filed: rows[i]!.source!.filed,
+                          })}>
+                          {rows[i]!.period}
+                        </a>
+                        <span>{rows[i]!.source!.currency} · {rows[i]!.source!.taxonomy}</span>
+                      </span>
+                    ) : rows[i]!.period}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {visible.map(({ group, lines }) => (
-                <GroupRows key={group} group={group} lines={lines} rows={rows} order={order} valueMode={valueMode} yoyLag={yoyLag} />
+                <GroupRows key={group} group={group} lines={lines} rows={rows} order={order} valueMode={valueMode} yoyLag={yoyLag} yoyPeriods={yoyPeriods} />
               ))}
             </tbody>
           </table>
         </div>
       )}
-      <p className="text-[11px] leading-5 text-fs-muted">
-        已隐藏本公司未披露的科目。部分明细取自报表附注，不一定与合计逐项相加；现金流量表中的流出项以负数显示。
-      </p>
+      <p className="text-[11px] leading-5 text-fs-muted">{tr("已隐藏本公司未披露的科目。部分明细取自报表附注，不一定与合计逐项相加；现金流量表中的流出项以负数显示。")}</p>
     </div>
   );
 }
 
-function GroupRows({ group, lines, rows, order, valueMode, yoyLag }: {
+function GroupRows({ group, lines, rows, order, valueMode, yoyLag, yoyPeriods }: {
   group: string; lines: StatementLine[]; rows: StatementPeriod[]; order: number[];
-  valueMode: Props["valueMode"]; yoyLag: number;
+  valueMode: Props["valueMode"]; yoyLag: number; yoyPeriods?: Props["yoyPeriods"];
 }) {
+  const tr = useTr();
   return (
     <>
       <tr className="border-t border-fs-border/50 bg-fs-elevated/30">
-        <td className="sticky left-0 z-10 bg-fs-elevated px-2 py-1 text-[11px] font-medium text-fs-muted sm:px-3">{group}</td>
+        <td className="sticky left-0 z-10 bg-fs-elevated px-2 py-1 text-[11px] font-medium text-fs-muted sm:px-3">{tr(group)}</td>
         <td colSpan={order.length} />
       </tr>
       {lines.map(line => (
@@ -177,10 +186,10 @@ function GroupRows({ group, lines, rows, order, valueMode, yoyLag }: {
           <td className={`sticky left-0 z-10 w-[6.5rem] min-w-[6.5rem] max-w-[6.5rem] bg-fs-bg px-2 py-1.5 text-[13px] leading-snug sm:w-auto sm:max-w-none sm:px-3 sm:text-sm sm:whitespace-nowrap ${
             line.total ? "font-medium text-fs-text" : "text-fs-text/90"
           }`}>
-            {line.label}
+            {tr(line.label)}
           </td>
           {order.map(i => {
-            const { text, cls } = cell(rows, i, line, valueMode, yoyLag);
+            const { text, cls } = cell(rows, i, line, valueMode, yoyPeriods ? yoyPeriods[i] ?? null : i - yoyLag);
             return (
               <td key={rows[i]!.period} className={`whitespace-nowrap px-2 py-1.5 text-right text-[13px] tabular-nums sm:px-3 sm:text-sm ${cls} ${line.total ? "font-medium" : ""}`}>
                 {text}

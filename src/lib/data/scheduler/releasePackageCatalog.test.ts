@@ -42,6 +42,15 @@ test("Eurostat HICP/unemployment probe original API instead of ambiguous TE cale
   }
 });
 
+test("China trade packages probe official sources instead of TE trade calendar", () => {
+  for (const id of ["cn.mofcom.trade", "cn.gacc.commodity"]) {
+    assert.deepEqual(
+      RELEASE_PACKAGE_CATALOG.find((pkg) => pkg.id === id)?.release,
+      { type: "probe_interval", intervalHours: 24 },
+    );
+  }
+});
+
 test("headline and core PCE share one release package", () => {
   const headline = { code: "sched_fred_PCEPI", fredSeriesId: "PCEPI" };
   const core = { code: "sched_fred_PCEPILFE", fredSeriesId: "PCEPILFE" };
@@ -51,4 +60,61 @@ test("headline and core PCE share one release package", () => {
   );
   assert.deepEqual(packages.map((pkg) => pkg.id), ["us.bea.pce"]);
   assert.ok(RETIRED_RELEASE_PACKAGE_IDS.includes("us.bea.core_pce"));
+});
+
+test("China real-estate packages split by sourceSeriesKey property vs price", () => {
+  assert.ok(RETIRED_RELEASE_PACKAGE_IDS.includes("cn.nbs.real-estate"));
+  const property = {
+    code: "nbs_cn_realestate_fixture",
+    fredSeriesId: null,
+    sourceSeriesKey: "property|房地产开发投资|yoy",
+  };
+  const price = {
+    code: "nbs_cn_realestate_fixture2",
+    fredSeriesId: null,
+    sourceSeriesKey: "price|70城新建住宅|mom",
+  };
+  assert.equal(
+    RELEASE_PACKAGE_CATALOG.find((pkg) => instrumentMatchesPackageMember(property, pkg.members))?.id,
+    "cn.nbs.real-estate-property",
+  );
+  assert.equal(
+    RELEASE_PACKAGE_CATALOG.find((pkg) => instrumentMatchesPackageMember(price, pkg.members))?.id,
+    "cn.nbs.real-estate-prices",
+  );
+});
+
+test("China product-output packages split industrial, energy, and annual agriculture", () => {
+  assert.equal(
+    RELEASE_PACKAGE_CATALOG.find((pkg) =>
+      instrumentMatchesPackageMember({ code: "nbs_cn_ipo_cement_level", fredSeriesId: null }, pkg.members),
+    )?.id,
+    "cn.nbs.industrial-product-output",
+  );
+  assert.equal(
+    RELEASE_PACKAGE_CATALOG.find((pkg) =>
+      instrumentMatchesPackageMember({ code: "nbs_cn_epo_electricity_level", fredSeriesId: null }, pkg.members),
+    )?.id,
+    "cn.nbs.energy-product-output",
+  );
+  const agri = RELEASE_PACKAGE_CATALOG.find((pkg) => pkg.id === "cn.nbs.agriculture-product-output");
+  assert.deepEqual(agri?.release, { type: "probe_interval", intervalHours: 168 });
+  assert.ok(
+    instrumentMatchesPackageMember({ code: "nbs_cn_apo_grain_level", fredSeriesId: null }, agri!.members),
+  );
+});
+
+test("China industrial enterprise finance and capacity packages use distinct code prefixes", () => {
+  assert.equal(
+    RELEASE_PACKAGE_CATALOG.find((pkg) =>
+      instrumentMatchesPackageMember({ code: "nbs_cn_ie_profit_headline_cyoy", fredSeriesId: null }, pkg.members),
+    )?.id,
+    "cn.nbs.industrial-enterprise-finance",
+  );
+  assert.equal(
+    RELEASE_PACKAGE_CATALOG.find((pkg) =>
+      instrumentMatchesPackageMember({ code: "nbs_cn_caputil_headline_q", fredSeriesId: null }, pkg.members),
+    )?.id,
+    "cn.nbs.industrial-capacity-utilization",
+  );
 });

@@ -59,6 +59,7 @@ model User {
   trialEndsAt     DateTime? @map("trial_ends_at")
   /// 回测等用量积分余额（非 Pro 可用积分抵扣；Pro 不扣减）
   creditBalance   Int       @default(0) @map("credit_balance")
+  researchMcpMonthlyPoints Int? @map("research_mcp_monthly_points")
   /// 微信开放平台网站应用 openid（扫码登录；同一 AppID 下唯一）
   wechatOpenId    String?   @unique @map("wechat_openid")
   /// 微信 unionid（开放平台账号下跨应用唯一；绑定开放平台账号后才有）
@@ -80,6 +81,7 @@ model User {
   bookmarkState       UserBookmarkState?
   marketWatchlist     UserMarketWatchlistItem[]
   marketWatchlistGroups UserMarketWatchlistGroup[]
+  stockDataTemplates  UserStockDataTemplate[]
   marketWatchlistTabOrder String[] @default([])
   marketWatchlistStockOrder String[] @default([])
   marketDrawings     UserMarketDrawing[]
@@ -486,6 +488,22 @@ model UserMacroChartPrefs {
   @@schema("public")
 }
 
+/// 「股票数据」页（/equity/data）的用户列模板：columns 与查询请求的列结构一致，symbols 可选
+model UserStockDataTemplate {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String   @db.VarChar(60)
+  columns   Json
+  symbols   Json?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([userId, name])
+  @@map("user_stock_data_template")
+  @@schema("public")
+}
+
 /// Full `BookmarkState` JSON（常用链接 / 收藏夹）
 model UserBookmarkState {
   userId String @id
@@ -628,6 +646,77 @@ model ErrorReport {
   @@index([status, createdAt])
   @@index([createdAt])
   @@map("error_report")
+  @@schema("public")
+}
+
+/// 产品使用埋点明细（短保留，默认 30 天；管理端「使用流量」）
+model UsageEvent {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now()) @map("created_at")
+  /// page_view | heartbeat | session_end
+  kind      String   @db.VarChar(16)
+  /// guest | standard | pro | admin
+  audience  String   @db.VarChar(16)
+  userId    String?  @map("user_id")
+  guestId   String?  @map("guest_id") @db.VarChar(64)
+  sessionId String   @map("session_id") @db.VarChar(64)
+  path      String   @db.VarChar(512)
+  featureId String?  @map("feature_id") @db.VarChar(64)
+  /// 专题文章详情页 slug（仅 /articles/{slug}）
+  articleSlug String? @map("article_slug") @db.VarChar(128)
+  /// 心跳 / 会话结束累计的活跃毫秒
+  activeMs  Int      @default(0) @map("active_ms")
+
+  @@index([createdAt])
+  @@index([audience, createdAt])
+  @@index([featureId, createdAt])
+  @@index([articleSlug, createdAt])
+  @@index([userId, createdAt])
+  @@index([guestId, createdAt])
+  @@index([sessionId, createdAt])
+  @@map("usage_event")
+  @@schema("public")
+}
+
+/// 使用流量日聚合（长期保留；管理端主读此表）
+model UsageDailyAgg {
+  id           String   @id @default(cuid())
+  /// Asia/Shanghai 日历日
+  date         DateTime @db.Date
+  audience     String   @db.VarChar(16)
+  /// 空串 = 全站会话汇总行
+  featureId    String   @default("") @map("feature_id") @db.VarChar(64)
+  uv           Int      @default(0)
+  pv           Int      @default(0)
+  sessionCount Int      @default(0) @map("session_count")
+  activeMsSum  BigInt   @default(0) @map("active_ms_sum")
+  /// 当日 UV 中前一日也活跃的人数（次日回访分子）
+  returningUv  Int      @default(0) @map("returning_uv")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@unique([date, audience, featureId])
+  @@index([date])
+  @@map("usage_daily_agg")
+  @@schema("public")
+}
+
+/// 专题文章阅读日聚合（按 slug；长期保留）
+model UsageArticleDailyAgg {
+  id           String   @id @default(cuid())
+  date         DateTime @db.Date
+  /// guest | standard | pro | all
+  audience     String   @db.VarChar(16)
+  articleSlug  String   @map("article_slug") @db.VarChar(128)
+  uv           Int      @default(0)
+  pv           Int      @default(0)
+  sessionCount Int      @default(0) @map("session_count")
+  activeMsSum  BigInt   @default(0) @map("active_ms_sum")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@unique([date, audience, articleSlug])
+  @@index([date])
+  @@index([articleSlug, date])
+  @@map("usage_article_daily_agg")
   @@schema("public")
 }
 
@@ -2110,4 +2199,61 @@ model BillingConfigurationAudit {
   createdAt DateTime @default(now()) @map("created_at")
   @@map("billing_configuration_audit")
   @@schema("public")
+}
+
+model ResearchMcpUsage {
+  userId String   @map("user_id")
+  month  DateTime @db.Date
+  used   Int
+
+  @@id([userId, month])
+  @@map("research_mcp_usage")
+  @@schema("public")
+}
+
+model ResearchMcpCall {
+  id         String   @id @db.Uuid
+  userId     String   @map("user_id")
+  startedAt  DateTime @map("started_at") @db.Timestamptz(3)
+  leaseUntil DateTime @map("lease_until") @db.Timestamptz(3)
+
+  @@index([startedAt])
+  @@index([userId, startedAt])
+  @@map("research_mcp_call")
+  @@schema("public")
+}
+
+/// Consolidated reports preserved at the issuer, currency and accession level.
+model IssuerFinancialReport {
+  cik         BigInt
+  frequency   String   @db.VarChar(2)
+  periodStart DateTime @map("period_start") @db.Date
+  periodEnd   DateTime @map("period_end") @db.Date
+  accession   String   @db.VarChar(20)
+  filedAt     DateTime @map("filed_at") @db.Date
+  form        String   @db.VarChar(8)
+  currency    String   @db.Char(3)
+  taxonomy    String   @db.VarChar(12)
+  fields      Json
+
+  @@id([cik, frequency, periodStart, periodEnd, accession])
+  @@index([cik, frequency, periodEnd(sort: Desc), filedAt(sort: Desc)], map: "issuer_financial_report_latest_idx")
+  @@map("issuer_financial_report")
+  @@schema("mds")
+}
+
+/// Durable retry state for recently discovered SEC filings in the issuer report feed.
+model IssuerFinancialRefresh {
+  cik           BigInt
+  accession     String    @db.VarChar(20)
+  form          String    @db.VarChar(8)
+  filedAt       DateTime  @map("filed_at") @db.Date
+  nextAttemptAt DateTime? @map("next_attempt_at")
+  attempts      Int       @default(0)
+  result        String?   @db.VarChar(20)
+
+  @@id([cik, accession])
+  @@index([nextAttemptAt, filedAt], map: "issuer_financial_refresh_next_idx")
+  @@map("issuer_financial_refresh")
+  @@schema("mds")
 }

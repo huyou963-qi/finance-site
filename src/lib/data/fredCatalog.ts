@@ -1,7 +1,6 @@
-import { CP_FRED_SERIES } from "./scheduler/usFinancing/catalog";
-import { US_GDP_EXPENDITURE_SERIES } from "./scheduler/usGdpExpenditureCatalog";
 import { CONSUMER_STRUCTURE_SERIES } from "./scheduler/consumerStructureCatalog";
 import { US_MONEY_CREDIT_SERIES } from "./scheduler/usMoneyCreditCatalog";
+import { CP_FRED_SERIES } from "./scheduler/usFinancing/catalog";
 /**
  * 统一宏观指标目录：
  * - 顶层按国家组织（主要经济体）；
@@ -38,6 +37,8 @@ export type UnifiedCatalogProvider = "fred" | "wb" | "mds";
 export type UnifiedCatalogItem = {
   key: string;
   label: string;
+  /** 英文展示名（库内 Instrument.nameEn）；英文站优先显示，没有时按词典翻译 label */
+  labelEn?: string;
   frequency: UnifiedCatalogFrequency;
   provider: UnifiedCatalogProvider;
   countryCode: string;
@@ -129,14 +130,13 @@ type FredDef = {
 
 const FRED_US_ITEMS: readonly FredDef[] = [
   ...CONSUMER_STRUCTURE_SERIES.map(row => ({ id: row.fredId, label: row.name, category: "国内贸易与消费", frequency: "月" as const })),
-  ...US_GDP_EXPENDITURE_SERIES.map(row => ({ id: row.fredId, label: row.name, category: "国民经济核算", frequency: "季度" as const })),
-  ...US_MONEY_CREDIT_SERIES.filter(r => r.fredId !== "M2SL").map(r => ({ id: r.fredId, label: r.name, category: r.category, frequency: r.freqLabel })),
   { id: "BOGZ1FL193020005Q", label: "家庭活期存款与现金（家庭部门）", category: "金融条件与银行", frequency: "季度" },
   { id: "BOGZ1FL193030205Q", label: "家庭其他存款（含定期与储蓄存款，IMA）", category: "金融条件与银行", frequency: "季度" },
   { id: "BOGZ1FL193034005Q", label: "家庭货币市场基金份额（家庭部门）", category: "金融条件与银行", frequency: "季度" },
   { id: "RCCCBACTIVEUTILPCT50", label: "大型银行信用卡额度使用率（活跃账户，第50百分位）", category: "金融条件与银行", frequency: "季度" },
   { id: "RCCCBACTIVEUTILPCT75", label: "大型银行信用卡额度使用率（活跃账户，第75百分位）", category: "金融条件与银行", frequency: "季度" },
   { id: "RCCCBACTIVEUTILPCT90", label: "大型银行信用卡额度使用率（活跃账户，第90百分位）", category: "金融条件与银行", frequency: "季度" },
+  ...US_MONEY_CREDIT_SERIES.filter(r => r.fredId !== "M2SL").map(r => ({ id: r.fredId, label: r.name, category: r.category, frequency: r.freqLabel })),
   ...CP_FRED_SERIES.map((row) => ({ id: row.fredId, label: row.displayName, category: "利率与债券", frequency: "周" as const })),
   { id: "GDPC1", label: "实际 GDP（季调，十亿美元）", category: "国民经济核算", frequency: "季度" },
   { id: "GDP", label: "名义 GDP（季调，十亿美元）", category: "国民经济核算", frequency: "季度" },
@@ -549,6 +549,7 @@ async function loadMdsCatalog(): Promise<UnifiedCatalogCountry[]> {
     select: {
       code: true,
       name: true,
+      nameEn: true,
       freqLabel: true,
       metadata: true,
       dataSubscription: { select: { sourceId: true, source: { select: { name: true } } } },
@@ -597,6 +598,7 @@ async function loadMdsCatalog(): Promise<UnifiedCatalogCountry[]> {
     categoryItems.push({
       key: `mds:${row.code}`,
       label,
+      ...(row.nameEn?.trim() ? { labelEn: row.nameEn.trim() } : {}),
       frequency: normalizeFrequency(row.freqLabel),
       provider: "mds",
       countryCode,
@@ -694,6 +696,7 @@ async function loadPromotedSearchCatalog(): Promise<UnifiedCatalogCountry[]> {
     select: {
       code: true,
       name: true,
+      nameEn: true,
       freqLabel: true,
       fredSeriesId: true,
       metadata: true,
@@ -737,6 +740,7 @@ async function loadPromotedSearchCatalog(): Promise<UnifiedCatalogCountry[]> {
     items.push({
       key: catalogKey,
       label,
+      ...(row.nameEn?.trim() ? { labelEn: row.nameEn.trim() } : {}),
       frequency: normalizeFrequency(row.freqLabel),
       provider,
       countryCode,

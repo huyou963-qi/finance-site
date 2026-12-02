@@ -134,6 +134,8 @@ npm run data:verify-fiscal -- --db --report=.data/fiscal-onboard/final-audit.jso
 
 统一registry的`fiscal`沿用既有入口，`data:apply`自动包含新seed和核验。种子会先建发布包并绑定成员；重复运行按业务键幂等，不重置已有订阅下一次排期。`--codes=<code,...>`可只重试指定失败指标。
 
+生产部署的`data:apply --skip-backfill`对财政只传`--definitions-only`，完整采集在部署后的后台维护任务执行。生产核验用`data:verify-fiscal -- --db --environment=production --report=<文件>`明确标记环境；需要重读既有序列的早期历史和更正旧月值时，运行`data:sync-fiscal -- --full-history`。本变更不导入、修改或发布生产系统模板覆盖配置。
+
 原始明细完整性检查包括分页上限拒绝静默截断、逐券发行批次余额不重复、混月拒绝、拍卖业务键唯一。旧版MSPD会给每个续发行批次分别列余额，新版常在一条记录列合计、其余为空；读取层兼容两种格式，绝不将issued_amt叠加到outstanding_amt上。数据库检查包括原始观测覆盖、目录位置、启用订阅、发布包唯一性、月收入分项合计、融资表勾稽、赤字/融资衔接与MSPD券种总额。
 
 ### 原始明细回填的资源限制

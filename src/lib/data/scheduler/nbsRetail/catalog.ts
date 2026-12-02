@@ -1,6 +1,8 @@
 /** 国家统计局月度社会消费品零售额：公开国家数据 JSON。 */
-export const NBS_RETAIL_API = "https://data.stats.gov.cn/dg/website/publicrelease/web/external/stream/esData";
-export const NBS_RETAIL_ROOT_ID = "fc982599aa684be7969d7b90b1bd0e84";
+import { NBS_DATA_API_BASE, NBS_MONTHLY_ROOT_ID } from "../nbsDataApi"; // pragma: allowlist secret
+
+export const NBS_RETAIL_API = `${NBS_DATA_API_BASE}/stream/esData`;
+export const NBS_RETAIL_ROOT_ID = NBS_MONTHLY_ROOT_ID; // pragma: allowlist secret
 export const NBS_RETAIL_SYNC_SCRIPT = "scripts/data-worker/sync-nbs-retail.ts";
 export const NBS_RETAIL_SOURCE = { id: "nbs-retail", agencyId: "cn-nbs", name: "国家统计局社会消费品零售总额", baseUrl: "https://data.stats.gov.cn/", termsUrl: "https://www.stats.gov.cn/english/nbs/200701/t20070104_59236.html" } as const;
 export function nbsRetailMonthlyRange(start = "200001", now: Date = new Date()): string {
@@ -27,3 +29,49 @@ export const NBS_RETAIL_COMPONENTS: readonly RetailComponent[] = [
 const CODE_PART: Record<string, string> = { headline: "h", above_limit: "al", urban: "u", rural: "r", catering: "c", goods: "g", above_limit_catering: "alc", above_limit_goods: "alg" };
 export const retailCode = (component: string, measure: RetailMeasure) => `nbs_cn_retail_${CODE_PART[component] ?? component}_${measure}`;
 export const NBS_RETAIL_CODES = NBS_RETAIL_COMPONENTS.flatMap(c => RETAIL_MEASURES.map(m => retailCode(c.key, m.key)));
+
+/** 限上品类叶子：code 后缀沿用历史 `cur|cum|yoy|cyoy`（一次性 sync-nbs-retail-goods 既有约定）。 */
+export type RetailGoodsMeasure = "cur" | "cum" | "yoy" | "cyoy";
+export const RETAIL_GOODS_MEASURES: readonly { key: RetailGoodsMeasure; label: string; unit: string }[] = [
+  { key: "cur", label: "当期值", unit: "亿元" },
+  { key: "cum", label: "累计值", unit: "亿元" },
+  { key: "yoy", label: "同比增长", unit: "%" },
+  { key: "cyoy", label: "累计增长", unit: "%" },
+] as const;
+export type RetailGoodsLeaf = {
+  key: string;
+  label: string;
+  cid: string;
+  ids: Record<RetailGoodsMeasure, string>;
+};
+/** 中国消费模板 V1 占用的两条限上品类；其余品类仍可由既有订阅增量更新。 */
+export const NBS_RETAIL_GOODS_LEAVES: readonly RetailGoodsLeaf[] = [
+  {
+    key: "auto",
+    label: "汽车类",
+    cid: "5615be125f5e46638d646e1037a07842",
+    ids: {
+      cur: "c97179dabcaf4a3b8f3fb70a6646456a",
+      cum: "283389cbdc5a410ca2c8ed4ea5b2d939",
+      yoy: "6025375b14d140ae873c317e6a12dc6c",
+      cyoy: "18cd5205818e446fae43b45e1fd37f44",
+    },
+  },
+  {
+    key: "appliances",
+    label: "家用电器和音像器材类",
+    cid: "4bc877911968450aadee4fe871e5044f",
+    ids: {
+      cur: "033747ece86d47e683f3734da7687eba",
+      cum: "fabe4e49b84e43b9bb0b4ad8ebf95c00",
+      yoy: "3e9f9ca9f4194757b229fcb6c5181283",
+      cyoy: "98dcfecf002e47ea804ce6d469aa87b0",
+    },
+  },
+] as const;
+export const retailGoodsCode = (leaf: RetailGoodsLeaf, measure: RetailGoodsMeasure) =>
+  `nbs_cn_retail_goods_${leaf.cid.slice(0, 8)}_${measure}`;
+export const NBS_RETAIL_GOODS_CODES = NBS_RETAIL_GOODS_LEAVES.flatMap((leaf) =>
+  RETAIL_GOODS_MEASURES.map((m) => retailGoodsCode(leaf, m.key)),
+);
+export const NBS_RETAIL_ALL_CODES = [...NBS_RETAIL_CODES, ...NBS_RETAIL_GOODS_CODES] as const;

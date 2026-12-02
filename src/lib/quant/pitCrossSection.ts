@@ -16,6 +16,7 @@
  * 装配逻辑参考 scripts/verify-phase0-pit.ts；无前视性质由 firstReportedAt 过滤天然保证。
  */
 
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { SP500_INDEX_CODE } from "@/lib/equity/equitySecurities";
 import type { QuarterFundamentalRow } from "@/lib/equity/ttm";
@@ -89,9 +90,10 @@ export async function listUniverseDates(): Promise<string[]> {
 export async function loadClosesAsOf(
   symbols: string[],
   t: string,
+  db: Prisma.TransactionClient = prisma,
 ): Promise<Map<string, { close: number; date: string }>> {
   if (!symbols.length) return new Map();
-  const rows = await prisma.$queryRaw<{ symbol: string; close: number; date: Date }[]>`
+  const rows = await db.$queryRaw<{ symbol: string; close: number; date: Date }[]>`
     SELECT DISTINCT ON (symbol) symbol, close, date
     FROM mds.equity_daily_bar
     WHERE symbol = ANY(${symbols}) AND date <= ${new Date(`${t}T00:00:00.000Z`)}::date AND close > 0
@@ -105,6 +107,8 @@ export type BuildPitCrossSectionOptions = {
   staleDays?: number;
   /** 预载的 close(T) 表（build 脚本批量场景注入，省去逐月查询）；缺省自查库 */
   closes?: Map<string, { close: number; date: string }>;
+  /** 市值下限（低于此视为股本口径错、按缺失处理），默认 1 亿美元（指数成分股口径） */
+  minPlausibleMarketCap?: number;
 };
 
 /**
@@ -115,7 +119,6 @@ export async function buildPitCrossSection(
   t: string,
   opts: BuildPitCrossSectionOptions = {},
 ): Promise<PitCrossSection> {
-  const staleDays = opts.staleDays ?? 7;
   const universeAsOf = await resolveUniverseAsOf(t);
   if (!universeAsOf) throw new Error(`T=${t} 之前无 ${SP500_INDEX_CODE} 成分快照`);
 
@@ -124,10 +127,24 @@ export async function buildPitCrossSection(
     select: { symbol: true },
   });
   const symbols = members.map((m) => m.symbol).sort();
+  return { t, universeAsOf, rows: await buildPitRows(symbols, t, opts) };
+}
 
+/**
+ * 任意一组 symbol 在 T 时点的 PIT 行（截面与「股票数据」页共用的唯一装配逻辑）。
+ * 只读库；不在库里的 symbol 也返回一行（quarters 为空、close 为 null）。
+ */
+export async function buildPitRows(
+  symbols: string[],
+  t: string,
+  opts: BuildPitCrossSectionOptions = {},
+  db: Prisma.TransactionClient = prisma,
+): Promise<PitEquityRow[]> {
+  const staleDays = opts.staleDays ?? 7;
+  const minMarketCap = opts.minPlausibleMarketCap ?? MIN_PLAUSIBLE_MARKET_CAP;
   const tDate = new Date(`${t}T00:00:00.000Z`);
   const [snaps, closes] = await Promise.all([
-    prisma.equityFundamentalSnapshot.findMany({
+    db.equityFundamentalSnapshot.findMany({
       where: {
         symbol: { in: symbols },
         periodType: "Q",
@@ -158,7 +175,7 @@ export async function buildPitCrossSection(
         epsYoY: true,
       },
     }),
-    opts.closes ?? loadClosesAsOf(symbols, t),
+    opts.closes ?? loadClosesAsOf(symbols, t, db),
   ]);
 
   // 股本刻度的「拆股滞后」修正（KLA 2026-06 的 10:1 实证）：
@@ -170,13 +187,13 @@ export async function buildPitCrossSection(
   // 注：锚点季取该股**全部**季度里的最新一条（含 T 之后），这只是单位换算不是信息——
   // 价格与股本同乘一个常数，市值不变，故不构成前视。
   const [anchors, splits] = await Promise.all([
-    prisma.equityFundamentalSnapshot.findMany({
+    db.equityFundamentalSnapshot.findMany({
       where: { symbol: { in: symbols }, periodType: "Q", sharesOutstanding: { not: null } },
       orderBy: [{ symbol: "asc" }, { fiscalDate: "desc" }],
       distinct: ["symbol"],
       select: { symbol: true, fiscalDate: true, firstReportedAt: true },
     }),
-    prisma.equitySplit.findMany({
+    db.equitySplit.findMany({
       where: { symbol: { in: symbols } },
       select: { symbol: true, exDate: true, ratio: true },
     }),
@@ -225,7 +242,7 @@ export async function buildPitCrossSection(
   }
 
   const tMs = tDate.getTime();
-  const rows: PitEquityRow[] = symbols.map((symbol) => {
+  return symbols.map((symbol): PitEquityRow => {
     const quarters = quartersBySymbol.get(symbol) ?? [];
     const latestQuarter = quarters.length ? quarters[quarters.length - 1]! : null;
 
@@ -255,7 +272,7 @@ export async function buildPitCrossSection(
         ? close * sharesCurrent
         : null;
     // 绝对下限兜底：指数成分股市值不可能低于 1 亿美元，低于此必是股本口径错（如 SPG 的 8000 股）
-    const marketCap = rawMarketCap != null && rawMarketCap >= MIN_PLAUSIBLE_MARKET_CAP ? rawMarketCap : null;
+    const marketCap = rawMarketCap != null && rawMarketCap >= minMarketCap ? rawMarketCap : null;
 
     return {
       symbol,
@@ -267,6 +284,4 @@ export async function buildPitCrossSection(
       marketCap,
     };
   });
-
-  return { t, universeAsOf, rows };
 }
