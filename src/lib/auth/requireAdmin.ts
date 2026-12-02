@@ -3,6 +3,9 @@ import { getUserByRequest } from "@/lib/auth";
 import { hasAdminPermission, type AdminPermission } from "@/lib/auth/types";
 import { AppError, isAppError, isStateChangingMethod } from "@/lib/http/appError";
 import { requireSameOrigin } from "@/lib/http/sameOrigin";
+import { createLogger } from "@/lib/observability/logger";
+
+const adminLog = createLogger("admin-api");
 
 export class AdminAuthError extends AppError {
   constructor(
@@ -71,7 +74,7 @@ export function adminErrorResponse(
   }
 
   if (e !== undefined) {
-    console.error("[admin-api]", e);
+    adminLog.error("unhandled admin api error", { error: e, fallbackStatus });
   }
   return { message: fallbackMessage, status: fallbackStatus };
 }

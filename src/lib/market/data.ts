@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
+import { createBoundedCache, estimateJsonBytes } from "@/lib/observability/boundedCache";
 import { prisma } from "@/lib/prisma";
 import { describeIndicator, resolveIndicator } from "./indicators";
 import { MarketError, queryMarketSchema } from "./schema";
@@ -7,7 +8,13 @@ import { MarketError, queryMarketSchema } from "./schema";
 export type MarketPoint = { date: string; value: number | null; unit: string | null; missing: boolean; publishedAt: string | null; availableAt: string | null; lastUpdatedAt: string | null; revised: boolean | null; revisionCoverage: string };
 export type MarketSeries = Awaited<ReturnType<typeof readMarketSeries>>;
 const dateOnly = (d: Date) => d.toISOString().slice(0, 10);
-const cache = new Map<string, { expires: number; result: MarketSeries }>();
+const cache = createBoundedCache<MarketSeries>({
+  name: "market-mcp:series",
+  maxEntries: 100,
+  ttlMs: 30_000,
+  maxBytes: 16 * 1024 * 1024,
+  sizeOf: estimateJsonBytes,
+});
 // No upstream requests: this reader uses the same Instrument/MacroObservation tables as the website.
 export async function readMarketSeries(input: ReturnType<typeof queryMarketSchema.parse>, requestedId: string) {
   const row = await resolveIndicator(requestedId), indicator = describeIndicator(row);
@@ -47,10 +54,9 @@ export async function readMarketSeries(input: ReturnType<typeof queryMarketSchem
 }
 async function cachedRead(p: ReturnType<typeof queryMarketSchema.parse>, id: string) {
   const key = JSON.stringify([p, id]), hit = cache.get(key);
-  if (hit && hit.expires > Date.now()) return hit.result;
+  if (hit) return hit;
   const result = await readMarketSeries(p, id);
-  if (cache.size >= 100) cache.delete(cache.keys().next().value!);
-  cache.set(key, { expires: Date.now() + 30000, result });
+  cache.set(key, result);
   return result;
 }
 export async function queryMarketData(raw: unknown) {

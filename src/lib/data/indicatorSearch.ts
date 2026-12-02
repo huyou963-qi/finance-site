@@ -8,6 +8,7 @@ import {
 } from "@/lib/data/indicatorOnboarding";
 import { allItemsInGroup } from "@/lib/data/catalogTree";
 import { weakTranslateTitle } from "@/lib/data/fredTitleZh";
+import { createBoundedCache } from "@/lib/observability/boundedCache";
 
 export type IndicatorSearchHit = {
   origin: "local" | "fred" | "worldbank";
@@ -37,9 +38,12 @@ export type IndicatorSearchResult = {
   externalNote: string | null;
 };
 
-type CacheEntry = { at: number; result: IndicatorSearchResult };
-const searchCache = new Map<string, CacheEntry>();
 const SEARCH_CACHE_TTL_MS = 60_000;
+const searchCache = createBoundedCache<IndicatorSearchResult>({
+  name: "data:indicator-search",
+  maxEntries: 200,
+  ttlMs: SEARCH_CACHE_TTL_MS,
+});
 
 function cacheKey(q: string, limit: number, includeExternal: boolean): string {
   return `${includeExternal ? "1" : "0"}:${limit}:${q.toLowerCase()}`;
@@ -342,8 +346,8 @@ export async function searchIndicators(
 
   const ck = cacheKey(q, limit, includeExternal);
   const cached = searchCache.get(ck);
-  if (cached && Date.now() - cached.at < SEARCH_CACHE_TTL_MS) {
-    return cached.result;
+  if (cached) {
+    return cached;
   }
 
   const localFromCatalog = await searchLocalCatalog(q, limit);
@@ -448,7 +452,7 @@ export async function searchIndicators(
     externalEnabled,
     externalNote,
   };
-  searchCache.set(ck, { at: Date.now(), result });
+  searchCache.set(ck, result);
   return result;
 }
 

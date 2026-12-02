@@ -10,6 +10,7 @@
  * `toPublicUsCpiPayload` 后再下发，且不把 `model` 传进客户端组件。
  */
 import { createHash } from "node:crypto";
+import { createBoundedCache } from "@/lib/observability/boundedCache";
 import { accuracy, correlation, errorBand, runBacktest, type AccuracyStats, type BacktestRow } from "./backtest";
 import { CLEVELAND_NOWCAST_PAGE, clevelandAsOf, loadClevelandNowcast } from "./clevelandFed";
 import { CPI_NOWCAST_COMPONENTS, type ComponentGroup } from "./components";
@@ -159,13 +160,24 @@ export function toPublicUsCpiPayload(payload: UsCpiNowcastPayload): UsCpiNowcast
 
 type CutoffRun = { model: PreparedModel; rows: BacktestRow[] };
 
-let cache: { at: number; payload: UsCpiNowcastPayload } | null = null;
-const runCache = new Map<string, { at: number; run: CutoffRun }>();
+const payloadCache = createBoundedCache<UsCpiNowcastPayload>({
+  name: "forecast:us-cpi:payload",
+  maxEntries: 1,
+  ttlMs: CACHE_TTL_MS,
+});
+const runCache = createBoundedCache<CutoffRun>({
+  name: "forecast:us-cpi:run",
+  maxEntries: 12,
+  ttlMs: BACKTEST_CACHE_TTL_MS,
+});
 
 export async function getUsCpiNowcast(opts?: { force?: boolean }): Promise<UsCpiNowcastPayload> {
-  if (!opts?.force && cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.payload;
+  if (!opts?.force) {
+    const hit = payloadCache.get("latest");
+    if (hit) return hit;
+  }
   const payload = await computeUsCpiNowcast();
-  cache = { at: Date.now(), payload };
+  payloadCache.set("latest", payload);
   return payload;
 }
 
@@ -177,13 +189,14 @@ function runForCutoff(loaded: LoadedInputs, cutoffDay: number, reuse: boolean): 
   const inputs = buildModelInputs(loaded, cutoffDay);
   // 月份不变时，ZORI 的整表修订也必须令精度曲线缓存失效。
   const key = createHash("sha256").update(JSON.stringify(inputs)).digest("hex");
-  const hit = runCache.get(key);
-  if (reuse && hit && Date.now() - hit.at < BACKTEST_CACHE_TTL_MS) return hit.run;
+  if (reuse) {
+    const hit = runCache.get(key);
+    if (hit) return hit;
+  }
   const model = prepareModel(inputs);
   const rows = runBacktest(model, BACKTEST_FROM, model.months.length - 2);
   const run = { model, rows };
-  if (runCache.size >= 12) runCache.delete(runCache.keys().next().value!);
-  runCache.set(key, { at: Date.now(), run });
+  runCache.set(key, run);
   return run;
 }
 

@@ -3,15 +3,20 @@ import { resolveEastmoneyInstrument } from "./eastmoneySymbols";
 import { makeMarketQuote, type MarketQuote } from "./marketQuote";
 import { normalizeTickerSymbol } from "./tickerSymbolNormalize";
 import { findMarketInstrument } from "./marketInstruments";
+import { createBoundedCache } from "@/lib/observability/boundedCache";
 import { loadYieldObservations } from "./providers/macroYieldKlineProvider";
 
-const cache = new Map<string, { until: number; value: MarketQuote | null }>();
+const cache = createBoundedCache<MarketQuote | null>({
+  name: "data:market-quote",
+  maxEntries: 500,
+  ttlMs: 30_000,
+});
 const pending = new Map<string, Promise<MarketQuote | null>>();
 
 export async function fetchMarketQuote(symbol: string): Promise<MarketQuote | null> {
   symbol = normalizeTickerSymbol(symbol);
   const cached = cache.get(symbol);
-  if (cached && cached.until > Date.now()) return cached.value;
+  if (cached !== undefined) return cached;
   const running = pending.get(symbol);
   if (running) return running;
   const task = (async () => {
@@ -33,8 +38,7 @@ export async function fetchMarketQuote(symbol: string): Promise<MarketQuote | nu
     } else {
       quote = makeMarketQuote(symbol, await fetchYahooQuote(symbol));
     }
-    if (cache.size >= 500) cache.delete(cache.keys().next().value!);
-    cache.set(symbol, { until: Date.now() + 30_000, value: quote });
+    cache.set(symbol, quote);
     return quote;
   })();
   pending.set(symbol, task);

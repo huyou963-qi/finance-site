@@ -1,3 +1,4 @@
+import { createBoundedCache, estimateJsonBytes } from "@/lib/observability/boundedCache";
 import { prisma } from "@/lib/prisma";
 import {
   BENCHMARK_ETF,
@@ -181,10 +182,13 @@ const DAY_MS = 86_400_000;
 const REALIZED_CONFIRMATION_DAYS = 120;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const DATA_VERSION_TTL_MS = 5_000;
-const responseCache = new Map<
-  string,
-  { expiresAt: number; value: SectorStageTransmissionResponse }
->();
+const responseCache = createBoundedCache<SectorStageTransmissionResponse>({
+  name: "equity:sector-stage-transmission",
+  maxEntries: 24,
+  ttlMs: CACHE_TTL_MS,
+  maxBytes: 16 * 1024 * 1024,
+  sizeOf: estimateJsonBytes,
+});
 let dataVersionCache: { expiresAt: number; value: string } | null = null;
 
 /** 验收/运维工具显式清空进程内响应缓存；业务请求不调用。 */
@@ -811,15 +815,9 @@ export async function getSectorStageTransmission(
   const dataVersion = await loadDataVersion();
   const cacheKey = [stage.id, mode, aggregation, SECTOR_TRANSMISSION_DEFINITIONS_VERSION, dataVersion].join("|");
   const cached = responseCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) return cached.value;
+  if (cached) return cached;
 
   const value = await loadStageTransmission(stage, mode, aggregation);
-  responseCache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, value });
-  if (responseCache.size > 24) {
-    for (const [key, entry] of responseCache) {
-      if (entry.expiresAt <= Date.now() || key !== cacheKey) responseCache.delete(key);
-      if (responseCache.size <= 12) break;
-    }
-  }
+  responseCache.set(cacheKey, value);
   return value;
 }

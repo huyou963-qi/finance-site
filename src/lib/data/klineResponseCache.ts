@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { createLogger } from "@/lib/observability/logger";
 import {
   KLINE_CACHE_LEASE_MS, KLINE_CACHE_LOAD_TIMEOUT_MS, KLINE_CACHE_MAX_PAYLOAD_BYTES,
   klineCacheKey, klineCacheFamily, klineCachePolicy, normalizeKlineCacheRequest, settledKlinePricesChanged,
@@ -59,7 +60,9 @@ export class KlineResponseCache {
     if (started >= this.maintenanceAt) {
       this.maintenanceAt = started + 60_000;
       // Cleanup errors do not invalidate an otherwise readable cache.
-      await this.store.prune(started).catch(e => console.warn("[kline-cache] cleanup failed", String(e)));
+      await this.store
+        .prune(started)
+        .catch((e) => createLogger("kline-cache").warn("cleanup failed", { error: e }));
     }
     const owner = randomUUID();
     for (;;) {

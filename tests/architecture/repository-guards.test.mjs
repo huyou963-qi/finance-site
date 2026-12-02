@@ -144,3 +144,28 @@ test("scripts directory is covered by TypeScript typecheck in verify:quick", () 
   assert.match(String(pkg.scripts?.["typecheck:scripts"] ?? ""), /tsc\s+--noEmit\s+-p\s+tsconfig\.scripts\.json/);
   assert.match(String(pkg.scripts?.["verify:quick"] ?? ""), /\btypecheck:scripts\b/);
 });
+
+test("high-risk in-process server caches use canonical createBoundedCache", () => {
+  const managedCacheFiles = [
+    "src/lib/forecast/usCpi/service.ts",
+    "src/lib/forecast/usNfp/service.ts",
+    "src/lib/forecast/usGdp/service.ts",
+    "src/lib/market/data.ts",
+    "src/lib/equity/industryFinancialsStore.ts",
+    "src/lib/equity/sectorStageTransmission.ts",
+    "src/lib/equity/sectorRegimeForwardStudy.ts",
+    "src/app/api/equity/sector-performance/route.ts",
+    "src/lib/data/indicatorSearch.ts",
+    "src/lib/data/marketQuoteProvider.ts",
+    "src/lib/data/eastmoneySearch.ts",
+    "src/lib/errorReports/rateLimit.ts",
+  ];
+  const violations = managedCacheFiles.filter(
+    (rel) => !/\bcreateBoundedCache\s*[<(]/.test(source(resolve(root, rel))),
+  );
+  assert.deepEqual(
+    violations,
+    [],
+    `managed server caches must use createBoundedCache:\n${violations.join("\n")}`,
+  );
+});
