@@ -4,6 +4,7 @@ import {
   isTemporaryDatabaseError,
   temporaryDatabaseErrorCode,
 } from "@/lib/access/featureGateAvailability";
+import { logApiError } from "@/lib/observability/logger";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,7 @@ export async function GET(req: NextRequest) {
     );
   } catch (error) {
     if (isTemporaryDatabaseError(error)) {
-      console.error("[access/features] 权限策略暂时不可用", {
+      logApiError("access:features", req, "权限策略暂时不可用", undefined, {
         code: temporaryDatabaseErrorCode(error),
       });
       return NextResponse.json(

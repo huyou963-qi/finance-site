@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { loadOwnershipMonitor } from "@/lib/equity/ownershipMonitor";
 import { isDay } from "@/lib/equity/ownershipReviewValidation";
+import { logApiError } from "@/lib/observability/logger";
 export async function GET(req:NextRequest,ctx:{params:Promise<{symbol:string}>}) {
   const symbol=(await ctx.params).symbol.trim().toUpperCase();
   const asOf=req.nextUrl.searchParams.get("asOf")||new Date().toISOString().slice(0,10);
@@ -10,5 +11,5 @@ export async function GET(req:NextRequest,ctx:{params:Promise<{symbol:string}>})
   try {
     const result=await loadOwnershipMonitor(symbol,asOf,from);
     return result ? NextResponse.json(result) : NextResponse.json({error:"未知标的"},{status:404});
-  } catch(e) { console.error("ownership read failed",e instanceof Error ? e.name : "error"); return NextResponse.json({error:"持股数据读取失败，请检查数据库迁移与同步状态"},{status:503}); }
+  } catch(e) { logApiError("equity:ownership", req, "ownership read failed", e instanceof Error ? e.name : "error", { symbol }); return NextResponse.json({error:"持股数据读取失败，请检查数据库迁移与同步状态"},{status:503}); }
 }

@@ -3,6 +3,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { OAuthError } from "@/lib/articles/articleOAuth";
 import { getSiteUrl } from "@/lib/seo/siteUrl";
 import { authenticateResearch, researchMetadata } from "@/lib/researchMcp/oauth";
+import { logApiError } from "@/lib/observability/logger";
 import { createResearchMcpServer } from "@/lib/researchMcp/tools";
 
 export const runtime = "nodejs";
@@ -28,7 +29,7 @@ export async function POST(req: NextRequest) {
     return response;
   } catch (error) {
     const oauth = error instanceof OAuthError ? error : new OAuthError("server_error", "AI 数据连接暂不可用", 500);
-    if (!(error instanceof OAuthError)) console.error("[research-mcp] request failed", error);
+    if (!(error instanceof OAuthError)) logApiError("research-mcp", req, "request failed", error);
     return NextResponse.json({ error: oauth.code, error_description: oauth.message }, {
       status: oauth.status,
       headers: {

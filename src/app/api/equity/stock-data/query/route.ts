@@ -3,6 +3,7 @@ import { proErrorResponse, requireProUser } from "@/lib/auth/requirePro";
 import { requireSameOrigin, sameOriginErrorResponse } from "@/lib/http/sameOrigin";
 import { parseColumns, parseSymbols, StockDataRequestError } from "@/lib/equity/stockData/request";
 import { queryStockData } from "@/lib/equity/stockData/query";
+import { logApiError } from "@/lib/observability/logger";
 
 const headers = { "Cache-Control": "private, no-store" };
 
@@ -35,7 +36,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(result, { headers });
   } catch (e) {
     if (e instanceof StockDataRequestError) return NextResponse.json({ error: e.message }, { status: 400, headers });
-    console.error("[stock-data] query failed", e);
+    logApiError("stock-data:query", req, "query failed", e);
     return NextResponse.json({ error: "取数失败，请稍后重试" }, { status: 500, headers });
   }
 }

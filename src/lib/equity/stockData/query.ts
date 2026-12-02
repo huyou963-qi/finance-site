@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { getQuarterlyFundamentalsBatch, type QuarterSnapshotRow } from "@/lib/equity/equityFundamentalsStore";
 import { ensureDailyBars, getRawDailyBarWindowsDbOnly } from "@/lib/equity/equityPriceStore";
 import { loadNasdaqSymbolDirectory } from "@/lib/equity/nasdaqSymbolDirectory";
+import { createBoundedCache, estimateJsonBytes } from "@/lib/observability/boundedCache";
 import type { RawDailyBar, SplitEvent } from "@/lib/equity/priceAdjustment";
 import type { InsiderMonthAgg } from "@/lib/quant/insiderFactors";
 import { loadInsiderMonths } from "@/lib/quant/insiderFactorsData";
@@ -144,18 +145,21 @@ async function loadMarketData(plan: MarketPlan, lookup: string[], dbOnly: boolea
 
 const CACHE_TTL_MS = 10 * 60_000;
 const CACHE_MAX = 200;
-const cache = new Map<string, { at: number; value: StockDataResponse }>();
+const CACHE_MAX_BYTES = 16 * 1024 * 1024;
+const queryCache = createBoundedCache<StockDataResponse>({
+  name: "equity:stock-data-query",
+  maxEntries: CACHE_MAX,
+  ttlMs: CACHE_TTL_MS,
+  maxBytes: CACHE_MAX_BYTES,
+  sizeOf: estimateJsonBytes,
+});
 
 function cacheGet(key: string): StockDataResponse | null {
-  const hit = cache.get(key);
-  if (!hit) return null;
-  if (Date.now() - hit.at > CACHE_TTL_MS) { cache.delete(key); return null; }
-  return hit.value;
+  return queryCache.get(key) ?? null;
 }
 
 function cacheSet(key: string, value: StockDataResponse) {
-  if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
-  cache.set(key, { at: Date.now(), value });
+  queryCache.set(key, value);
 }
 
 /**

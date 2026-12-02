@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { proErrorResponse, requireProUser } from "@/lib/auth/requirePro";
 import { listSystemPools, loadPoolMembers } from "@/lib/equity/stockData/pools";
+import { logApiError } from "@/lib/observability/logger";
 
 const headers = { "Cache-Control": "private, max-age=300" };
 
@@ -20,7 +21,7 @@ export async function GET(req: NextRequest) {
     if (!members) return NextResponse.json({ error: "未知股票池" }, { status: 404 });
     return NextResponse.json({ id, members }, { headers });
   } catch (e) {
-    console.error("[stock-data] pools failed", e);
+    logApiError("stock-data:pools", req, "pools failed", e);
     return NextResponse.json({ error: "无法读取股票池，请稍后重试" }, { status: 500 });
   }
 }

@@ -3,6 +3,7 @@ import { apiErrorResponse } from "@/lib/api/eventAuth";
 import { loadStockContext } from "@/lib/equity/stockDetail";
 import { loadStockEvents, type StockEventType } from "@/lib/equity/stockEvents";
 import { loadStockDisclosureHealth } from "@/lib/equity/disclosureBatchStore";
+import { logApiWarn } from "@/lib/observability/logger";
 
 type Ctx = { params: Promise<{ symbol: string }> };
 
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       limit,
       includeDisclosure: details,
     }), details ? loadStockDisclosureHealth(stock.symbol, stock.cik).catch(error => {
-      console.warn("读取每日公告更新状态失败", error);
+      logApiWarn("equity:stock-events", req, "读取每日公告更新状态失败", error);
       return { state: "unknown" as const, message: "每日更新状态暂时无法读取，当前列表不能用于判断当天公告是否齐全。", batch: null };
     }) : Promise.resolve(undefined)]);
 

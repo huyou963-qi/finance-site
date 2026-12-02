@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useMemo, useState, type ReactNode } from "react";
 import type { MacroChartTemplate } from "@/lib/data/macroPresetTemplates";
 import {
@@ -14,8 +15,12 @@ import {
   type MacroTemplateDimensionId,
   type MacroTemplateScope,
 } from "@/lib/data/macroTemplateTaxonomy";
-import { MacroStructureFlowMap } from "@/components/macro/MacroStructureFlowMap";
 import { useTr } from "@/i18n/TextProvider";
+
+const MacroStructureFlowMap = dynamic(
+  () => import("@/components/macro/MacroStructureFlowMap").then((m) => m.MacroStructureFlowMap),
+  { ssr: false },
+);
 
 export type MacroSystemTemplateBrowserProps = {
   templates: MacroChartTemplate[];

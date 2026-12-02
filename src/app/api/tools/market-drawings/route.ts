@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { getUserByRequest } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { parseWatchlistSymbol } from "@/lib/data/marketWatchlist";
+import { logApiError } from "@/lib/observability/logger";
 import { validateDrawings } from "@/lib/chart/marketDrawings";
 import { requireSameOrigin, sameOriginErrorResponse } from "@/lib/http/sameOrigin";
 const headers = { "Cache-Control": "private, no-store" };
@@ -25,7 +26,7 @@ export async function GET(req: NextRequest) {
     ]);
     return NextResponse.json({ userId: user.id, cloud: Boolean(watch), drawings: row?.drawings ?? [], revision: row?.revision ?? 0 }, { headers });
   } catch (e) {
-    console.error("[market-drawings] load failed", e);
+    logApiError("tools:market-drawings", req, "load failed", e);
     return NextResponse.json({ error: "无法读取图形，请重试" }, { status: 500, headers });
   }
 }
@@ -66,7 +67,7 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ revision: body.revision + 1 }, { headers });
   } catch (e) {
     if (e instanceof Prisma.PrismaClientKnownRequestError && ["P2002", "P2034"].includes(e.code)) return NextResponse.json({ error: "另一台设备已修改图形，本地草稿已保留", conflict: true }, { status: 409, headers });
-    console.error("[market-drawings] save failed", e);
+    logApiError("tools:market-drawings", req, "save failed", e);
     return NextResponse.json({ error: "云端保存失败，本地草稿已保留，请重试" }, { status: 500, headers });
   }
 }

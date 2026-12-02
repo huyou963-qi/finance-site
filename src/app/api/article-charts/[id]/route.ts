@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logApiError } from "@/lib/observability/logger";
 import { prisma } from "@/lib/prisma";
 import { getUserByRequest } from "@/lib/auth";
 import { getViewerFromRequest } from "@/lib/access/featureAccess";
@@ -55,7 +56,7 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
     return NextResponse.json({ data, renderMode: ref.renderMode, dataCutoff: ref.dataCutoff, capturedAt: ref.createdAt, displayOptions: ref.displayOptions }, { headers });
   } catch (error) {
     const known = error instanceof MarketError;
-    if (!known) console.error("[article-chart]", error);
+    if (!known) logApiError("article-chart", req, "render failed", error);
     return NextResponse.json({ error: known ? error.message : "图表暂不可用，请稍后重试", code: known ? error.code : "DATA_UNAVAILABLE" }, { status: known && error.code === "NOT_FOUND" ? 404 : 400, headers });
   }
 }

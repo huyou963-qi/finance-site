@@ -1,4 +1,5 @@
 import { readStockChartArtifact } from "@/lib/researchMcp/stockChartArtifacts";
+import { logApiError } from "@/lib/observability/logger";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,7 +24,7 @@ export async function GET(req: Request, context: { params: Promise<{ name: strin
       },
     });
   } catch (error) {
-    console.error("[research-mcp] chart image read failed", error);
+    logApiError("research-mcp:chart-images", req, "chart image read failed", error);
     return Response.json({ error: "图像暂不可用" }, { status: 503, headers });
   }
 }

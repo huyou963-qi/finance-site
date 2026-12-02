@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -16,8 +17,12 @@ import {
 } from "@/hooks/useMacroLayoutChrome";
 import { MacroChartDrawingToolbar } from "@/components/MacroChartDrawingToolbar";
 import { MacroMultiChartGrid } from "@/components/MacroMultiChartGrid";
-import { MacroCalculationWorkbench } from "@/components/macro/MacroCalculationWorkbench";
 import { MacroChartSidePanelBody } from "@/components/macro/MacroChartSidePanelBody";
+
+const MacroCalculationWorkbench = dynamic(
+  () => import("@/components/macro/MacroCalculationWorkbench").then((m) => m.MacroCalculationWorkbench),
+  { ssr: false },
+);
 import { MacroDesktopChartsPane, MacroFiscalChartStatus } from "@/components/macro/MacroDesktopChartsPane";
 import { MacroDesktopSelectedExtractPane } from "@/components/macro/MacroDesktopSelectedExtractPane";
 import { MacroExtractedDataBody } from "@/components/macro/MacroExtractedDataBody";

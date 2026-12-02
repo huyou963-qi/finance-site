@@ -5,6 +5,7 @@ import { requireSameOrigin, sameOriginErrorResponse } from "@/lib/http/sameOrigi
 import { StockDataRequestError } from "@/lib/equity/stockData/request";
 import { parseTemplateInput } from "@/lib/equity/stockData/templates";
 import { listStockDataTemplates, saveStockDataTemplate, TemplateStoreError } from "@/lib/equity/stockData/templateStore";
+import { logApiError } from "@/lib/observability/logger";
 
 const headers = { "Cache-Control": "private, no-store" };
 
@@ -35,7 +36,7 @@ export async function GET(req: NextRequest) {
   try {
     return NextResponse.json({ templates: await listStockDataTemplates(g.userId) }, { headers });
   } catch (e) {
-    console.error("[stock-data] list templates failed", e);
+    logApiError("stock-data:templates", req, "list templates failed", e);
     return NextResponse.json({ error: "无法读取模板，请稍后重试" }, { status: 500, headers });
   }
 }
@@ -56,7 +57,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ template, overwritten }, { headers });
   } catch (e) {
     if (e instanceof TemplateStoreError) return NextResponse.json({ error: e.message }, { status: 400, headers });
-    console.error("[stock-data] save template failed", e);
+    logApiError("stock-data:templates", req, "save template failed", e);
     return NextResponse.json({ error: "保存失败，请稍后重试" }, { status: 500, headers });
   }
 }
@@ -72,7 +73,7 @@ export async function DELETE(req: NextRequest) {
     if (!count) return NextResponse.json({ error: "模板不存在" }, { status: 404, headers });
     return NextResponse.json({ ok: true }, { headers });
   } catch (e) {
-    console.error("[stock-data] delete template failed", e);
+    logApiError("stock-data:templates", req, "delete template failed", e);
     return NextResponse.json({ error: "删除失败，请稍后重试" }, { status: 500, headers });
   }
 }

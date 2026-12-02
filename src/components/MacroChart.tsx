@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import ReactECharts from "echarts-for-react";
+import ReactEChartsCore from "echarts-for-react/lib/core";
+import { macroEcharts } from "@/lib/chart/macroEcharts";
 import type { MacroPayload } from "@/lib/data/types";
 import { macroPayloadToChartOption } from "@/lib/macroChartOption";
 import { buildMacroDemoSeries } from "@/lib/sampleSeries";
@@ -114,7 +115,11 @@ export function MacroChart({
         <p className="shrink-0 text-xs leading-relaxed text-fs-muted">{payload.attribution}</p>
       ) : null}
       <div className="w-full min-w-0" style={{ height: chartHeight }}>
-        <ReactECharts option={opt} style={{ height: "100%", width: "100%" }} />
+        <ReactEChartsCore
+          echarts={macroEcharts}
+          option={opt}
+          style={{ height: "100%", width: "100%" }}
+        />
       </div>
     </div>
   );

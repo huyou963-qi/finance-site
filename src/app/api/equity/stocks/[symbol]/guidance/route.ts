@@ -3,6 +3,7 @@ import { getViewerFromRequest, loadFeatureAccessPolicy } from "@/lib/access/feat
 import { resolveFeatureAccess } from "@/lib/access/featureCatalog";
 import { loadStockContext } from "@/lib/equity/stockDetail";
 import { loadManagementGuidance } from "@/lib/equity/managementGuidanceStore";
+import { logApiError } from "@/lib/observability/logger";
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ symbol: string }> }) {
   const headers = { "Cache-Control": "private, no-store" };
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ symbol: str
     if (!stock) return NextResponse.json({ error: "未知标的" }, { status: 404, headers });
     return NextResponse.json(await loadManagementGuidance(stock.symbol, stock.cik), { headers });
   } catch (error) {
-    console.error("[management guidance]", error);
+    logApiError("equity:guidance", req, "load failed", error);
     return NextResponse.json({ error: "管理层指引暂时无法加载" }, { status: 500, headers });
   }
 }
