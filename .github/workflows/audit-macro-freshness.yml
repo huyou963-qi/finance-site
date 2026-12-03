@@ -23,7 +23,7 @@ jobs:
           test -n "$DEPLOY_SSH_KEY" || { echo "::error::DEPLOY_SSH_KEY is missing"; exit 1; }
 
       - name: Connect to production
-        uses: webfactory/ssh-agent@v0.9.0
+        uses: webfactory/ssh-agent@v0.10.0
         with:
           ssh-private-key: ${{ secrets.DEPLOY_SSH_KEY }}
 
