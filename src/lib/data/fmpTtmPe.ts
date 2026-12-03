@@ -42,7 +42,7 @@ async function fmpGetJson(
   sym: string,
   endpoint: string,
 ): Promise<unknown> {
-  const res = await fetch(url, { cache: "no-store" });
+  const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(12_000) });
   const text = await res.text().catch(() => "");
   if (!res.ok) {
     throw parseFmpError(res.status, text, sym, endpoint);

@@ -4,6 +4,8 @@ import {
   listAssetMeta,
   type AssetCode,
 } from "@/lib/data/assetReturnTool";
+import { safeClientErrorMessage } from "@/lib/http/appError";
+import { logApiError } from "@/lib/observability/logger";
 
 const ALL_ASSETS: AssetCode[] = ["10Y", "SPX", "XAU"];
 
@@ -53,7 +55,7 @@ export async function GET(req: NextRequest) {
       rows,
     });
   } catch (e) {
-    const message = e instanceof Error ? e.message : "未知错误";
-    return NextResponse.json({ error: message }, { status: 500 });
+    logApiError("tools:asset-returns", req, "GET failed", e);
+    return NextResponse.json({ error: safeClientErrorMessage(e, "计算资产收益失败") }, { status: 500 });
   }
 }

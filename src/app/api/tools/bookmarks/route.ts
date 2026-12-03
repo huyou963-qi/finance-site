@@ -4,7 +4,9 @@ import {
   loadBookmarkStateForUser,
   saveBookmarkStateForUser,
 } from "@/lib/data/userBookmarks";
+import { isInternalError, safeClientErrorMessage } from "@/lib/http/appError";
 import { requireSameOrigin, sameOriginErrorResponse } from "@/lib/http/sameOrigin";
+import { logApiError } from "@/lib/observability/logger";
 
 export async function GET(req: NextRequest) {
   try {
@@ -13,8 +15,8 @@ export async function GET(req: NextRequest) {
     const state = await loadBookmarkStateForUser(user.id);
     return NextResponse.json({ state });
   } catch (e) {
-    const message = e instanceof Error ? e.message : "未知错误";
-    return NextResponse.json({ error: message }, { status: 500 });
+    logApiError("tools:bookmarks", req, "GET failed", e);
+    return NextResponse.json({ error: safeClientErrorMessage(e, "加载书签失败") }, { status: 500 });
   }
 }
 
@@ -29,7 +31,10 @@ export async function PUT(req: NextRequest) {
   } catch (e) {
     const originErr = sameOriginErrorResponse(e);
     if (originErr) return NextResponse.json({ error: originErr.error }, { status: originErr.status });
-    const message = e instanceof Error ? e.message : "未知错误";
-    return NextResponse.json({ error: message }, { status: 400 });
+    if (isInternalError(e)) logApiError("tools:bookmarks", req, "PUT failed", e);
+    return NextResponse.json(
+      { error: safeClientErrorMessage(e, "保存书签失败", { allowPlainErrorMessage: true }) },
+      { status: isInternalError(e) ? 500 : 400 },
+    );
   }
 }

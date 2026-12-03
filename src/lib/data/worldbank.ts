@@ -43,7 +43,10 @@ export async function fetchWorldBankSeries(
   for (const [indicatorId, countrySet] of byIndicator) {
     const countries = [...countrySet];
     const url = buildWorldBankUrl(countries, indicatorId);
-    const res = await fetch(url, { next: { revalidate: 43_200 } });
+    const res = await fetch(url, {
+      next: { revalidate: 43_200 },
+      signal: AbortSignal.timeout(15_000),
+    });
 
     if (!res.ok) {
       throw new Error(`World Bank HTTP ${res.status} (${indicatorId})`);

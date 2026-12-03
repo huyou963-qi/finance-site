@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { getUserByRequest } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { saveErrorReportImages, type IncomingImage } from "@/lib/errorReports/attachments";
+import { safeClientErrorMessage } from "@/lib/http/appError";
 import { logApiError } from "@/lib/observability/logger";
 import { notifyErrorReport } from "@/lib/errorReports/notify";
 import { allowRateLimit } from "@/lib/errorReports/rateLimit";
@@ -165,7 +166,9 @@ export async function POST(req: NextRequest) {
         {
           id: row.id,
           requestId,
-          error: e instanceof Error ? e.message : "图片保存失败（文字反馈已入库）",
+          error: safeClientErrorMessage(e, "图片保存失败（文字反馈已入库）", {
+            allowPlainErrorMessage: true,
+          }),
         },
         withRequestId({ status: 201 }),
       );
@@ -182,8 +185,10 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ id: row.id, requestId }, withRequestId({ status: 201 }));
   } catch (e) {
-    const msg = e instanceof Error ? e.message : "未知错误";
     logApiError("error-reports", req, "POST failed", e, { requestId });
-    return NextResponse.json({ error: msg, requestId }, withRequestId({ status: 500 }));
+    return NextResponse.json(
+      { error: safeClientErrorMessage(e, "提交错误报告失败"), requestId },
+      withRequestId({ status: 500 }),
+    );
   }
 }

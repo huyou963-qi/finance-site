@@ -1,12 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserByRequest } from "@/lib/auth";
+import { isInternalError, safeClientErrorMessage } from "@/lib/http/appError";
+import { logApiError } from "@/lib/observability/logger";
 import { prisma } from "@/lib/prisma";
 import { INVESTMENT_STATUSES, INVESTMENT_STYLES, listInvestmentCases, optionalDate, optionalText, parseSymbol, requiredText } from "@/lib/investments";
 
 export async function GET(req: NextRequest) {
-  const user = await getUserByRequest(req);
-  if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
-  return NextResponse.json({ cases: await listInvestmentCases(user.id) });
+  try {
+    const user = await getUserByRequest(req);
+    if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
+    return NextResponse.json({ cases: await listInvestmentCases(user.id) });
+  } catch (e) {
+    logApiError("investments", req, "GET failed", e);
+    return NextResponse.json({ error: safeClientErrorMessage(e, "加载投资案例失败") }, { status: 500 });
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -28,6 +35,10 @@ export async function POST(req: NextRequest) {
     }});
     return NextResponse.json({ case: row }, { status: 201 });
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "创建失败" }, { status: 400 });
+    if (isInternalError(e)) logApiError("investments", req, "POST failed", e);
+    return NextResponse.json(
+      { error: safeClientErrorMessage(e, "创建失败", { allowPlainErrorMessage: true }) },
+      { status: isInternalError(e) ? 500 : 400 },
+    );
   }
 }

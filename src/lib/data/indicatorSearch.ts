@@ -244,7 +244,10 @@ async function searchWorldBankExternal(q: string, limit: number): Promise<Indica
     `?format=json&per_page=${Math.min(limit * 40, 200)}`;
   let remote: { id: string; name: string }[] = [];
   try {
-    const res = await fetch(url, { next: { revalidate: 3600 } });
+    const res = await fetch(url, {
+      next: { revalidate: 3600 },
+      signal: AbortSignal.timeout(10_000),
+    });
     if (res.ok) {
       const json = (await res.json()) as unknown[];
       const rows = (json[1] ?? []) as { id?: string; name?: string }[];

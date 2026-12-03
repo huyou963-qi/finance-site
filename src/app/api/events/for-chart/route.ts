@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { EventImportance } from "@prisma/client";
 import { loadChartPanelEvents } from "@/lib/data/chartEventMarkers";
+import { safeClientErrorMessage } from "@/lib/http/appError";
+import { logApiError } from "@/lib/observability/logger";
 
 function parseCsv(param: string | null): string[] {
   if (!param?.trim()) return [];
@@ -41,7 +43,7 @@ export async function GET(req: NextRequest) {
     });
     return NextResponse.json(result);
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return NextResponse.json({ error: msg }, { status: 500 });
+    logApiError("events:for-chart", req, "GET failed", e);
+    return NextResponse.json({ error: safeClientErrorMessage(e, "加载图表事件列表失败") }, { status: 500 });
   }
 }
