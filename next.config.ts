@@ -10,6 +10,13 @@ const nextConfig: NextConfig = {
    * 仅影响 `next dev`；`next build` / `next start` 生产环境本身不会显示该按钮。
    */
   devIndicators: false,
+  /**
+   * 仓库所有门禁（verify:quick / verify:commit / CI / deploy）在 next build 之前
+   * 均已独立执行 `eslint --max-warnings=0`，此处跳过重复扫描以提速并消除 FlatCompat 误告警。
+   */
+  eslint: {
+    ignoreDuringBuilds: true,
+  },
   webpack: (config, { isServer }) => {
     if (!isServer) {
       config.resolve.fallback = {
