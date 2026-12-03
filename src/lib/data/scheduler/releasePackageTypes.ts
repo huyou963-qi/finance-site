@@ -35,6 +35,8 @@ export type ReleasePackageDef = {
    * 见 `releasePackageStore.ts` 的 `parsePackageReleaseTemplate` 说明）。
    */
   release: ReleaseRule;
+  /** Whether the package participates in automatic scheduling. */
+  enabled?: boolean;
   sortOrder?: number;
   members: ReleasePackageMemberRule;
 };

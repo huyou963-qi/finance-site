@@ -1,6 +1,8 @@
 import { SourceAdapterKind, type DataGranularity } from "@prisma/client";
 import { subscriptionEligibleForSchedule } from "./subscriptionEligibility";
 import { isHistoricalCensusSeries } from "./usTradeDetail/lifecycle";
+import { readFetchAcquisition } from "./fetchAcquisition";
+import { NBS_CPI_BASE_WEIGHT_CODES, NBS_CPI_BASE_WEIGHT_SOURCE_ID } from "./nbsCpi/baseWeights";
 import { sourcePendingUntil } from "./sourcePending";
 
 export type FreshnessFindingCode =
@@ -43,6 +45,12 @@ export function freshnessScope(row: FreshnessAuditRow): { mode: "live" | "archiv
   if (md.projectionOnly === true && md.sourceTag === "quant-macro-regime-projection" &&
       ["quant_regime_growth_z", "quant_regime_inflation_mom_z", "quant_regime_quadrant_band"].includes(row.instrumentCode)) {
     return {mode:"projection",reason:"事实来自 mds.macro_regime，单独核对投影字段"};
+  }
+  if (row.actualLastObsDate && row.enabled === false && row.nextRunAt === null &&
+      row.sourceId === NBS_CPI_BASE_WEIGHT_SOURCE_ID && row.adapterKind === SourceAdapterKind.MANUAL &&
+      NBS_CPI_BASE_WEIGHT_CODES.includes(row.instrumentCode) &&
+      readFetchAcquisition(row.metadata)?.status === "known") {
+    return { mode: "archive", reason: "已核实的官方定基权数快照；国家统计局换基发布后人工复核入库" };
   }
   if (row.actualLastObsDate && row.enabled === false && (
     (row.sourceId === "mof-budget-accounts" && md.historicalOnly === true && md.archiveAfterBootstrap === true) ||

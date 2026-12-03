@@ -1,5 +1,8 @@
 import { loadEnvConfig } from "@next/env";
-import { PrismaClient } from "@prisma/client";
+import { DataFetchMethod, DataGranularity, PrismaClient, SourceAdapterKind } from "@prisma/client";
+import { resolveGlobalCatalogPlacement } from "../../src/lib/data/globalCatalogTaxonomy";
+import { findPackageForInstrument } from "../../src/lib/data/scheduler/releasePackageCatalog";
+import { parseReleaseRule } from "../../src/lib/data/scheduler/releaseRule";
 import { readFetchAcquisition } from "../../src/lib/data/scheduler/fetchAcquisition";
 import {
   NBS_CPI_COMPONENTS,
@@ -11,6 +14,10 @@ import {
   CN_CPI_BASE_WEIGHT_EIGHT_CATEGORY_KEYS,
   CN_CPI_BASE_WEIGHT_KEYS,
   CN_CPI_BASE_WEIGHT_SNAPSHOT,
+  NBS_CPI_BASE_WEIGHT_CODES,
+  NBS_CPI_BASE_WEIGHT_PACKAGE_ID,
+  NBS_CPI_BASE_WEIGHT_SOURCE_ID,
+  NBS_CPI_BASE_WEIGHT_SUBGROUP,
   cnCpiBaseWeightObsDate,
   nbsCpiBaseWeightCode,
 } from "../../src/lib/data/scheduler/nbsCpi/baseWeights";
@@ -30,6 +37,27 @@ async function main() {
   }
   if (CN_CPI_BASE_WEIGHT_SNAPSHOT.weights.headline?.weight !== 100) {
     throw new Error("CPI 总项基期权数应为 100");
+  }
+
+  if (new Set(NBS_CPI_BASE_WEIGHT_CODES).size !== 14) {
+    throw new Error("NBS CPI 基期权数应为 14 条");
+  }
+  for (const code of NBS_CPI_BASE_WEIGHT_CODES) {
+    const pkg = findPackageForInstrument({ code, fredSeriesId: null });
+    const placement = resolveGlobalCatalogPlacement({
+      key: "mds:" + code, label: code, countryCode: "CN", frequency: "年",
+      provider: "mds", categoryName: "价格指数",
+    });
+    if (pkg?.id !== NBS_CPI_BASE_WEIGHT_PACKAGE_ID || pkg.release.type !== "manual" ||
+        pkg.enabled !== false || pkg.calendar.keywords.length !== 0 ||
+        placement.category !== "通胀与价格" || placement.subgroup !== NBS_CPI_BASE_WEIGHT_SUBGROUP) {
+      throw new Error("CPI 基期权数目录或发布包配置异常：" + code);
+    }
+  }
+  if (NBS_CPI_INSTRUMENT_CODES.some(code =>
+    findPackageForInstrument({ code, fredSeriesId: null })?.id !== "cn.nbs.cpi"
+  )) {
+    throw new Error("CPI 月报发布包配置异常");
   }
 
   if (!process.argv.includes("--db")) {
@@ -85,13 +113,30 @@ async function main() {
       }
     }
 
+    const weightPackage = await prisma.releasePackage.findUnique({
+      where: { id: NBS_CPI_BASE_WEIGHT_PACKAGE_ID },
+      include: {
+        members: { select: { instrument: { select: { code: true } } } },
+        _count: { select: { subscriptions: true } },
+      },
+    });
+    if (!weightPackage || weightPackage.enabled || weightPackage.nextRunAt ||
+        weightPackage.granularity !== DataGranularity.ANNUAL ||
+        parseReleaseRule(weightPackage.releaseTemplate).type !== "manual" ||
+        weightPackage.members.length !== NBS_CPI_BASE_WEIGHT_CODES.length ||
+        weightPackage._count.subscriptions !== NBS_CPI_BASE_WEIGHT_CODES.length ||
+        weightPackage.members.some(({ instrument }) => !NBS_CPI_BASE_WEIGHT_CODES.includes(instrument.code))) {
+      console.error("  ✗ CPI 换基发布包或成员异常");
+      errors++;
+    }
+
     const expectedObs = cnCpiBaseWeightObsDate();
     for (const component of CN_CPI_BASE_WEIGHT_KEYS) {
       const code = nbsCpiBaseWeightCode(component);
       const expected = CN_CPI_BASE_WEIGHT_SNAPSHOT.weights[component]!.weight;
       const instrument = await prisma.instrument.findUnique({
         where: { code },
-        include: { dataSubscription: true },
+        include: { dataSubscription: { include: { source: true } } },
       });
       if (!instrument) {
         console.error(`  ✗ 缺 Instrument ${code}`);
@@ -109,7 +154,15 @@ async function main() {
         readFetchAcquisition(instrument.metadata)?.status !== "known" ||
         scrape?.provider !== "nbs_cpi_base_weight" ||
         instrument.dataSubscription?.enabled !== false ||
-        instrument.dataSubscription?.sourceId !== "nbs-cpi" ||
+        instrument.dataSubscription.sourceId !== NBS_CPI_BASE_WEIGHT_SOURCE_ID ||
+        instrument.dataSubscription.source.adapterKind !== SourceAdapterKind.MANUAL ||
+        instrument.dataSubscription.source.baseUrl !== CN_CPI_BASE_WEIGHT_SNAPSHOT.sourceUrl ||
+        instrument.dataSubscription.fetchMethod !== DataFetchMethod.MANUAL ||
+        instrument.dataSubscription.granularity !== DataGranularity.ANNUAL ||
+        instrument.dataSubscription.releasePackageId !== NBS_CPI_BASE_WEIGHT_PACKAGE_ID ||
+        parseReleaseRule(instrument.dataSubscription.releaseRule).type !== "manual" ||
+        instrument.dataSubscription.nextRunAt !== null ||
+        instrument.dataSubscription.lastObsDate?.getTime() !== expectedObs.getTime() ||
         !latest ||
         latest.obsDate.getTime() !== expectedObs.getTime() ||
         Math.abs(latest.value - expected) > 1e-9

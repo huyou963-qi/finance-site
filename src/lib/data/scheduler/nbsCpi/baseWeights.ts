@@ -18,6 +18,9 @@ export type CnCpiBaseWeightSnapshot = {
 };
 
 export const CN_CPI_BASE_WEIGHT_SNAPSHOT = snapshot as CnCpiBaseWeightSnapshot;
+export const NBS_CPI_BASE_WEIGHT_SOURCE_ID = "nbs-cpi-base-weights";
+export const NBS_CPI_BASE_WEIGHT_PACKAGE_ID = "cn.nbs.cpi-base-weights";
+export const NBS_CPI_BASE_WEIGHT_SUBGROUP = "CPI：基期权数";
 
 /** 八大类（不含总项）；用于校验权数和 = 100 */
 export const CN_CPI_BASE_WEIGHT_EIGHT_CATEGORY_KEYS = [

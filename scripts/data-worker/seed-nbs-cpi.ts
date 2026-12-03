@@ -11,7 +11,6 @@ import { mergeFetchAcquisition } from "../../src/lib/data/scheduler/fetchAcquisi
 import {
   computeNextRunAt,
   defaultEconomicCalendarRule,
-  defaultReleaseRuleForGranularity,
 } from "../../src/lib/data/scheduler/releaseRule";
 import { upsertMacroObservations } from "../../src/lib/data/scheduler/upsertObservations";
 import {
@@ -25,6 +24,7 @@ import {
 import {
   CN_CPI_BASE_WEIGHT_SNAPSHOT,
   CN_CPI_BASE_WEIGHT_KEYS,
+  NBS_CPI_BASE_WEIGHT_SOURCE_ID,
   cnCpiBaseWeightObsDate,
   nbsCpiBaseWeightCode,
 } from "../../src/lib/data/scheduler/nbsCpi/baseWeights";
@@ -170,9 +170,20 @@ async function main() {
     }
   }
 
+  const weightSource = {
+    agencyId: NBS_CPI_SOURCE.agencyId,
+    name: "国家统计局 CPI 基期轮换专访",
+    adapterKind: SourceAdapterKind.MANUAL,
+    baseUrl: CN_CPI_BASE_WEIGHT_SNAPSHOT.sourceUrl,
+    termsUrl: NBS_CPI_SOURCE.termsUrl,
+  };
+  await prisma.dataSource.upsert({
+    where: { id: NBS_CPI_BASE_WEIGHT_SOURCE_ID },
+    create: { id: NBS_CPI_BASE_WEIGHT_SOURCE_ID, ...weightSource },
+    update: weightSource,
+  });
+
   const weightObsDate = cnCpiBaseWeightObsDate();
-  const weightRule = defaultReleaseRuleForGranularity(DataGranularity.ANNUAL);
-  const weightNextRun = computeNextRunAt(weightRule, new Date());
   for (const component of CN_CPI_BASE_WEIGHT_KEYS) {
     const row = CN_CPI_BASE_WEIGHT_SNAPSHOT.weights[component]!;
     const code = nbsCpiBaseWeightCode(component);
@@ -231,10 +242,15 @@ async function main() {
         externalRefs: {
           catalogKey: `mds:${code}`,
           agencyId: NBS_CPI_SOURCE.agencyId,
-          sourceId: NBS_CPI_SOURCE.id,
+          sourceId: NBS_CPI_BASE_WEIGHT_SOURCE_ID,
         },
       },
       update: {
+        externalRefs: {
+          catalogKey: `mds:${code}`,
+          agencyId: NBS_CPI_SOURCE.agencyId,
+          sourceId: NBS_CPI_BASE_WEIGHT_SOURCE_ID,
+        },
         shortName: displayName,
         description: `${CN_CPI_BASE_WEIGHT_SNAPSHOT.source}：${row.item}`,
         freqLabel: "年",
@@ -242,33 +258,26 @@ async function main() {
         metadata: metadata as object,
       },
     });
-    // 禁用自动拉取：权数仅随基期轮换更新，由 seed 从官方快照写入
-    await prisma.dataSubscription.upsert({
-      where: { instrumentId: instrument.id },
-      create: {
-        instrumentId: instrument.id,
-        sourceId: NBS_CPI_SOURCE.id,
-        sourceSeriesKey: `${component}:base_weight`,
-        fetchMethod: DataFetchMethod.API,
-        granularity: DataGranularity.ANNUAL,
-        releaseRule: weightRule as object,
-        nextRunAt: weightNextRun,
-        enabled: false,
-        priority: 90,
-      },
-      update: {
-        sourceId: NBS_CPI_SOURCE.id,
-        sourceSeriesKey: `${component}:base_weight`,
-        fetchMethod: DataFetchMethod.API,
-        granularity: DataGranularity.ANNUAL,
-        releaseRule: weightRule as object,
-        enabled: false,
-        priority: 90,
-      },
-    });
     const { upserted, unchanged } = await upsertMacroObservations(prisma, instrument.id, [
       { obsDate: weightObsDate, value: row.weight },
-    ]);
+    ], { vintageSource: "nbs_cpi_official_rebasing_weights" });
+    // 更换基期时核对官方快照，再由 seed 写入。
+    const weightSubscription = {
+      sourceId: NBS_CPI_BASE_WEIGHT_SOURCE_ID,
+      sourceSeriesKey: `${component}:base_weight`,
+      fetchMethod: DataFetchMethod.MANUAL,
+      granularity: DataGranularity.ANNUAL,
+      releaseRule: { type: "manual" },
+      nextRunAt: null,
+      lastObsDate: weightObsDate,
+      enabled: false,
+      priority: 90,
+    };
+    await prisma.dataSubscription.upsert({
+      where: { instrumentId: instrument.id },
+      create: { instrumentId: instrument.id, ...weightSubscription },
+      update: weightSubscription,
+    });
     console.log(`  ✓ ${code} weight=${row.weight} upserted=${upserted} unchanged=${unchanged}`);
   }
 
