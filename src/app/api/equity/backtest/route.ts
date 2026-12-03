@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserByRequest } from "@/lib/auth";
 import { createBacktestWithAccess, proErrorResponse } from "@/lib/auth/requirePro";
+import { isInternalError, safeClientErrorMessage } from "@/lib/http/appError";
+import { logApiError } from "@/lib/observability/logger";
 import type { ScreenerConfig } from "@/lib/quant/screener";
 import type { BacktestParams } from "@/lib/quant/backtest";
 import {
@@ -18,8 +20,8 @@ export async function GET(req: NextRequest) {
     const runs = await listRuns(user.id);
     return NextResponse.json({ runs });
   } catch (e) {
-    const message = e instanceof Error ? e.message : "未知错误";
-    return NextResponse.json({ error: message }, { status: 500 });
+    logApiError("equity:backtest", req, "GET failed", e);
+    return NextResponse.json({ error: safeClientErrorMessage(e, "加载回测列表失败") }, { status: 500 });
   }
 }
 
@@ -50,7 +52,10 @@ export async function POST(req: NextRequest) {
     if (mapped.status === 401 || mapped.status === 403 || mapped.status === 429) {
       return NextResponse.json(mapped.body, { status: mapped.status });
     }
-    const message = e instanceof Error ? e.message : "未知错误";
-    return NextResponse.json({ error: message }, { status: 400 });
+    if (isInternalError(e)) logApiError("equity:backtest", req, "POST failed", e);
+    return NextResponse.json(
+      { error: safeClientErrorMessage(e, "创建回测失败", { allowPlainErrorMessage: true }) },
+      { status: isInternalError(e) ? 500 : 400 },
+    );
   }
 }

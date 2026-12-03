@@ -27,7 +27,7 @@ export async function fetchForwardEpsFromFmp(symbol: string): Promise<{
 
   const sym = symbol.trim().toUpperCase();
   const url = `${FMP_BASE}/analyst-estimates?symbol=${encodeURIComponent(sym)}&period=annual&limit=10&apikey=${encodeURIComponent(key)}`;
-  const res = await fetch(url, { cache: "no-store" });
+  const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(12_000) });
   const text = await res.text().catch(() => "");
   if (!res.ok) {
     throw new Error(

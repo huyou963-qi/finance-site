@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSectorRegimeLiveLedger } from "@/lib/equity/sectorRegimeLiveLedger";
+import { safeClientErrorMessage } from "@/lib/http/appError";
 import { logApiError } from "@/lib/observability/logger";
 
 export async function GET(req: NextRequest) {
@@ -10,7 +11,7 @@ export async function GET(req: NextRequest) {
   } catch (error) {
     logApiError("equity:regime-live-ledger", req, "load failed", error);
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "真实前瞻账本加载失败" },
+      { error: safeClientErrorMessage(error, "真实前瞻账本加载失败") },
       { status: 500 },
     );
   }

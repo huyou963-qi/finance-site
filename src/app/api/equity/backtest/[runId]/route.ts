@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserByRequest } from "@/lib/auth";
+import { safeClientErrorMessage } from "@/lib/http/appError";
+import { logApiError } from "@/lib/observability/logger";
 import { deleteRun, getRunDetail } from "@/lib/quant/backtestRuns";
 
 /**
@@ -15,8 +17,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ runId: stri
     if (!detail) return NextResponse.json({ error: "回测不存在" }, { status: 404 });
     return NextResponse.json({ run: detail });
   } catch (e) {
-    const message = e instanceof Error ? e.message : "未知错误";
-    return NextResponse.json({ error: message }, { status: 500 });
+    logApiError("equity:backtest:detail", req, "GET failed", e);
+    return NextResponse.json({ error: safeClientErrorMessage(e, "读取回测详情失败") }, { status: 500 });
   }
 }
 
@@ -29,7 +31,7 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ runId: s
     if (!ok) return NextResponse.json({ error: "回测不存在" }, { status: 404 });
     return NextResponse.json({ ok: true });
   } catch (e) {
-    const message = e instanceof Error ? e.message : "未知错误";
-    return NextResponse.json({ error: message }, { status: 500 });
+    logApiError("equity:backtest:detail", req, "DELETE failed", e);
+    return NextResponse.json({ error: safeClientErrorMessage(e, "删除回测失败") }, { status: 500 });
   }
 }

@@ -12,7 +12,10 @@ export async function fetchFredObservationsMap(
     `&file_type=json` +
     `&observation_start=1950-01-01`;
 
-  const res = await fetch(url, { next: { revalidate: 86_400 } });
+  const res = await fetch(url, {
+    next: { revalidate: 86_400 },
+    signal: AbortSignal.timeout(15_000),
+  });
 
   if (!res.ok) {
     const text = await res.text();

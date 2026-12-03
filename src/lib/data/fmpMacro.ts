@@ -31,7 +31,10 @@ async function fetchOneIndicator(
   apiKey: string,
 ): Promise<Map<string, number | null>> {
   const url = `${FMP_BASE}/economic-indicators?name=${encodeURIComponent(name)}&apikey=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(url, { next: { revalidate: 3600 } });
+  const res = await fetch(url, {
+    next: { revalidate: 3600 },
+    signal: AbortSignal.timeout(15_000),
+  });
   const bodyText = await res.text().catch(() => "");
   if (!res.ok) {
     throw new Error(`FMP「${name}」请求失败：HTTP ${res.status} ${bodyText.slice(0, 120)}`);

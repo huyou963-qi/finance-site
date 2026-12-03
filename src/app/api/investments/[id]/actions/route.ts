@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserByRequest } from "@/lib/auth";
+import { isInternalError, safeClientErrorMessage } from "@/lib/http/appError";
+import { logApiError } from "@/lib/observability/logger";
 import { prisma } from "@/lib/prisma";
 import { ACTION_TYPES, optionalDate, optionalNumber, optionalText, requireOwnedInvestmentCase, requiredText } from "@/lib/investments";
 
@@ -23,5 +25,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const status = actionType === "SELL" ? "closed" : ["BUY", "ADD", "TRIM"].includes(actionType) && investmentCase.status !== "closed" ? "holding" : undefined;
     if (status) await prisma.investmentCase.update({ where: { id }, data: { status, closedAt: status === "closed" ? occurredAt : null } });
     return NextResponse.json({ action: row }, { status: 201 });
-  } catch (e) { return NextResponse.json({ error: e instanceof Error ? e.message : "记录失败" }, { status: 400 }); }
+  } catch (e) {
+    if (isInternalError(e)) logApiError("investments:actions", req, "POST failed", e);
+    return NextResponse.json(
+      { error: safeClientErrorMessage(e, "记录失败", { allowPlainErrorMessage: true }) },
+      { status: isInternalError(e) ? 500 : 400 },
+    );
+  }
 }

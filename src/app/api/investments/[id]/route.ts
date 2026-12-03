@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserByRequest } from "@/lib/auth";
+import { isInternalError, safeClientErrorMessage } from "@/lib/http/appError";
+import { logApiError } from "@/lib/observability/logger";
 import { prisma } from "@/lib/prisma";
 import { getInvestmentCaseDetail, INVESTMENT_STATUSES, INVESTMENT_STYLES, optionalDate, optionalText, requireOwnedInvestmentCase, requiredText } from "@/lib/investments";
 
@@ -9,7 +11,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
     return NextResponse.json({ case: await getInvestmentCaseDetail(user.id, (await params).id) });
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "加载失败" }, { status: 404 });
+    if (isInternalError(e)) logApiError("investments:detail", req, "GET failed", e);
+    return NextResponse.json(
+      { error: safeClientErrorMessage(e, "加载失败", { allowPlainErrorMessage: true }) },
+      { status: isInternalError(e) ? 500 : 404 },
+    );
   }
 }
 
@@ -35,6 +41,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }});
     return NextResponse.json({ case: row });
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "更新失败" }, { status: 400 });
+    if (isInternalError(e)) logApiError("investments:detail", req, "PATCH failed", e);
+    return NextResponse.json(
+      { error: safeClientErrorMessage(e, "更新失败", { allowPlainErrorMessage: true }) },
+      { status: isInternalError(e) ? 500 : 400 },
+    );
   }
 }

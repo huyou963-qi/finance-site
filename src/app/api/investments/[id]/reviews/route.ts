@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserByRequest } from "@/lib/auth";
+import { isInternalError, safeClientErrorMessage } from "@/lib/http/appError";
+import { logApiError } from "@/lib/observability/logger";
 import { prisma } from "@/lib/prisma";
 import { optionalDate, optionalText, requireOwnedInvestmentCase, requiredText } from "@/lib/investments";
 
@@ -21,7 +23,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     } });
     return NextResponse.json({ review }, { status: 201 });
   } catch (e) {
-    const message = e instanceof Error ? e.message : "复盘保存失败";
-    return NextResponse.json({ error: message }, { status: 400 });
+    if (isInternalError(e)) logApiError("investments:reviews", req, "POST failed", e);
+    return NextResponse.json(
+      { error: safeClientErrorMessage(e, "复盘保存失败", { allowPlainErrorMessage: true }) },
+      { status: isInternalError(e) ? 500 : 400 },
+    );
   }
 }

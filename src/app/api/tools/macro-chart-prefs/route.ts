@@ -10,7 +10,9 @@ import {
   type BuiltinTemplateOverride,
   type SystemMacroChartPrefsPayload,
 } from "@/lib/data/macroChartPrefs";
+import { isInternalError, safeClientErrorMessage } from "@/lib/http/appError";
 import { requireSameOrigin, sameOriginErrorResponse } from "@/lib/http/sameOrigin";
+import { logApiError } from "@/lib/observability/logger";
 import usFiscalTemplates from "@/lib/data/usFiscalTemplateUpdates.json";
 
 /**
@@ -35,8 +37,8 @@ export async function GET(req: NextRequest) {
       user: user ? { username: user.username, role: user.role } : null,
     });
   } catch (e) {
-    const message = e instanceof Error ? e.message : "未知错误";
-    return NextResponse.json({ error: message }, { status: 500 });
+    logApiError("tools:macro-chart-prefs", req, "GET failed", e);
+    return NextResponse.json({ error: safeClientErrorMessage(e, "加载宏观图表偏好失败") }, { status: 500 });
   }
 }
 
@@ -95,7 +97,10 @@ export async function PUT(req: NextRequest) {
   } catch (e) {
     const originErr = sameOriginErrorResponse(e);
     if (originErr) return NextResponse.json({ error: originErr.error }, { status: originErr.status });
-    const message = e instanceof Error ? e.message : "未知错误";
-    return NextResponse.json({ error: message }, { status: 400 });
+    if (isInternalError(e)) logApiError("tools:macro-chart-prefs", req, "PUT failed", e);
+    return NextResponse.json(
+      { error: safeClientErrorMessage(e, "保存宏观图表偏好失败", { allowPlainErrorMessage: true }) },
+      { status: isInternalError(e) ? 500 : 400 },
+    );
   }
 }

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { InstrumentKind } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { safeClientErrorMessage } from "@/lib/http/appError";
+import { logApiError } from "@/lib/observability/logger";
 
 /**
  * GET /api/data/instruments?q=&kind=&limit=
@@ -81,7 +83,7 @@ export async function GET(request: NextRequest) {
       total,
     });
   } catch (e: unknown) {
-    const err = e as { message?: string };
-    return NextResponse.json({ error: err.message ?? "查询失败" }, { status: 500 });
+    logApiError("data:instruments", request, "GET failed", e);
+    return NextResponse.json({ error: safeClientErrorMessage(e, "查询失败") }, { status: 500 });
   }
 }

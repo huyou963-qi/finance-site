@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserByRequest } from "@/lib/auth";
 import { requireProUser, proErrorResponse } from "@/lib/auth/requirePro";
+import { isInternalError, safeClientErrorMessage } from "@/lib/http/appError";
+import { logApiError } from "@/lib/observability/logger";
 import { prisma } from "@/lib/prisma";
 import { validateScreenerConfig, type ScreenerConfig } from "@/lib/quant/screener";
 import { parseStrategyName, toStrategyRow } from "@/lib/quant/screenerStrategies";
@@ -16,8 +18,8 @@ export async function GET(req: NextRequest) {
     });
     return NextResponse.json({ strategies: strategies.map(toStrategyRow) });
   } catch (e) {
-    const message = e instanceof Error ? e.message : "未知错误";
-    return NextResponse.json({ error: message }, { status: 500 });
+    logApiError("equity:screener:strategies", req, "GET failed", e);
+    return NextResponse.json({ error: safeClientErrorMessage(e, "加载策略列表失败") }, { status: 500 });
   }
 }
 
@@ -41,7 +43,10 @@ export async function POST(req: NextRequest) {
     if (mapped.status === 401 || mapped.status === 403) {
       return NextResponse.json(mapped.body, { status: mapped.status });
     }
-    const message = e instanceof Error ? e.message : "未知错误";
-    return NextResponse.json({ error: message }, { status: 400 });
+    if (isInternalError(e)) logApiError("equity:screener:strategies", req, "POST failed", e);
+    return NextResponse.json(
+      { error: safeClientErrorMessage(e, "保存策略失败", { allowPlainErrorMessage: true }) },
+      { status: isInternalError(e) ? 500 : 400 },
+    );
   }
 }

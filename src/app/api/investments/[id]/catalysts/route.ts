@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserByRequest } from "@/lib/auth";
+import { isInternalError, safeClientErrorMessage } from "@/lib/http/appError";
+import { logApiError } from "@/lib/observability/logger";
 import { prisma } from "@/lib/prisma";
 import { optionalDate, optionalNumber, optionalText, requireOwnedInvestmentCase, requiredText } from "@/lib/investments";
 
@@ -24,7 +26,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const body = (await req.json()) as Record<string, unknown>;
     const row = await prisma.investmentCatalyst.create({ data: { caseId: id, ...catalystData(body), title: requiredText(body.title, "Catalyst 名称", 200) } });
     return NextResponse.json({ catalyst: row }, { status: 201 });
-  } catch (e) { return NextResponse.json({ error: e instanceof Error ? e.message : "保存失败" }, { status: 400 }); }
+  } catch (e) {
+    if (isInternalError(e)) logApiError("investments:catalysts", req, "POST failed", e);
+    return NextResponse.json(
+      { error: safeClientErrorMessage(e, "保存失败", { allowPlainErrorMessage: true }) },
+      { status: isInternalError(e) ? 500 : 400 },
+    );
+  }
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -37,5 +45,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!owned) throw new Error("Catalyst 不存在");
     const row = await prisma.investmentCatalyst.update({ where: { id: catalystId }, data: catalystData(body) });
     return NextResponse.json({ catalyst: row });
-  } catch (e) { return NextResponse.json({ error: e instanceof Error ? e.message : "更新失败" }, { status: 400 }); }
+  } catch (e) {
+    if (isInternalError(e)) logApiError("investments:catalysts", req, "PATCH failed", e);
+    return NextResponse.json(
+      { error: safeClientErrorMessage(e, "更新失败", { allowPlainErrorMessage: true }) },
+      { status: isInternalError(e) ? 500 : 400 },
+    );
+  }
 }

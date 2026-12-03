@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserByRequest } from "@/lib/auth";
+import { isInternalError, safeClientErrorMessage } from "@/lib/http/appError";
+import { logApiError } from "@/lib/observability/logger";
 import { prisma } from "@/lib/prisma";
 import { asJson, optionalDate, optionalNumber, optionalText, requireOwnedInvestmentCase } from "@/lib/investments";
 
@@ -21,5 +23,11 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     };
     const row = await prisma.investmentTradePlan.upsert({ where: { caseId: id }, create: { caseId: id, ...data }, update: data });
     return NextResponse.json({ tradePlan: row });
-  } catch (e) { return NextResponse.json({ error: e instanceof Error ? e.message : "保存失败" }, { status: 400 }); }
+  } catch (e) {
+    if (isInternalError(e)) logApiError("investments:trade-plan", req, "PUT failed", e);
+    return NextResponse.json(
+      { error: safeClientErrorMessage(e, "保存失败", { allowPlainErrorMessage: true }) },
+      { status: isInternalError(e) ? 500 : 400 },
+    );
+  }
 }
