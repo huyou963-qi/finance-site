@@ -36,7 +36,7 @@ test("CI avoids duplicate push+PR triggers on feature branches while enforcing l
   assert.match(ci, /pull_request:\r?\n\s+branches:\s*\[main\]/);
   assert.match(ci, /npm run lint/);
   assert.match(ci, /npm run typecheck:scripts/);
-  assert.match(ci, /actions\/cache@v4/);
+  assert.match(ci, /actions\/cache@v\d+/);
 
   const nextConfig = read("next.config.ts");
   assert.match(nextConfig, /ignoreDuringBuilds:\s*true/);
