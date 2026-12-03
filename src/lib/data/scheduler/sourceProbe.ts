@@ -4,7 +4,7 @@ import type { PrismaClient } from "@prisma/client";
 import { SourceAdapterKind } from "@prisma/client";
 import { fetchFredIncremental } from "./adapters/fredAdapter";
 import { worldBankApiCountry } from "./adapters/worldbankAdapter";
-import type { FetchAcquisitionRecord } from "./fetchAcquisition";
+import { readFetchAcquisition, type FetchAcquisitionRecord } from "./fetchAcquisition";
 import {
   AGENCY_OFFICIAL_URLS,
   officialUrlForAgency,
@@ -13,6 +13,7 @@ import {
 } from "./agencyRegistry";
 import { probeBisForDebtcapInstrument } from "./bisProbe";
 import type { FredRateLimiter } from "./fredRateLimiter";
+import { NBS_CPI_BASE_WEIGHT_CODES } from "./nbsCpi/baseWeights";
 import { mergedUsovFredMap } from "./usovFredMap";
 
 export type InstrumentProbeInput = {
@@ -265,6 +266,13 @@ export async function probeInstrumentAcquisition(
   options: { fredApiKey?: string; fredRateLimiter?: FredRateLimiter },
 ): Promise<ProbeOutcome> {
   const meta = md(inst.metadata);
+  if (inst.observationCount > 0 && inst.dataSubscription?.source.adapterKind === SourceAdapterKind.MANUAL &&
+      NBS_CPI_BASE_WEIGHT_CODES.includes(inst.code)) {
+    const acquisition = readFetchAcquisition(meta);
+    if (acquisition?.status === "known" && acquisition.method === "nbs_cpi_base_weight_official_interview") {
+      return acquisition;
+    }
+  }
   const agency = agencyText(meta);
   const countryCode = String(meta.countryCode ?? meta.region ?? "").trim().toUpperCase();
   const label = displayLabel(meta, inst);

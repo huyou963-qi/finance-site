@@ -4,7 +4,7 @@
  * npm run data:seed-release-packages
  */
 import { loadEnvConfig } from "@next/env";
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { stripCalendarStateFromSubscriptionRule } from "../../src/lib/data/scheduler/applyCalendarSchedules";
 import {
   RELEASE_PACKAGE_CATALOG,
@@ -48,6 +48,7 @@ async function main() {
     });
     const scheduleReset = previousPackage
       ? calendarToProbeReset(previousPackage.releaseTemplate, def.release) : null;
+    const enabled = def.enabled ?? true;
     await prisma.releasePackage.upsert({
       where: { id: def.id },
       create: {
@@ -60,10 +61,11 @@ async function main() {
         calendarSpec: def.calendar as object,
         releaseTemplate: def.release as object,
         sortOrder: def.sortOrder ?? 0,
-        enabled: true,
+        enabled,
       },
       update: {
         ...(scheduleReset ?? {}),
+        ...(!enabled ? { nextRunAt: null, scheduleState: Prisma.DbNull } : {}),
         labelZh: def.labelZh,
         labelEn: def.labelEn ?? null,
         countryCode: def.countryCode,
@@ -72,7 +74,7 @@ async function main() {
         calendarSpec: def.calendar as object,
         releaseTemplate: def.release as object,
         sortOrder: def.sortOrder ?? 0,
-        enabled: true,
+        enabled,
       },
     });
 

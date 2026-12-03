@@ -1,4 +1,5 @@
 import type { ReleasePackageDef } from "../releasePackageTypes";
+import { NBS_CPI_BASE_WEIGHT_CODES, NBS_CPI_BASE_WEIGHT_PACKAGE_ID } from "../nbsCpi/baseWeights";
 import { NBS_CPI_INSTRUMENT_CODES } from "../nbsCpi/catalog";
 import { CAIXIN_PMI_INSTRUMENT_CODE } from "../tradingEconomicsIndicator/caixinPmiCatalog";
 import { CAIXIN_SERVICES_PMI_INSTRUMENT_CODE } from "../tradingEconomicsIndicator/caixinServicesPmiCatalog";
@@ -102,6 +103,19 @@ export const CN_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
     },
     members: { instrumentCodes: NBS_CPI_INSTRUMENT_CODES },
   }),
+  {
+    id: NBS_CPI_BASE_WEIGHT_PACKAGE_ID,
+    labelZh: "中国 CPI 基期轮换权数",
+    labelEn: "China CPI Rebasing Weights",
+    countryCode: "CN",
+    agencyId: "cn-nbs",
+    granularity: "ANNUAL",
+    calendar: { countryCodes: ["CN"], keywords: [] },
+    release: { type: "manual" },
+    enabled: false,
+    sortOrder: 133,
+    members: { instrumentCodes: NBS_CPI_BASE_WEIGHT_CODES },
+  },
   pkg("cn.nbs.retail-sales", "中国社会消费品零售总额", {
     labelEn: "China Retail Sales",
     countryCode: "CN",

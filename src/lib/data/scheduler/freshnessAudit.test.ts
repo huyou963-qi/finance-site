@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SourceAdapterKind } from "@prisma/client";
-import { inspectFreshnessRow, type FreshnessAuditRow } from "./freshnessAudit";
+import { freshnessScope, inspectFreshnessRow, type FreshnessAuditRow } from "./freshnessAudit";
+
+import {
+  NBS_CPI_BASE_WEIGHT_CODES,
+  NBS_CPI_BASE_WEIGHT_SOURCE_ID,
+} from "./nbsCpi/baseWeights";
 
 const now = new Date("2026-10-03T06:00:00Z");
 const base: FreshnessAuditRow = {
@@ -46,6 +51,26 @@ test("archives require explicit lifecycle, disabled subscription and stored hist
   assert.deepEqual(inspectFreshnessRow(archived,now),[]);
   assert.ok(inspectFreshnessRow({...archived,actualLastObsDate:null},now).some(f=>f.code==="no_observations"));
   assert.ok(inspectFreshnessRow({...archived,metadata:{}},now).some(f=>f.code==="disabled"));
+});
+
+test("all official CPI base weights require a stored observation and disabled manual subscription", () => {
+  for (const instrumentCode of NBS_CPI_BASE_WEIGHT_CODES) {
+    const weight = {
+      ...base,
+      instrumentCode,
+      sourceId: NBS_CPI_BASE_WEIGHT_SOURCE_ID,
+      adapterKind: SourceAdapterKind.MANUAL,
+      enabled: false,
+      nextRunAt: null,
+    };
+    assert.equal(freshnessScope(weight).mode, "archive");
+    assert.deepEqual(inspectFreshnessRow(weight, now), []);
+    assert.equal(freshnessScope({ ...weight, actualLastObsDate: null }).mode, "live");
+    assert.equal(freshnessScope({ ...weight, enabled: true }).mode, "live");
+    assert.equal(freshnessScope({ ...weight, nextRunAt: now }).mode, "live");
+    assert.equal(freshnessScope({ ...weight, metadata: {} }).mode, "live");
+    assert.equal(freshnessScope({ ...weight, instrumentCode: "nbs_cn_cpi_headline_yoy" }).mode, "live");
+  }
 });
 
 test("projections are checked against their actual fact store, not exempted unconditionally", () => {

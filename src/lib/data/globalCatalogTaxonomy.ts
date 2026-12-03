@@ -8,6 +8,7 @@ import { BOJ_SERIES } from "./scheduler/boj/catalog";
 import { JP_BOJ_BOP_SERIES } from "./scheduler/bojExternal/catalog";
 import { JP_BOJ_CORE_SERIES } from "./scheduler/bojCore/catalog";
 import { usTradePlacement } from "./scheduler/usTradeDetail/catalog";
+import { NBS_CPI_BASE_WEIGHT_CODES, NBS_CPI_BASE_WEIGHT_SUBGROUP } from "./scheduler/nbsCpi/baseWeights";
 import { MANHEIM_MUVVI_CODE } from "./scheduler/manheimMuvvi/catalog";
 
 /** A leaf (a subgroup's direct indicators) must remain scannable in the picker. */
@@ -21,6 +22,7 @@ const p = (category: UsCatalogTopLevel, subgroup: string): GlobalCatalogPlacemen
 function chinaPlacement(item: UnifiedCatalogItem): GlobalCatalogPlacement | null {
   const code = item.key.startsWith("mds:") ? item.key.slice(4) : "";
   const label = item.label;
+  if (NBS_CPI_BASE_WEIGHT_CODES.includes(code)) return p("通胀与价格", NBS_CPI_BASE_WEIGHT_SUBGROUP);
   if (code.startsWith("nbs_cn_cpi_")) return p("通胀与价格", "CPI");
   if (code.startsWith("nbs_cn_ppi_")) {
     if (/(coal|oil_gas|ferrous_mining|nonferrous_mining|nonmetal_mining|mining_support|other_mining)/.test(code)) return p("通胀与价格", "PPI：采矿业");
