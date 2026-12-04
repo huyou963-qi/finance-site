@@ -26,21 +26,24 @@ export async function syncNfpReleaseCalendar(now: Date) {
   await storeNfpReleaseCalendar(await response.text(), now);
 }
 
-export async function storeNfpReleaseCalendar(html: string, now: Date) {
-  const dates = parseNfpReleaseCalendar(html);
-  // Only adjust calendars still in the future. Never reinterpret a frozen forecast against a past revision.
+export function storeNfpReleaseCalendar(html: string, now: Date) {
+  return storeNfpReleaseDates(parseNfpReleaseCalendar(html), now);
+}
+
+export async function storeNfpReleaseDates(dates: ReadonlyMap<string, Date>, checkedAt: Date) {
+  // Apply newer official evidence without reinterpreting completed releases.
   await prisma.$transaction([...dates].map(([month, releaseAt]) => {
     const targetMonth = new Date(month);
     return prisma.$executeRaw`
       INSERT INTO "mds"."nfp_release_snapshot" AS existing ("target_month", "release_at", "calendar_checked_at")
-      VALUES (${targetMonth}::date, ${releaseAt}, ${now})
+      VALUES (${targetMonth}::date, ${releaseAt}, ${checkedAt})
       ON CONFLICT ("target_month") DO UPDATE
       SET "release_at" = EXCLUDED."release_at", "calendar_checked_at" = EXCLUDED."calendar_checked_at",
           "captured_at" = CASE WHEN existing."captured_at" < EXCLUDED."release_at" THEN existing."captured_at" END,
           "forecast" = CASE WHEN existing."captured_at" < EXCLUDED."release_at" THEN existing."forecast" END
       WHERE existing."calendar_checked_at" < EXCLUDED."calendar_checked_at"
         AND (existing."release_at" = EXCLUDED."release_at"
-          OR (existing."actual" IS NULL AND (existing."release_at" > ${now} OR EXCLUDED."release_at" > ${now}
+          OR (existing."actual" IS NULL AND (existing."release_at" > ${checkedAt} OR EXCLUDED."release_at" > ${checkedAt}
             OR existing."captured_at" IS NULL)))`;
   }));
   return dates.size;

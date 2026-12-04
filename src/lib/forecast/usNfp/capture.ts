@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { nfpVintageAvailability } from "./inputs";
 import { addMonths } from "./model";
 import { getNfpRelease, saveNfpSnapshot, syncNfpActual, syncNfpReleaseCalendar } from "./releases";
 import { computeUsNfpNowcast } from "./service";
@@ -16,7 +17,7 @@ export async function captureScheduledNfpForecast() {
     console.warn("[nfp] official actual sync failed", error);
   }
   const latest = await prisma.macroObservationVintage.findFirst({
-    where: { instrument: { code: "sched_fred_PAYEMS" }, availableAt: { lte: now } },
+    where: { instrument: { code: "sched_fred_PAYEMS" }, ...nfpVintageAvailability(now) },
     orderBy: { obsDate: "desc" }, select: { obsDate: true },
   });
   if (!latest) return;
