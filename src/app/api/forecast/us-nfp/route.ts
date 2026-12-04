@@ -15,7 +15,7 @@ export async function GET() {
     const payload = await getUsNfpNowcast();
     const body = gate.viewer.role === "admin" ? payload : toPublicUsNfpPayload(payload);
     return NextResponse.json(body, {
-      headers: { "Cache-Control": "private, max-age=300" },
+      headers: { "Cache-Control": "private, no-store" },
     });
   } catch (error) {
     const { msg, status } = apiErrorResponse(error);

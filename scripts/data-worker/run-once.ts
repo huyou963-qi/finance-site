@@ -255,6 +255,15 @@ async function main() {
     throw error;
   }
 
+  if ((!sourceId || sourceId === "fred") && !excludeSourceIds.includes("fred")) {
+    try {
+      const { captureScheduledNfpForecast } = await import("../../src/lib/forecast/usNfp/capture");
+      await captureScheduledNfpForecast();
+    } catch (error) {
+      console.warn("[nfp] pre-release snapshot failed", error);
+    }
+  }
+
   if (process.env.DATA_LAG_ALERT_AFTER_WORKER?.trim() === "1") {
     const { runLagAlerts } = await import("../../src/lib/data/scheduler/lagAlerts");
     const lag = await runLagAlerts(prisma);

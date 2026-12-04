@@ -18,7 +18,7 @@ async function UsNfpNowcastSection() {
   return (
     <>
       <UsNfpNowcastView data={toPublicUsNfpPayload(payload)} />
-      {viewer.role === "admin" ? <UsNfpModelDetails model={payload.model} /> : null}
+      {viewer.role === "admin" && payload.release.status === "forecast" ? <UsNfpModelDetails model={payload.model} /> : null}
     </>
   );
 }

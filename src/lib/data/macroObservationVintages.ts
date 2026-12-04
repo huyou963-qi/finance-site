@@ -30,6 +30,11 @@ export const REGIME_VINTAGE_INPUT_CODES = [
 export const FORECAST_FRED_VINTAGE_CODES = [
   "sched_fred_PAYEMS",
   "sched_fred_ADPMNUSNERSA",
+  "sched_fred_ICSA",
+  "sched_fred_CCSA",
+  "sched_fred_USPRIV",
+  "sched_fred_USGOVT",
+  "sched_fred_MANEMP",
   "sched_fred_GDPC1",
   "sched_fred_GDP",
   "sched_fred_INDPRO",

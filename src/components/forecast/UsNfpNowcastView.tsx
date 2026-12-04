@@ -4,6 +4,8 @@
  * 美国非农预测页的公开部分：本月 nowcast、精度曲线、真实时点回测，以及 ADP、SPF 对照。
  * 特征、贡献和估计方法在服务端 `UsNfpModelDetails`，只渲染给管理员。
  */
+import { useRouter } from "next/navigation";
+import { useEffect } from "react";
 import type { AccuracyRow, ErrorStats, UsNfpNowcastPublicPayload } from "@/lib/forecast/usNfp/service";
 import { ADP_DOT, MODEL_LINE, NfpBacktestChart, SPF_LINE, SpfComparisonChart } from "./UsNfpNowcastCharts";
 import { useTr } from "@/i18n/TextProvider";
@@ -76,24 +78,57 @@ function AccuracyTable({ title, row, showAdp }: { title: string; row: AccuracyRo
 
 export function UsNfpNowcastView({ data }: { data: UsNfpNowcastPublicPayload }) {
   const tr = useTr();
+  const router = useRouter();
   const target = monthZh(data.targetMonth, tr);
   const last = data.recent.at(-1);
   const trend6 = data.recent.slice(-6).reduce((s, r) => s + r.latest, 0) / Math.max(1, data.recent.slice(-6).length);
   const t = data.accuracy.test;
   const r = data.accuracy.recent;
   const spf = data.spf;
+  const { release, released } = data;
+  const pending = release.status === "awaiting_actual" || release.status === "released";
+  const live = release.status === "forecast";
+  useEffect(() => {
+    if (!release.releaseAt || pending) {
+      const timer = window.setInterval(() => router.refresh(), pending ? 60_000 : 300_000);
+      return () => window.clearInterval(timer);
+    }
+    const publishAt = Date.parse(release.releaseAt);
+    let timer = 0;
+    function refreshAtRelease() {
+      const remaining = publishAt - Date.now();
+      if (remaining <= 0) router.refresh();
+      else timer = window.setTimeout(refreshAtRelease, Math.min(remaining, 2_147_483_647));
+    }
+    refreshAtRelease();
+    return () => window.clearTimeout(timer);
+  }, [release.releaseAt, pending, router]);
+
+  const formatTime = (iso: string) => new Intl.DateTimeFormat("en-GB", {
+    dateStyle: "medium", timeStyle: "short", timeZone: "America/New_York",
+  }).format(new Date(iso));
+  const label = pending ? tr("{target}发布前预测", { target }) : tr("{target}新增就业（预测）", { target });
+  const band = live || release.snapshot
+    ? tr("80% 区间 {v0} ~ {v1}", { v0: signedK(data.low), v1: signedK(data.high) })
+    : pending ? tr("缺少发布前快照")
+      : release.releaseAt ? tr("可用的历史版本不足，暂无法生成预测") : tr("等待确认 BLS 发布时间");
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 py-6">
       <header className="flex flex-col gap-2 border-b border-fs-border pb-5">
-        <p className="font-mono text-xs uppercase tracking-[0.08em] text-fs-accent-text">{tr("非农新增就业 · 目标月")}{" "}{target} {tr("· 数据截至")} {data.asOf}{tr("（目标月第")} {data.offsetDays + 1}{" "}{tr("天）")}</p>
+        <p className="font-mono text-xs uppercase tracking-[0.08em] text-fs-accent-text">{tr("非农新增就业 · 目标月")}{" "}{target} {tr("· 数据截至")} {release.snapshot?.asOf.slice(0, 10) ?? data.asOf}{tr("（目标月第")} {data.offsetDays + 1}{" "}{tr("天）")}</p>
         <h1 className="text-2xl font-semibold text-balance text-fs-text">{tr("美国非农就业预测")}</h1>
-        <p className="max-w-3xl text-sm leading-relaxed text-fs-secondary">{tr("预测下一次公布的")}{" "}{target}{" "}{tr("非农新增就业首发值。回测按真实时点：每个历史月份只用当时已经公布的数据。新数据入库后自动重算。")}</p>
+        <p role="status" className="max-w-3xl text-sm leading-relaxed text-fs-secondary">
+          {release.status === "awaiting_actual" ? tr("已到发布时间，实际值待同步")
+            : release.status === "released" ? tr("已同步 BLS 首发值")
+              : release.releaseAt ? tr("预计美东 {time} 公布", { time: formatTime(release.releaseAt) })
+                : tr("等待确认 BLS 发布时间")}
+        </p>
       </header>
 
       <section className="flex flex-col gap-3">
         <div className="grid grid-cols-1 gap-px overflow-hidden rounded-md border border-fs-border bg-fs-border sm:grid-cols-2 lg:grid-cols-4">
-          <Kpi lead label={tr("{target}新增就业（预测）", { target })} value={signedK(data.nowcast)} sub={tr("80% 区间 {v0} ~ {v1}", { v0: signedK(data.low), v1: signedK(data.high) })} />
+          <Kpi lead label={label} value={signedK(data.nowcast)} sub={band} />
           <Kpi
             label={tr("{v0}（首发 → 最新）", { v0: monthZh(data.latestNfpMonth, tr) })}
             value={signedK(last?.latest)}
@@ -106,6 +141,15 @@ export function UsNfpNowcastView({ data }: { data: UsNfpNowcastPublicPayload }) 
             sub={tr("第三方统计，仅作对照")}
           />
         </div>
+        {release.consensus ? (
+          <p className="text-sm text-fs-secondary">
+            {tr("市场共识 {v0} 千人", { v0: signedK(release.consensus.value) })}{" "}
+            {release.belowConsensusProbability == null ? null : tr("低于共识的估计概率 {p}%", {
+              p: Math.round(100 * release.belowConsensusProbability),
+            })}{" "}
+            <a href={release.consensus.url} target="_blank" rel="noreferrer" className="text-fs-accent-text hover:underline">{release.consensus.source}</a>
+          </p>
+        ) : null}
         {spf?.current ? (
           <p className="flex flex-wrap items-baseline gap-x-2 text-[13px] text-fs-secondary">
             <span className="inline-block h-0 w-4 border-t-2 border-dashed" style={{ borderColor: SPF_LINE }} />
@@ -164,8 +208,49 @@ export function UsNfpNowcastView({ data }: { data: UsNfpNowcastPublicPayload }) 
           <AccuracyTable title={tr("{v0} 年以来（当前时点，剔除疫情段）", { v0: data.accuracy.testFrom.slice(0, 4) })} row={t} showAdp={false} />
           <AccuracyTable title={tr("{v0} 起（非农公布前一天，含 ADP）", { v0: data.accuracy.recentFrom.slice(0, 7) })} row={r} showAdp />
         </div>
+        {data.coverage.rate != null ? <p className="text-xs text-fs-muted">
+          {tr("80% 区间样本外覆盖率 {p}%（{n} 期）", { p: Math.round(data.coverage.rate * 100), n: data.coverage.n })}
+        </p> : null}
         <p className="max-w-3xl text-xs leading-relaxed text-fs-muted">{tr("ADP 统计私营部门，口径与非农总数不同，只作对照。非农首发本身有抽样误差，罢工、飓风、政府人员变动等一次性因素会使个别月份偏差变大。")}</p>
       </section>
+
+      {released.rows.length ? (
+        <section className="flex flex-col gap-3">
+          <h2 className="text-lg font-semibold text-fs-text">{tr("发布前预测与首发对账")}</h2>
+          <div className="overflow-x-auto rounded-md border border-fs-border">
+            <table className="w-full min-w-[480px] text-left text-sm">
+              <thead className="bg-fs-elevated text-fs-muted">
+                <tr>
+                  {[tr("参考月"), tr("冻结预测"), tr("市场共识"), tr("BLS 首发"), tr("预测误差（千人）")].map((heading) => (
+                    <th key={heading} scope="col" className="px-3 py-2">{heading}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {released.rows.map(({ month, snapshot, actual }) => (
+                  <tr key={month} className="border-t border-fs-border">
+                    <th scope="row" className="px-3 py-2 font-medium">{monthZh(month, tr)}</th>
+                    <td className="px-3 py-2 tabular-nums">{signedK(snapshot?.nowcast)}
+                      {snapshot ? <span className="block text-xs text-fs-muted">{tr("美东 {time}", { time: formatTime(snapshot.asOf) })}</span> : null}
+                    </td>
+                    <td className="px-3 py-2 tabular-nums">{signedK(snapshot?.consensus?.value)}</td>
+                    <td className="px-3 py-2 tabular-nums">{signedK(actual)}</td>
+                    <td className="px-3 py-2 tabular-nums">{signedK(snapshot && actual != null ? snapshot.nowcast - actual : null)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {released.comparison.model.n ? (
+            <p className="text-sm text-fs-secondary">
+              {tr("同一截止时点的 {n} 期 MAE（千人）：模型 {model}，共识 {consensus}，六个月均值 {baseline}", {
+                n: released.comparison.model.n, model: f1(released.comparison.model.mae),
+                consensus: f1(released.comparison.consensus.mae), baseline: f1(released.comparison.baseline.mae),
+              })}
+            </p>
+          ) : null}
+        </section>
+      ) : null}
 
       {spf ? (
         <section className="flex flex-col gap-3">

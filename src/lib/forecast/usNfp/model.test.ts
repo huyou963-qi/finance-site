@@ -87,3 +87,34 @@ test("features are finite and the fitted model recovers the claims effect", () =
   const sum = baseline + Object.values(parts).reduce((a, b) => a + b, 0);
   assert.ok(Math.abs(sum - predict(fit, last.x)) < 1e-6, "贡献分解之和应等于预测值");
 });
+
+test("claims replay ignores later revisions and keeps the original availability date", () => {
+  const fixture = synthetic();
+  const ledger = (observations: NfpModelInputs["icsa"]): RevisionLedger => new Map(observations.map(({ date, value }) => {
+    const published = new Date(Date.parse(date) + 4 * 86_400_000).toISOString().slice(0, 10);
+    return [date, [{ at: published, value }, { at: "2026-12-01", value: value * 2 }]];
+  }));
+  const inputs = { ...fixture, claimVintages: { icsa: ledger(fixture.icsa), ccsa: ledger(fixture.ccsa) } };
+  const cutoff = "2026-08-19";
+  const expected = featuresAsOf({ ...fixture, icsa: [], ccsa: [], claimVintages: {
+    icsa: new Map([...inputs.claimVintages.icsa].map(([date, versions]) => [date, versions.slice(0, 1)])),
+    ccsa: inputs.claimVintages.ccsa,
+  } }, "2026-08-01", cutoff);
+  assert.ok(expected);
+  assert.deepEqual(featuresAsOf(inputs, "2026-08-01", cutoff), expected);
+  assert.ok(Number.isFinite(expected.icLvl));
+});
+
+test("worker-only observations cannot establish a first release", () => {
+  const input = new Map(ledger);
+  input.set("2026-08-01", [{ at: "2026-09-04", value: 1100, initial: false }]);
+  assert.equal(firstRelease(input, "2026-08-01"), null);
+});
+
+test("training respects the forecast cutoff even for an earlier reference month", () => {
+  const rows = buildDataset(synthetic(), asOfPreRelease);
+  const affected = rows.find((row) => row.month === "2026-07-01")!;
+  const cutoff = "2026-09-04";
+  const delayed = rows.map((row) => row === affected ? { ...row, releaseAt: "2026-09-05", y: 9999 } : row);
+  assert.deepEqual(fitBefore(delayed, "2026-08-01", cutoff), fitBefore(rows.filter((row) => row !== affected), "2026-08-01", cutoff));
+});
