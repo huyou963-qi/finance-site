@@ -87,6 +87,16 @@ async function main() {
   let skipped = 0;
   let fail = 0;
   try {
+    // Capture before slow source fetches can carry a worker past the BLS release boundary.
+    if ((!sourceId || sourceId === "fred") && !excludeSourceIds.includes("fred")) {
+      try {
+        const { captureScheduledNfpForecast } = await import("../../src/lib/forecast/usNfp/capture");
+        await captureScheduledNfpForecast();
+      } catch (error) {
+        console.warn("[nfp] pre-release snapshot failed", error);
+      }
+    }
+
     // 到期却因 fetchAcquisition 未确认被丢弃的订阅原本完全静默。seed 脚本
     // 只建订阅、不写 fetchAcquisition，忘跑 data:probe-sources 就会这样无声无息
     // 漏掉（2026-07~09 漏了 410 条，其中 116 条零数据）。这里打进日志，
@@ -253,15 +263,6 @@ async function main() {
     });
     console.error(`[data:worker] ABORT ${new Date().toISOString()} ${message}`);
     throw error;
-  }
-
-  if ((!sourceId || sourceId === "fred") && !excludeSourceIds.includes("fred")) {
-    try {
-      const { captureScheduledNfpForecast } = await import("../../src/lib/forecast/usNfp/capture");
-      await captureScheduledNfpForecast();
-    } catch (error) {
-      console.warn("[nfp] pre-release snapshot failed", error);
-    }
   }
 
   if (process.env.DATA_LAG_ALERT_AFTER_WORKER?.trim() === "1") {

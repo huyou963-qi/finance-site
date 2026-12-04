@@ -65,13 +65,24 @@ const sourceDate = new Intl.DateTimeFormat("en-CA", {
   timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
 });
 
+export function nfpVintageAvailability(now: Date) {
+  const today = new Date(sourceDate.format(now));
+  return {
+    availableAt: { lte: now },
+    OR: [
+      { realtimeStart: null },
+      { realtimeStart: { lt: today } },
+      // A source-date marker alone has no intraday resolution. Actual ingestion proves visibility.
+      { realtimeStart: today, createdAt: { lte: now } },
+    ],
+  };
+}
+
 /** A captured version proves availability, but only a source vintage can establish a first release. */
 export async function loadNfpVintage(code: string, now: Date) {
   const rows = await prisma.macroObservationVintage.findMany({
     where: {
-      instrument: { code: `sched_fred_${code}` }, availableAt: { lte: now },
-      // ALFRED establishes a calendar date, not an intraday publication time.
-      OR: [{ realtimeStart: null }, { realtimeStart: { lt: new Date(sourceDate.format(now)) } }],
+      instrument: { code: `sched_fred_${code}` }, ...nfpVintageAvailability(now),
     },
     orderBy: [{ obsDate: "asc" }, { availableAt: "asc" }],
     select: { id: true, obsDate: true, availableAt: true, realtimeStart: true, value: true, isInitialRelease: true },

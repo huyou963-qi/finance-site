@@ -7,6 +7,7 @@
 import { loadEnvConfig } from "@next/env";
 loadEnvConfig(process.cwd());
 
+import { initializeNfpReleaseCalendar } from "../../src/lib/forecast/usNfp/initializeReleaseCalendar";
 import { prisma } from "../../src/lib/prisma";
 import { syncForecastMacroVintages } from "../../src/lib/data/macroObservationVintages";
 
@@ -25,6 +26,7 @@ async function main() {
   }
   if (result.series.length === 0) console.warn("  ⚠ 未找到 FRED 仪器（先跑 data:seed-labor 等指标 seed）");
   console.log(`[seed-forecast-vintages] inserted total=${result.insertedVintages}`);
+  await initializeNfpReleaseCalendar();
 }
 
 main()
