@@ -33,17 +33,18 @@ export function storeNfpReleaseCalendar(html: string, now: Date) {
 export async function storeNfpReleaseDates(dates: ReadonlyMap<string, Date>, checkedAt: Date) {
   // Apply newer official evidence without reinterpreting completed releases.
   await prisma.$transaction([...dates].map(([month, releaseAt]) => {
-    const targetMonth = new Date(month);
+    const releaseTimestamp = releaseAt.toISOString();
+    const checkedTimestamp = checkedAt.toISOString();
     return prisma.$executeRaw`
       INSERT INTO "mds"."nfp_release_snapshot" AS existing ("target_month", "release_at", "calendar_checked_at")
-      VALUES (${targetMonth}::date, ${releaseAt}, ${checkedAt})
+      VALUES (${month}::date, ${releaseTimestamp}::timestamp, ${checkedTimestamp}::timestamp)
       ON CONFLICT ("target_month") DO UPDATE
       SET "release_at" = EXCLUDED."release_at", "calendar_checked_at" = EXCLUDED."calendar_checked_at",
           "captured_at" = CASE WHEN existing."captured_at" < EXCLUDED."release_at" THEN existing."captured_at" END,
           "forecast" = CASE WHEN existing."captured_at" < EXCLUDED."release_at" THEN existing."forecast" END
       WHERE existing."calendar_checked_at" < EXCLUDED."calendar_checked_at"
         AND (existing."release_at" = EXCLUDED."release_at"
-          OR (existing."actual" IS NULL AND (existing."release_at" > ${checkedAt} OR EXCLUDED."release_at" > ${checkedAt}
+          OR (existing."actual" IS NULL AND (existing."release_at" > ${checkedTimestamp}::timestamp OR EXCLUDED."release_at" > ${checkedTimestamp}::timestamp
             OR existing."captured_at" IS NULL)))`;
   }));
   return dates.size;
@@ -66,11 +67,13 @@ export async function saveNfpSnapshot(month: string, releaseAt: Date, capturedAt
   const inputAt = Date.parse(forecast.asOf);
   if (!Number.isFinite(inputAt) || inputAt > +capturedAt || +capturedAt >= +releaseAt
       || ![forecast.nowcast, forecast.low, forecast.high].every(Number.isFinite)) return;
+  // Explicit UTC text keeps timestamp-without-time-zone columns independent of the PostgreSQL session zone.
+  const captureTimestamp = capturedAt.toISOString();
   await prisma.$executeRaw`
     UPDATE "mds"."nfp_release_snapshot"
-    SET "captured_at" = ${capturedAt}, "forecast" = ${JSON.stringify(forecast)}::jsonb
-    WHERE "target_month" = ${new Date(month)}::date AND "release_at" = ${releaseAt}
-      AND ${capturedAt} < "release_at"
+    SET "captured_at" = ${captureTimestamp}::timestamp, "forecast" = ${JSON.stringify(forecast)}::jsonb
+    WHERE "target_month" = ${month}::date AND "release_at" = ${releaseAt.toISOString()}::timestamp
+      AND ${captureTimestamp}::timestamp < "release_at"
       AND ("forecast" IS NULL OR ("forecast"->>'asOf') < ${forecast.asOf})`;
 }
 
