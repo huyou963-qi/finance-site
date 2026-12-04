@@ -1,6 +1,8 @@
+import { rollingCoverage } from "./evaluation";
+import { getNfpRelease, loadNfpConsensus, publicNfpSnapshot, releasedNfpForecasts, type NfpSnapshot } from "./releases";
 /**
  * 美国非农 nowcast 服务：装载版本账本与周度申领 → 按「今天在目标月的第几天」同口径回测 →
- * 当前 nowcast、80% 区间、精度曲线、ADP 与 SPF 第三方对照。模型输出不入库，进程内缓存 30 分钟。
+ * 当前 nowcast、80% 区间、精度曲线、ADP 与 SPF 第三方对照。发布状态与冻结快照使用官方日历。
  *
  * 载荷分两层：公开部分（预测值、区间、回测精度、第三方对照）给可访问该页的用户；`model`
  * （特征、贡献、截距、输入时效）属于核心算法，只给管理员。页面与 API 对非管理员调用
@@ -26,9 +28,14 @@ import {
   isCovid,
   minIso,
   predict,
+  refWeekEnd,
+  pastChangesAsOf,
   runBacktest,
   toDay,
   valueAsOf,
+  verifiedNfpRelease,
+  versionAsOf,
+  type RevisionLedger,
   type AsOfRule,
   type BacktestPoint,
   type ErrorStats,
@@ -46,7 +53,6 @@ const CHART_FROM = "2010-01-01";
 const TEST_FROM = "2016-01-01";
 /** ADP 的 ALFRED 首发版本自 2022-08 方法重建后才有；更早只有修订后历史，不作真实时点对照 */
 const ADP_REALTIME_FROM = "2022-09-01";
-const CACHE_TTL_MS = 30 * 60_000;
 const CURVE_TTL_MS = 6 * 3_600_000;
 
 export const FEATURE_LABELS: Record<SignalKey, { label: string; unit: string }> = {
@@ -74,9 +80,18 @@ export type UsNfpNowcastPublicPayload = {
   asOf: string;
   /** 今天距目标月月初的天数（历史回测按同一偏移取数） */
   offsetDays: number;
-  nowcast: number;
-  low: number;
-  high: number;
+  nowcast: number | null;
+  low: number | null;
+  high: number | null;
+  release: {
+    status: "forecast" | "awaiting_actual" | "released" | "schedule_unavailable" | "model_unavailable";
+    releaseAt: string | null;
+    snapshot: NfpSnapshot | null;
+    consensus: NfpSnapshot["consensus"];
+    belowConsensusProbability: number | null;
+  };
+  coverage: ReturnType<typeof rollingCoverage>;
+  released: Awaited<ReturnType<typeof releasedNfpForecasts>>;
   recent: Array<{ month: string; first: number; latest: number }>;
   curve: Array<{ key: string; label: string; mae: number; rmse: number; bandHalfWidth: number; current: boolean }>;
   accuracy: { test: AccuracyRow; recent: AccuracyRow; testFrom: string; recentFrom: string };
@@ -95,6 +110,10 @@ export type UsNfpModelDetails = {
   /** 仅作背景展示的申领变化（不进回归） */
   context: Array<{ key: SignalKey; label: string; unit: string; value: number }>;
   baseline: number;
+  mean6: number;
+  coefficients: Record<FeatureKey, number> | null;
+  inputVersions: Record<"payrolls" | "initialClaims" | "continuingClaims", string[]>;
+  trainingSampleSize: number;
   freshness: NfpFreshness[];
 };
 
@@ -106,25 +125,14 @@ export function toPublicUsNfpPayload(payload: UsNfpNowcastPayload): UsNfpNowcast
   return rest;
 }
 
-const payloadCache = createBoundedCache<UsNfpNowcastPayload>({
-  name: "forecast:us-nfp:payload",
-  maxEntries: 1,
-  ttlMs: CACHE_TTL_MS,
-});
 const curveCache = createBoundedCache<BacktestPoint[]>({
   name: "forecast:us-nfp:curve",
   maxEntries: 24,
   ttlMs: CURVE_TTL_MS,
 });
 
-export async function getUsNfpNowcast(opts?: { force?: boolean }): Promise<UsNfpNowcastPayload> {
-  if (!opts?.force) {
-    const hit = payloadCache.get("latest");
-    if (hit) return hit;
-  }
-  const payload = await computeUsNfpNowcast();
-  payloadCache.set("latest", payload);
-  return payload;
+export async function getUsNfpNowcast(): Promise<UsNfpNowcastPayload> {
+  return computeUsNfpNowcast();
 }
 
 function backtestFor(loaded: LoadedNfpInputs, key: string, rule: AsOfRule, reuse: boolean): BacktestPoint[] {
@@ -155,7 +163,7 @@ function accuracyRow(points: BacktestPoint[], loaded: LoadedNfpInputs, withAdp: 
     nfp1: errorStats(points.map((p) => p.nfp1), y),
   };
   if (withAdp) {
-    const withA = points.filter((p) => adpFirstChange(loaded, p.month) != null);
+    const withA = points.filter((p) => (firstRelease(loaded.adp, p.month)?.at ?? "9999") <= p.asOf && adpFirstChange(loaded, p.month) != null);
     if (withA.length) {
       row.adp = errorStats(withA.map((p) => adpFirstChange(loaded, p.month)!), withA.map((p) => p.y));
     }
@@ -225,26 +233,40 @@ function spfComparison(
   };
 }
 
+function visibleVersionIds(ledger: RevisionLedger | undefined, start: string, end: string, cutoff: string) {
+  if (!ledger) return [];
+  return [...ledger.keys()].flatMap((period) => {
+    if (period < start || period > end) return [];
+    const id = versionAsOf(ledger, period, cutoff)?.id;
+    return id ? [id] : [];
+  });
+}
+
 export async function computeUsNfpNowcast(now = new Date(), opts: { dbOnly?: boolean } = {}): Promise<UsNfpNowcastPayload> {
-  const [loaded, spf] = await Promise.all([loadUsNfpNowcastInputs(opts), opts.dbOnly ? null : loadSpfEmp()]);
+  const [loaded, spf] = await Promise.all([loadUsNfpNowcastInputs(now), opts.dbOnly ? null : loadSpfEmp()]);
   const target = loaded.targetMonth;
-  const today = now.toISOString().slice(0, 10);
+  const cutoff = now.toISOString();
+  const today = cutoff.slice(0, 10);
+  const [schedule, released] = await Promise.all([getNfpRelease(target), releasedNfpForecasts(loaded.payems, now)]);
+  const releaseAt = schedule?.releaseAt ?? null;
+  const pending = releaseAt != null && +now >= +releaseAt;
+  const snapshot = pending ? publicNfpSnapshot(schedule?.forecast) : null;
+  const consensus = pending ? snapshot?.consensus ?? null : releaseAt ? await loadNfpConsensus(target, releaseAt, now) : null;
   const offsetDays = Math.max(0, Math.round((toDay(today) - toDay(target)) / 86_400_000));
   const liveRule: AsOfRule = (t, rel) => minIso(addDays(t, offsetDays), addDays(rel, -1));
 
-  const x = featuresAsOf(loaded, target, today);
-  if (!x || !SIGNALS.every((k) => Number.isFinite(x[k]))) {
-    throw new Error(`目标月 ${target} 的特征不完整（检查非农版本与初请/续请是否已入库）`);
-  }
+  const x = featuresAsOf(loaded, target, cutoff);
   const rows = buildDataset(loaded, liveRule).filter((r) => r.month <= loaded.latestNfpMonth);
-  const fit = fitBefore(rows, target);
-  if (!fit) throw new Error("训练样本不足，无法估计非农模型");
-  const nowcast = predict(fit, x);
-  const { baseline, parts } = contributions(fit, x);
+  const fit = x && FEATURES.every((k) => Number.isFinite(x[k])) ? fitBefore(rows, target, today) : null;
+  const nowcast = fit && x ? predict(fit, x) : NaN;
+  const lastSix = pastChangesAsOf(loaded.payems, target, cutoff, 6);
+  const details = fit && x ? contributions(fit, x) : null;
 
   const points = runBacktest(rows, BACKTEST_FROM);
   const test = points.filter(inTest);
   const band = errorBand(test);
+  const coverage = rollingCoverage(points, TEST_FROM);
+  const available = releaseAt != null && [nowcast, band.lower, band.upper].every(Number.isFinite);
 
   const curve: UsNfpNowcastPayload["curve"] = CURVE.map((c) => {
     const pts = backtestFor(loaded, c.key, c.rule, true).filter(inTest);
@@ -266,7 +288,7 @@ export async function computeUsNfpNowcast(now = new Date(), opts: { dbOnly?: boo
   for (let m = loaded.latestNfpMonth, i = 0; i < 6; i++, m = addMonths(m, -1)) recentMonths.unshift(m);
   const recent = recentMonths.map((m) => ({
     month: m,
-    first: firstRelease(loaded.payems, m)?.change ?? NaN,
+    first: verifiedNfpRelease(loaded, m)?.change ?? NaN,
     latest: valueAsOf(loaded.payems, m, today) - valueAsOf(loaded.payems, addMonths(m, -1), today),
   }));
 
@@ -276,14 +298,27 @@ export async function computeUsNfpNowcast(now = new Date(), opts: { dbOnly?: boo
   const adpLatestChange = adpLatestMonth ? adpFirstChange(loaded, adpLatestMonth) : null;
 
   return {
-    generatedAt: new Date().toISOString(),
+    generatedAt: (snapshot ? schedule?.capturedAt : null)?.toISOString() ?? new Date().toISOString(),
     targetMonth: target,
     latestNfpMonth: loaded.latestNfpMonth,
     asOf: today,
     offsetDays,
-    nowcast,
-    low: nowcast + band.lower,
-    high: nowcast + band.upper,
+    nowcast: pending ? snapshot?.nowcast ?? null : available ? nowcast : null,
+    low: pending ? snapshot?.low ?? null : available ? nowcast + band.lower : null,
+    high: pending ? snapshot?.high ?? null : available ? nowcast + band.upper : null,
+    release: {
+      status: pending ? (released.rows.some((row) => row.month === target && row.actual != null) ? "released" : "awaiting_actual")
+        : !releaseAt ? "schedule_unavailable" : available ? "forecast" : "model_unavailable",
+      releaseAt: releaseAt?.toISOString() ?? null,
+      snapshot,
+      consensus,
+      belowConsensusProbability: pending ? snapshot?.belowConsensusProbability ?? null
+        : available && consensus && test.length >= 12
+          ? test.filter((point) => nowcast + point.y - point.forecast < consensus.value).length / test.length
+          : null,
+    },
+    coverage,
+    released,
     recent,
     curve,
     accuracy: {
@@ -305,22 +340,30 @@ export async function computeUsNfpNowcast(now = new Date(), opts: { dbOnly?: boo
     })),
     adpLatest:
       adpLatestMonth && adpLatestChange != null ? { month: adpLatestMonth, change: adpLatestChange } : null,
-    spf: spf ? spfComparison(loaded, spf, d14, nowcast, today) : null,
+    spf: spf && !pending && available ? spfComparison(loaded, spf, d14, nowcast, today) : null,
     model: {
       features: FEATURES.map((k) => ({
         key: k,
         label: FEATURE_LABELS[k].label,
         unit: FEATURE_LABELS[k].unit,
-        value: x[k],
-        contribution: parts[k],
+        value: x?.[k] ?? NaN,
+        contribution: details?.parts[k] ?? NaN,
       })),
       context: SIGNALS.filter((s) => !(FEATURES as readonly string[]).includes(s)).map((s) => ({
         key: s,
         label: FEATURE_LABELS[s].label,
         unit: FEATURE_LABELS[s].unit,
-        value: x[s],
+        value: x?.[s] ?? NaN,
       })),
-      baseline,
+      baseline: details?.baseline ?? NaN,
+      mean6: lastSix.reduce((sum, value) => sum + value, 0) / lastSix.length,
+      coefficients: fit?.coef ?? null,
+      trainingSampleSize: fit?.n ?? 0,
+      inputVersions: {
+        payrolls: visibleVersionIds(loaded.payems, addMonths(target, -15), addMonths(target, -1), cutoff),
+        initialClaims: visibleVersionIds(loaded.claimVintages?.icsa, addDays(refWeekEnd(target), -420), refWeekEnd(target), cutoff),
+        continuingClaims: visibleVersionIds(loaded.claimVintages?.ccsa, addDays(refWeekEnd(target), -420), refWeekEnd(target), cutoff),
+      },
       freshness: loaded.freshness,
     },
   };

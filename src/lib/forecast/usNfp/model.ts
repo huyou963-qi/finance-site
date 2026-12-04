@@ -13,7 +13,7 @@
  */
 import { quantile, solveOls } from "../usCpi/model";
 
-export type Revision = { at: string; value: number };
+export type Revision = { at: string; value: number; initial?: boolean; timestamp?: string; id?: string };
 /** 月份（YYYY-MM-01）→ 按生效日期升序的历次版本 */
 export type RevisionLedger = Map<string, Revision[]>;
 export type WeeklyObs = Array<{ date: string; value: number }>;
@@ -22,6 +22,8 @@ export type NfpModelInputs = {
   payems: RevisionLedger;
   icsa: WeeklyObs;
   ccsa: WeeklyObs;
+  claimVintages?: { icsa: RevisionLedger; ccsa: RevisionLedger };
+  officialReleases?: Map<string, { at: string; change: number }>;
 };
 
 /** 计算的全部信号 */
@@ -61,25 +63,28 @@ export function refWeekEnd(month: string): string {
 
 // ─────────────────────────────────────────────────────────────── 版本查询 ──
 
+export function versionAsOf(ledger: RevisionLedger, period: string, asOf: string): Revision | undefined {
+  return ledger.get(period)?.findLast((r) => (asOf.length > 10 ? r.timestamp ?? r.at : r.at) <= asOf);
+}
+
 /** as-of 日（含）能看到的某月非农水平；无则 NaN */
-export function valueAsOf(ledger: RevisionLedger, month: string, asOf: string): number {
-  const revs = ledger.get(month);
-  if (!revs) return NaN;
-  let v = NaN;
-  for (const r of revs) {
-    if (r.at <= asOf) v = r.value;
-    else break;
-  }
-  return v;
+export function valueAsOf(ledger: RevisionLedger, period: string, asOf: string): number {
+  return versionAsOf(ledger, period, asOf)?.value ?? NaN;
 }
 
 /** 目标月首次公布日（最早版本日）与首发变化（同一版本的水平差） */
 export function firstRelease(ledger: RevisionLedger, month: string): { at: string; change: number } | null {
   const revs = ledger.get(month);
   if (!revs?.length) return null;
-  const at = revs[0]!.at;
-  const change = valueAsOf(ledger, month, at) - valueAsOf(ledger, addMonths(month, -1), at);
+  const initial = revs.find((revision) => revision.initial !== false);
+  if (!initial) return null;
+  const { at, timestamp } = initial;
+  const change = initial.value - valueAsOf(ledger, addMonths(month, -1), timestamp ?? at);
   return Number.isFinite(change) ? { at, change } : null;
+}
+
+export function verifiedNfpRelease(inputs: NfpModelInputs, month: string) {
+  return inputs.officialReleases?.get(month) ?? firstRelease(inputs.payems, month);
 }
 
 /** as-of 日能看到的、目标月之前各月的变化（按月份升序） */
@@ -123,18 +128,33 @@ function visible(obs: WeeklyObs, until: string): WeeklyObs {
   return obs.filter((o) => o.date <= until);
 }
 
+function weeklyAsOf(ledger: RevisionLedger, asOf: string, target: string): WeeklyObs {
+  const end = refWeekEnd(target);
+  const start = addDays(end, -420);
+  const result: WeeklyObs = [];
+  for (let date = end; date >= start; date = addDays(date, -7)) {
+    const value = valueAsOf(ledger, date, asOf);
+    if (Number.isFinite(value)) result.push({ date, value });
+  }
+  return result.reverse();
+}
+
 /** 目标月 target、as-of 日 asOf 的特征；历史不足返回 null */
 export function featuresAsOf(inputs: NfpModelInputs, target: string, asOf: string): SignalRow | null {
   const past = pastChangesAsOf(inputs.payems, target, asOf, 12);
   if (past.length < 12) return null;
   // 初请周四公布上周六结束的一周；续请再晚一周
-  const ic = visible(inputs.icsa, addDays(asOf, -5));
-  const cc = visible(inputs.ccsa, addDays(asOf, -12));
-  if (!ic.length || !cc.length) return null;
+  const ic = inputs.claimVintages
+    ? weeklyAsOf(inputs.claimVintages.icsa, asOf, target)
+    : visible(inputs.icsa, addDays(asOf, -5));
+  const cc = inputs.claimVintages
+    ? weeklyAsOf(inputs.claimVintages.ccsa, asOf, target)
+    : visible(inputs.ccsa, addDays(asOf, -12));
+  if (!ic.length) return null;
   const rw = refWeekEnd(target);
   const rwPrev = refWeekEnd(addMonths(target, -1));
   const icEnd = minIso(rw, ic[ic.length - 1]!.date);
-  const ccEnd = minIso(rw, cc[cc.length - 1]!.date);
+  const ccEnd = minIso(rw, cc.at(-1)?.date ?? rw);
   const icNow = avgWindow(ic, icEnd, 28, 3);
   return {
     nfp12: past.reduce((a, b) => a + b, 0) / past.length,
@@ -149,7 +169,7 @@ export function featuresAsOf(inputs: NfpModelInputs, target: string, asOf: strin
 /** as-of 规则：给定目标月与其首发日，返回该时点（首发前一天封顶） */
 export type AsOfRule = (target: string, releaseAt: string) => string;
 export const asOfOffset = (days: number): AsOfRule => (t, rel) => minIso(addDays(t, days), addDays(rel, -1));
-export const asOfMonthEnd: AsOfRule = (t, rel) => minIso(addMonths(t, 1), addDays(rel, -1));
+export const asOfMonthEnd: AsOfRule = (t, rel) => minIso(addDays(addMonths(t, 1), -1), addDays(rel, -1));
 export const asOfPreRelease: AsOfRule = (_t, rel) => addDays(rel, -1);
 
 export type DatasetRow = {
@@ -170,11 +190,11 @@ export function monthsWithRelease(ledger: RevisionLedger, from = DATASET_FROM): 
 export function buildDataset(inputs: NfpModelInputs, rule: AsOfRule, months?: string[]): DatasetRow[] {
   const rows: DatasetRow[] = [];
   for (const month of months ?? monthsWithRelease(inputs.payems)) {
-    const fr = firstRelease(inputs.payems, month);
+    const fr = verifiedNfpRelease(inputs, month);
     if (!fr) continue;
     const asOf = rule(month, fr.at);
     const x = featuresAsOf(inputs, month, asOf);
-    if (!x || !SIGNALS.every((k) => Number.isFinite(x[k]))) continue;
+    if (!x || !FEATURES.every((k) => Number.isFinite(x[k]))) continue;
     const past6 = pastChangesAsOf(inputs.payems, month, asOf, 6);
     rows.push({
       month,
@@ -201,8 +221,8 @@ export type Fit = {
 };
 
 /** 用 before 之前（不含）的样本滚动估计；训练集剔除疫情段 */
-export function fitBefore(rows: readonly DatasetRow[], before: string): Fit | null {
-  const train = rows.filter((r) => r.month < before && !isCovid(r.month)).slice(-WINDOW);
+export function fitBefore(rows: readonly DatasetRow[], before: string, cutoff?: string): Fit | null {
+  const train = rows.filter((r) => r.month < before && (!cutoff || r.releaseAt <= cutoff) && !isCovid(r.month)).slice(-WINDOW);
   if (train.length < MIN_TRAIN) return null;
   const X = train.map((r) => [1, ...FEATURES.map((k) => r.x[k])]);
   const beta = solveOls(X, train.map((r) => r.y));
@@ -238,7 +258,7 @@ export function runBacktest(rows: readonly DatasetRow[], from: string): Backtest
   const out: BacktestPoint[] = [];
   for (const r of rows) {
     if (r.month < from) continue;
-    const fit = fitBefore(rows, r.month);
+    const fit = fitBefore(rows, r.month, r.asOf);
     if (!fit) continue;
     out.push({ ...r, forecast: predict(fit, r.x) });
   }

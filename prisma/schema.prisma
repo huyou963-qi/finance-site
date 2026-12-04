@@ -2257,3 +2257,29 @@ model IssuerFinancialRefresh {
   @@map("issuer_financial_refresh")
   @@schema("mds")
 }
+
+/// BLS Employment Situation schedule and the most recent verified pre-release forecast.
+model NfpReleaseSnapshot {
+  targetMonth       DateTime  @id @map("target_month") @db.Date
+  releaseAt         DateTime  @map("release_at")
+  calendarCheckedAt DateTime  @map("calendar_checked_at")
+  capturedAt        DateTime? @map("captured_at")
+  forecast          Json?
+  actual            Float?
+
+  @@map("nfp_release_snapshot")
+  @@schema("mds")
+}
+
+/// Timestamped, licensed consensus observations (thousands of jobs).
+model NfpConsensusObservation {
+  targetMonth DateTime @map("target_month") @db.Date
+  observedAt  DateTime @map("observed_at")
+  value       Float
+  source      String
+  url         String
+
+  @@id([targetMonth, observedAt, source])
+  @@map("nfp_consensus_observation")
+  @@schema("mds")
+}

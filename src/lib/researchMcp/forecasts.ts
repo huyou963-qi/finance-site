@@ -29,9 +29,9 @@ async function computeSummary(key: Forecast) {
       headline: read(headline), core: read(core), hasFallback, unit: "percent", websiteUrl };
   }
   if (key === "us-nfp") {
-    const { generatedAt, targetMonth, latestNfpMonth, asOf, nowcast, low, high } =
+    const { generatedAt, targetMonth, latestNfpMonth, asOf, nowcast, low, high, release } =
       toPublicUsNfpPayload(await computeUsNfpNowcast(now, dbOnly));
-    return { forecast: key, generatedAt, targetMonth, latestNfpMonth, asOf, nowcast, low, high, unit: "thousand_jobs", websiteUrl };
+    return { forecast: key, generatedAt, targetMonth, latestNfpMonth, asOf, nowcast, low, high, release, unit: "thousand_jobs", websiteUrl };
   }
   const { generatedAt, targetQuarter, latestQuarter, asOf, nowcast, low, high } =
     toPublicUsGdpPayload(await computeUsGdpNowcast(now, dbOnly));
@@ -47,6 +47,14 @@ const cache = createBoundedCache<ForecastSummaryResult | null>({
 const inFlight = new Map<Forecast, ReturnType<typeof computeSummary>>();
 
 export async function getForecastSummary(key: Forecast) {
+  if (key === "us-nfp") {
+    try {
+      return await computeSummary(key);
+    } catch (error) {
+      forecastLog.error("forecast unavailable", { forecast: key, error });
+      throw new MarketError("FORECAST_UNAVAILABLE", "站内数据暂时无法生成预测摘要");
+    }
+  }
   const hit = cache.get(key);
   if (hit !== undefined) {
     if (hit) return hit;
