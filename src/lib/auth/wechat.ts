@@ -1,3 +1,4 @@
+import { researchReturnPath } from "@/lib/auth/researchReturn";
 import crypto from "node:crypto";
 import type { NextRequest } from "next/server";
 import type { WechatIdentity } from "@/lib/auth";
@@ -37,9 +38,10 @@ export function wechatCallbackUrl(): string {
 }
 
 /** 生成一次性 state，并返回写入浏览器的 Set-Cookie（回调时比对，防 CSRF / 登录劫持） */
-export function issueOAuthState(mode: WechatOAuthMode): { state: string; cookie: string } {
+export function issueOAuthState(mode: WechatOAuthMode, next?: string | null): { state: string; cookie: string } {
   const state = crypto.randomBytes(16).toString("hex");
-  const cookie = `${STATE_COOKIE}=${mode}.${state}; Path=/api/auth/wechat; HttpOnly; SameSite=Lax; Max-Age=${STATE_TTL_SECONDS}`;
+  const route = next ? `.${Buffer.from(next).toString("base64url")}` : "";
+  const cookie = `${STATE_COOKIE}=${mode}.${state}${route}; Path=/api/auth/wechat; HttpOnly; SameSite=Lax; Max-Age=${STATE_TTL_SECONDS}`;
   return { state, cookie };
 }
 
@@ -48,12 +50,15 @@ export function clearOAuthStateCookie(): string {
 }
 
 /** 校验回调 state 与 cookie 一致；返回发起时的模式，不一致返回 null */
-export function consumeOAuthState(req: NextRequest, stateRaw: string | null): WechatOAuthMode | null {
+export function consumeOAuthState(req: NextRequest, stateRaw: string | null): { mode: WechatOAuthMode; next: string | null } | null {
   const cookie = req.cookies.get(STATE_COOKIE)?.value ?? "";
-  const m = /^(login|bind)\.([a-f0-9]{32})$/.exec(cookie);
+  const m = /^(login|bind)\.([a-f0-9]{32})(?:\.([A-Za-z0-9_-]{1,1400}))?$/.exec(cookie);
   if (!m || !stateRaw || !/^[a-f0-9]{32}$/.test(stateRaw)) return null;
   const ok = crypto.timingSafeEqual(Buffer.from(m[2], "hex"), Buffer.from(stateRaw, "hex"));
-  return ok ? (m[1] as WechatOAuthMode) : null;
+  if (!ok) return null;
+  const mode = m[1] as WechatOAuthMode;
+  const next = mode === "login" && m[3] ? researchReturnPath(Buffer.from(m[3], "base64url").toString("utf8")) : null;
+  return { mode, next };
 }
 
 export function buildQrConnectUrl(appId: string, state: string): string {

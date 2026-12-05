@@ -386,7 +386,7 @@
     },
     "features": {
       "visitor": {
-        "0": "7 free days from first visit (then prompted to sign up)",
+        "0": "Weekly and article summaries, plus full research samples",
         "1": "Home page and overview",
         "2": "Read-only access to some macro templates",
         "3": "Basic US stock price charts",
@@ -396,11 +396,11 @@
         "0": "7-day Pro trial on signup",
         "1": "Save bookmarks and macro chart settings",
         "2": "Limited stock screener (can't save strategies)",
-        "3": "AI weekly report titles and summaries",
+        "3": "Save public research charts as bookmarks",
         "4": "After trial, Pro features prompt an upgrade"
       },
       "pro": {
-        "0": "Full AI weekly reports",
+        "0": "All AI weekly reports and research articles in full",
         "1": "In-depth market event timeline",
         "2": "Save screener strategies",
         "3": "Strategy backtests and robustness analysis (included in the monthly member allowance)",
@@ -408,6 +408,29 @@
         "5": "Data export (as features roll out)"
       }
     }
+  },
+  "researchPreview": {
+    "seeLatest": "See the latest weekly report",
+    "weekly": "AI Weekly",
+    "noReports": "No weekly reports have been published yet.",
+    "sample": "Full sample report",
+    "weeklyMoves": "Indicator changes this week (%)",
+    "readSample": "Read the full sample",
+    "readPreview": "Read the summary",
+    "weeklyArchive": "Weekly archive",
+    "articleArchive": "Back to research articles",
+    "articleImage": "Research illustration",
+    "weeklyFull": "Continue to the full report",
+    "weeklyBenefits": "See cross-asset analysis, changes in risk and what to watch next week.",
+    "articleFull": "Continue to the full analysis",
+    "articleBenefits": "See the full analysis, data definitions and sources.",
+    "startTrial": "Try Pro and read the full analysis",
+    "signIn": "Sign in",
+    "upgrade": "See Pro plans",
+    "openOilChart": "Explore the oil comparison chart and change the date range",
+    "saveChart": "Save this chart",
+    "chartSaved": "Saved to your bookmarks.",
+    "chartSaveError": "Could not save the chart. Try again."
   },
   "payment": {
     "status": {
@@ -441,7 +464,7 @@
     "headline2": "on one screen.",
     "markets": "Markets",
     "enterMacro": "Explore macro",
-    "weekly": "AI Weekly",
+    "weekly": "Read this week’s market outlook",
     "statSeries": "Macro series",
     "statMarkets": "Global markets",
     "statWeekly": "Weekly",

@@ -3,6 +3,7 @@ import { requestSignupChannel } from "@/i18n/requestChannel";
 import { localizeServerMessage, requestLocale } from "@/i18n/serverMessages";
 import { registrationPhoneRequired } from "@/lib/auth/phonePolicy";
 import { requestRegistrationVerification } from "@/lib/auth";
+import { researchReturnPath } from "@/lib/auth/researchReturn";
 import { buildVerifyUrl, sendRegisterVerifyEmail } from "@/lib/mail";
 import { allowRateLimit } from "@/lib/errorReports/rateLimit";
 import { extractClientIp } from "@/lib/http/securityPolicy";
@@ -27,6 +28,7 @@ export async function POST(req: NextRequest) {
       password?: string;
       email?: string;
       phone?: string;
+      next?: unknown;
     };
     const pending = await requestRegistrationVerification(
       body.username ?? "",
@@ -37,7 +39,7 @@ export async function POST(req: NextRequest) {
       { phoneRequired: registrationPhoneRequired(await requestSignupChannel(req)) },
     );
     const locale = requestLocale(req);
-    const verifyUrl = buildVerifyUrl(pending.token, locale);
+    const verifyUrl = buildVerifyUrl(pending.token, locale, researchReturnPath(body.next));
     const result = await sendRegisterVerifyEmail(pending.email, verifyUrl, locale);
     return NextResponse.json({
       ok: true,

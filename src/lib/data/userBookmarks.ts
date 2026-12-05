@@ -113,3 +113,19 @@ export async function saveBookmarkStateForUser(
   });
   return state;
 }
+
+/** Append an individual bookmark without replacing concurrently saved bookmarks. */
+export async function addBookmarkForUser(userId: string, link: BookmarkLink): Promise<void> {
+  await prisma.$transaction(async tx => {
+    const row = await tx.userBookmarkState.findUnique({ where: { userId } });
+    const state = sanitizeBookmarkState(row?.state) ?? emptyBookmarkState();
+    if (state.links.some(existing => existing.url === link.url)) return;
+    state.links.push({ ...link, sortOrder: Math.max(-1, ...state.links.map(existing => existing.sortOrder)) + 1 });
+    const json = state as unknown as Prisma.InputJsonValue;
+    await tx.userBookmarkState.upsert({
+      where: { userId },
+      create: { userId, state: json },
+      update: { state: json },
+    });
+  }, { isolationLevel: "Serializable" });
+}

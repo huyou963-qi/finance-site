@@ -1,3 +1,4 @@
+import { researchReturnPath } from "@/lib/auth/researchReturn";
 import { NextRequest, NextResponse } from "next/server";
 import { localizeServerMessage, requestLocale } from "@/i18n/serverMessages";
 import { getUserByRequest } from "@/lib/auth";
@@ -17,7 +18,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: localizeServerMessage("请先登录", requestLocale(req)) }, { status: 401 });
   }
 
-  const { state, cookie } = issueOAuthState(mode);
+  const { state, cookie } = issueOAuthState(mode, mode === "login" ? researchReturnPath(req.nextUrl.searchParams.get("next")) : null);
   const res = NextResponse.json({
     enabled: true,
     appId: cfg.appId,

@@ -386,7 +386,7 @@
     },
     "features": {
       "visitor": {
-        "0": "首次访问起 7 天免费体验（到期引导注册）",
+        "0": "周报与专题摘要，完整版研究样例",
         "1": "首页与品牌介绍",
         "2": "宏观部分模板只读",
         "3": "美股基础 K 线",
@@ -396,11 +396,11 @@
         "0": "注册即送 7 天 Pro 试用",
         "1": "登录后保存书签与宏观图表偏好",
         "2": "有限使用选股器（不可保存策略）",
-        "3": "AI 周报标题与摘要",
+        "3": "公开研究图表可保存为书签",
         "4": "试用结束后 Pro 功能引导升级"
       },
       "pro": {
-        "0": "AI 周报全文",
+        "0": "每期 AI 周报与专题全文",
         "1": "市场事件时间线深度浏览",
         "2": "选股策略保存",
         "3": "策略回测与稳健性分析（使用会员月度额度）",
@@ -408,6 +408,29 @@
         "5": "数据导出能力（随功能开放）"
       }
     }
+  },
+  "researchPreview": {
+    "seeLatest": "查看最新周报",
+    "weekly": "AI 周度观察",
+    "noReports": "暂无已发布周报。",
+    "sample": "完整周报样例",
+    "weeklyMoves": "本期指标变动（%）",
+    "readSample": "阅读完整样例",
+    "readPreview": "查看摘要",
+    "weeklyArchive": "历史周报",
+    "articleArchive": "返回专题文章",
+    "articleImage": "专题研究配图",
+    "weeklyFull": "继续阅读完整周报",
+    "weeklyBenefits": "查看跨资产解读、风险变化和下周关注事项。",
+    "articleFull": "继续阅读完整分析",
+    "articleBenefits": "查看正文分析、数据口径和资料来源。",
+    "startTrial": "试用 Pro，阅读全文",
+    "signIn": "已有账号，登录",
+    "upgrade": "查看 Pro 权益",
+    "openOilChart": "试用原油对比图，切换时间范围",
+    "saveChart": "保存这张图",
+    "chartSaved": "已保存至常用链接。",
+    "chartSaveError": "图表暂未保存，请重试。"
   },
   "payment": {
     "status": {
@@ -441,7 +464,7 @@
     "headline2": "此刻同屏。",
     "markets": "行情",
     "enterMacro": "进入宏观",
-    "weekly": "AI周度观察",
+    "weekly": "看本周市场观察",
     "statSeries": "宏观序列",
     "statMarkets": "全球市场",
     "statWeekly": "每周",

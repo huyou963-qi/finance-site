@@ -3,7 +3,8 @@ import { logApiError } from "@/lib/observability/logger";
 import { prisma } from "@/lib/prisma";
 import { getUserByRequest } from "@/lib/auth";
 import { getViewerFromRequest } from "@/lib/access/featureAccess";
-import { defaultFeatureAccessPolicy, normalizeFeatureAccessPolicy, resolveFeatureAccess } from "@/lib/access/featureCatalog";
+import { defaultFeatureAccessPolicy, featureRuleFor, normalizeFeatureAccessPolicy, resolveFeatureAccess } from "@/lib/access/featureCatalog";
+import { PUBLIC_ARTICLE_SAMPLE, PUBLIC_RESEARCH_CHART_ID } from "@/lib/research/preview";
 import { getChart, renderChartData } from "@/lib/market/charts";
 import type { StoredChartReference } from "@/lib/market/attach";
 import { chartIdSchema, day, MarketError } from "@/lib/market/schema";
@@ -20,14 +21,16 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
     const [viewer, policyRow] = await Promise.all([getViewerFromRequest(req), prisma.featureAccessPolicy.findUnique({ where: { id: "default" } })]);
     const policy = policyRow ? normalizeFeatureAccessPolicy(policyRow.policy) : defaultFeatureAccessPolicy();
     const gate = resolveFeatureAccess(policy, "macro", viewer);
-    if (gate !== "allowed") return NextResponse.json({ error: "图表需要宏观数据访问权限", state: gate }, { status: 403, headers });
     const { id } = await context.params;
+    const publicChart = id === PUBLIC_RESEARCH_CHART_ID && featureRuleFor(policy, "macro")?.status === "released";
+    if (gate !== "allowed" && !publicChart) return NextResponse.json({ error: "图表需要宏观数据访问权限", state: gate }, { status: 403, headers });
     let ref: StoredChartReference;
     if (/^[0-9a-f-]{36}$/i.test(id)) {
       const articleGate = resolveFeatureAccess(policy, "articles", viewer);
-      if (articleGate !== "allowed") return NextResponse.json({ error: "图表需要文章访问权限", state: articleGate }, { status: 403, headers });
-      const asset = await prisma.articleAsset.findUnique({ where: { id }, select: { data: true, sourceKind: true, article: { select: { status: true, authorId: true, bodyMarkdown: true } } } });
+      const asset = await prisma.articleAsset.findUnique({ where: { id }, select: { data: true, sourceKind: true, article: { select: { status: true, slug: true, authorId: true, bodyMarkdown: true } } } });
       if (!asset || asset.sourceKind !== "chart-reference" || !asset.article.bodyMarkdown.includes(JSON.stringify({ referenceId: id }))) return NextResponse.json({ error: "图表引用不存在" }, { status: 404, headers });
+      const articleSample = asset.article.status === "published" && asset.article.slug === PUBLIC_ARTICLE_SAMPLE && featureRuleFor(policy, "articles")?.status === "released";
+      if (articleGate !== "allowed" && !articleSample) return NextResponse.json({ error: "图表需要文章访问权限", state: articleGate }, { status: 403, headers });
       if (asset.article.status !== "published") {
         const user = await getUserByRequest(req);
         if (user?.role !== "admin" || user.id !== asset.article.authorId) return NextResponse.json({ error: "请登录文章作者的管理员账号预览" }, { status: user ? 403 : 401, headers });

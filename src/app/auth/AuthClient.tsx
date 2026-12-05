@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
+import { researchReturnPath } from "@/lib/auth/researchReturn";
 import { localizeHref } from "@/i18n/locales";
 import { localizeServerMessage } from "@/i18n/serverMessages";
 
@@ -17,7 +18,8 @@ export function AuthClient() {
   const t = useTranslations("auth");
   const tc = useTranslations("common");
   const locale = useLocale();
-  const home = localizeHref("/", locale);
+  const next = researchReturnPath(searchParams.get("next"));
+  const home = localizeHref(next ?? "/", locale);
   // 英文站面向海外用户：可只用邮箱注册（服务端同样按功能权限校验，见 phonePolicy）
   const phoneOptional = locale === "en";
   const [loggedIn, setLoggedIn] = useState<boolean | null>(null);
@@ -44,13 +46,16 @@ export function AuthClient() {
 
   useEffect(() => {
     fetch("/api/auth/me", { cache: "no-store" })
-      .then((r) => setLoggedIn(r.ok))
+      .then((r) => {
+        if (r.ok && next) window.location.replace(home);
+        else setLoggedIn(r.ok);
+      })
       .catch(() => setLoggedIn(false));
     fetch("/api/auth/wechat/config?probe=1", { cache: "no-store" })
       .then((r) => r.json() as Promise<{ enabled?: boolean }>)
       .then((j) => setWechatEnabled(!!j.enabled))
       .catch(() => setWechatEnabled(false));
-  }, []);
+  }, [home, next]);
 
   useEffect(() => {
     if (searchParams.get("register") === "1" || searchParams.get("mode") === "register") {
@@ -90,6 +95,7 @@ export function AuthClient() {
           totpCode,
           email,
           phone,
+          ...(mode === "register" && next ? { next: home } : {}),
         }),
       });
       const payload = (await res.json()) as {
@@ -233,7 +239,7 @@ export function AuthClient() {
 
       {method === "wechat" ? (
         <div className="mt-6">
-          <WechatQrPanel mode="login" />
+          <WechatQrPanel mode="login" returnTo={next ? home : undefined} />
         </div>
       ) : (
         <form

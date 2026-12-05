@@ -13,6 +13,7 @@ import {
   IconChevronRight,
 } from "@/components/mobile/mobileIcons";
 import Link from "next/link";
+import { PreviewUsage } from "@/components/research/PreviewUsage";
 import { useTr } from "@/i18n/TextProvider";
 
 function kpiTone(label: string, dir: "up" | "down" | "flat"): string {
@@ -305,6 +306,7 @@ function WeeklyClientInner() {
                 <hr className="my-6 border-fs-border" />
 
                 <WeeklyMarkdown content={detail.bodyMarkdown} />
+                {!truncated && <><div data-research-read-end className="h-px" /><PreviewUsage key={detail.id} kind="weekly" full /></>}
               </div>
             ) : (
               <div className="text-sm text-fs-muted">{tr("请选择左侧周报")}</div>

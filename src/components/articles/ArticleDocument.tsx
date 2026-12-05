@@ -1,4 +1,7 @@
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
+import { PUBLIC_RESEARCH_CHART_PATH } from "@/lib/research/preview";
+import { getTranslations } from "next-intl/server";
+import { PreviewUsage } from "@/components/research/PreviewUsage";
 import { ArticleMarkdown } from "./ArticleMarkdown";
 import { ArticleComments } from "./ArticleComments";
 import type { getArticleById } from "@/lib/articles/articleStore";
@@ -19,8 +22,9 @@ function dateTime(value: string | null, tr: Tr = identityTr): string {
 }
 
 type Article = NonNullable<Awaited<ReturnType<typeof getArticleById>>>;
-export async function ArticleDocument({ article, preview = false }: { article: Article; preview?: boolean }) {
+export async function ArticleDocument({ article, preview = false, publicSample = false, researchReader = false }: { article: Article; preview?: boolean; publicSample?: boolean; researchReader?: boolean }) {
   const tr = await getServerTr();
+  const previewText = await getTranslations("researchPreview");
   const slug = article.slug;
   const jsonLd = {
     "@context": "https://schema.org",
@@ -41,6 +45,7 @@ export async function ArticleDocument({ article, preview = false }: { article: A
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }}
       />}
       <article className="mx-auto max-w-4xl">
+        {(publicSample || researchReader) && <PreviewUsage kind="article" />}
         {preview && <p className="mb-4 rounded border border-fs-border p-3 text-sm">{tr("草稿预览 · 仅管理员可见 ·")} <Link href={`/articles/editor?id=${article.id}`}>{tr("返回编辑器")}</Link></p>}
         <Link href="/articles" className="text-sm text-fs-accent-text hover:underline">{tr("← 返回专题文章")}</Link>
         <header className="mt-6 border-b border-fs-border pb-7">
@@ -58,6 +63,7 @@ export async function ArticleDocument({ article, preview = false }: { article: A
           <div className="mt-4 rounded-lg border border-fs-border bg-fs-elevated px-3 py-2 text-xs text-fs-muted">{tr("数据与事实截止：")}{dateTime(article.dataCutoff, tr)}{tr("。交互图表分别标注实时引用或历史快照；正文分析不会随图表更新自动修改。")}</div>
         </header>
 
+        {publicSample && <Link href={PUBLIC_RESEARCH_CHART_PATH} className="mt-5 inline-block text-sm text-fs-accent-text underline">{previewText("openOilChart")}</Link>}
         <div className="py-7">
           <ArticleMarkdown content={article.bodyMarkdown} />
         </div>

@@ -203,3 +203,8 @@ export async function upsertWeeklyReport(input: {
     created: !existing,
   };
 }
+
+export async function getWeeklyReportByDate(weekEnding: string): Promise<WeeklyReportDetail | null> {
+  const row = await prisma.weeklyReport.findUnique({ where: { weekEnding: parseWeekEndingDate(weekEnding) } });
+  return row ? { ...toListItem(row), bodyMarkdown: row.bodyMarkdown } : null;
+}

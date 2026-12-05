@@ -1,8 +1,12 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ArticleDocument } from "@/components/articles/ArticleDocument";
-import { checkFeatureAccess } from "@/lib/access/featureAccess";
-import { checkFeatureGateAvailability } from "@/lib/access/featureGateAvailability";
+import { checkResearchAccess } from "@/lib/research/access";
+import { PUBLIC_ARTICLE_SAMPLE } from "@/lib/research/preview";
+import { ReadFullResearch } from "@/components/research/ReadFullResearch";
+import { PreviewUsage } from "@/components/research/PreviewUsage";
+import { Link } from "@/i18n/navigation";
+import { getTranslations } from "next-intl/server";
 import { FeatureLocked } from "@/components/access/FeatureLocked";
 import { FeatureAccessUnavailable } from "@/components/access/FeatureAccessUnavailable";
 import { resolveArticleCover } from "@/lib/articles/articleSchema";
@@ -60,10 +64,30 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 }
 
 export default async function ArticleDetailPage({ params }: PageProps) {
-  const gate = await checkFeatureGateAvailability("articles", checkFeatureAccess);
+  const gate = await checkResearchAccess("articles");
   if (!gate) return <FeatureAccessUnavailable />;
-  if (gate.state !== "allowed") return <FeatureLocked featureId="articles" state={gate.state} viewer={gate.viewer} />;
+  if (!gate.released && gate.state !== "allowed") return <FeatureLocked featureId="articles" state={gate.state} viewer={gate.viewer} />;
   const article = await getPublishedArticleBySlug((await params).slug);
   if (!article) notFound();
-  return <ArticleDocument article={article} />;
+  if (article.slug === PUBLIC_ARTICLE_SAMPLE || gate.viewer.hasProAccess || gate.viewer.role === "admin" || !gate.released) {
+    return <ArticleDocument article={article} publicSample={article.slug === PUBLIC_ARTICLE_SAMPLE} researchReader={gate.released} />;
+  }
+  const previewText = await getTranslations("researchPreview");
+  const cover = resolveArticleCover(article.coverImageUrl, article.bodyMarkdown);
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 sm:py-10">
+      <article className="mx-auto max-w-4xl">
+        <PreviewUsage kind="article" />
+        <Link href="/articles" className="text-sm text-fs-accent-text underline">{previewText("articleArchive")}</Link>
+        <p className="mt-4 text-sm text-fs-muted">{article.category} · {article.publishedAt?.slice(0, 10)}</p>
+        <h1 className="mt-2 text-2xl font-semibold leading-tight sm:text-4xl">{article.title}</h1>
+        <p className="mt-4 text-base leading-7 text-fs-secondary">{article.summary}</p>
+        {cover && (
+          // eslint-disable-next-line @next/next/no-img-element -- existing published article asset
+          <img src={cover} alt={previewText("articleImage")} className="mt-5 max-h-[480px] w-full rounded-lg object-contain" />
+        )}
+        <ReadFullResearch path={`/articles/${article.slug}`} guest={gate.viewer.role === null} kind="article" />
+      </article>
+    </div>
+  );
 }

@@ -15,9 +15,11 @@ function getBaseUrl(): string {
 }
 
 /** 邮件里的链接跟随用户提交时的界面语言（英文指向 /en 页面） */
-export function buildVerifyUrl(token: string, locale: AppLocale = "zh"): string {
+export function buildVerifyUrl(token: string, locale: AppLocale = "zh", next: string | null = null): string {
   const base = getBaseUrl().replace(/\/+$/, "");
-  return `${base}${localizeHref(`/auth/verify?token=${encodeURIComponent(token)}`, locale)}`;
+  const params = new URLSearchParams({ token });
+  if (next) params.set("next", next);
+  return `${base}${localizeHref(`/auth/verify?${params}`, locale)}`;
 }
 
 export function buildPasswordResetUrl(token: string, locale: AppLocale = "zh"): string {

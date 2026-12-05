@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { FeatureGate } from "@/components/access/FeatureGate";
+import { FeatureLocked } from "@/components/access/FeatureLocked";
+import { FeatureAccessUnavailable } from "@/components/access/FeatureAccessUnavailable";
+import { checkResearchAccess } from "@/lib/research/access";
+import { WeeklyPreview } from "./WeeklyPreview";
 import { WeeklyClient } from "./WeeklyClient";
 import { getServerTr } from "@/i18n/serverText";
 
@@ -14,15 +17,20 @@ export async function generateMetadata(): Promise<Metadata> {
 };
 }
 
-export default async function WeeklyPage() {
+export default async function WeeklyPage({ searchParams }: { searchParams: Promise<{ report?: string | string[] }> }) {
+  const gate = await checkResearchAccess("weekly");
+  if (!gate) return <FeatureAccessUnavailable />;
+  if (gate.released && !gate.viewer.hasProAccess && gate.viewer.role !== "admin") {
+    const { report } = await searchParams;
+    return <WeeklyPreview reportId={typeof report === "string" ? report : undefined} guest={gate.viewer.role === null} />;
+  }
+  if (gate.state !== "allowed") return <FeatureLocked featureId="weekly" state={gate.state} viewer={gate.viewer} />;
   const tr = await getServerTr();
   return (
-    <FeatureGate featureId="weekly">
       <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
         <Suspense fallback={<p className="px-4 py-12 text-sm text-fs-muted">{tr("加载中…")}</p>}>
           <WeeklyClient />
         </Suspense>
       </div>
-    </FeatureGate>
   );
 }

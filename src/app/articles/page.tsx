@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { checkFeatureAccess } from "@/lib/access/featureAccess";
-import { checkFeatureGateAvailability } from "@/lib/access/featureGateAvailability";
+import { Link } from "@/i18n/navigation";
+import { getTranslations } from "next-intl/server";
+import { PUBLIC_ARTICLE_SAMPLE } from "@/lib/research/preview";
+import { checkResearchAccess } from "@/lib/research/access";
 import { FeatureLocked } from "@/components/access/FeatureLocked";
 import { FeatureAccessUnavailable } from "@/components/access/FeatureAccessUnavailable";
 import { listArticles } from "@/lib/articles/articleStore";
@@ -23,18 +24,20 @@ function dateLabel(value: string | null): string {
 
 export default async function ArticlesPage() {
   const tr = await getServerTr();
-  const gate = await checkFeatureGateAvailability("articles", checkFeatureAccess);
+  const previewText = await getTranslations("researchPreview");
+  const gate = await checkResearchAccess("articles");
   if (!gate) return <FeatureAccessUnavailable />;
-  if (gate.state !== "allowed") {
+  if (!gate.released && gate.state !== "allowed") {
     return (
       <FeatureLocked featureId="articles" state={gate.state} viewer={gate.viewer} />
     );
   }
   const articles = await listArticles();
+  const canReadFull = gate.viewer.hasProAccess || gate.viewer.role === "admin" || (!gate.released && gate.allowed);
   return (
     <div className="min-h-full bg-fs-bg px-4 py-8 sm:px-6 lg:px-10">
       <div className="mx-auto max-w-5xl">
-        <h1 className="sr-only">{tr("专题文章")}</h1>
+        <h1 className="mb-5 text-2xl font-semibold">{tr("专题文章")}</h1>
         {articles.length === 0 ? (
           <div className="rounded-xl border border-dashed border-fs-border p-10 text-center text-sm text-fs-muted">{tr("暂无已发布文章。")}</div>
         ) : (
@@ -73,7 +76,7 @@ export default async function ArticlesPage() {
                       {article.tags.map((tag) => (
                         <span key={tag} className="text-xs text-fs-muted">#{tag}</span>
                       ))}
-                      <span className="ml-auto text-sm font-medium text-fs-accent-text">{tr("阅读全文")}{" "}<span className="inline-block transition group-hover:translate-x-0.5">→</span>
+                      <span className="ml-auto text-sm font-medium text-fs-accent-text">{article.slug === PUBLIC_ARTICLE_SAMPLE ? previewText("readSample") : canReadFull ? tr("阅读全文") : previewText("readPreview")}{" "}<span className="inline-block transition group-hover:translate-x-0.5">→</span>
                       </span>
                     </div>
                   </div>

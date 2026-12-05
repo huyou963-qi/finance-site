@@ -43,7 +43,7 @@ function loadWxLogin(failedMessage: string): Promise<void> {
   return scriptPromise;
 }
 
-export function WechatQrPanel({ mode }: { mode: "login" | "bind" }) {
+export function WechatQrPanel({ mode, returnTo }: { mode: "login" | "bind"; returnTo?: string }) {
   const t = useTranslations("wechat");
   const tc = useTranslations("common");
   const containerId = `wx-qr-${mode}`;
@@ -58,7 +58,9 @@ export function WechatQrPanel({ mode }: { mode: "login" | "bind" }) {
     setError(null);
 
     (async () => {
-      const res = await fetch(`/api/auth/wechat/config?mode=${mode}`, { cache: "no-store" });
+      const params = new URLSearchParams({ mode });
+      if (returnTo) params.set("next", returnTo);
+      const res = await fetch(`/api/auth/wechat/config?${params}`, { cache: "no-store" });
       const cfg = (await res.json()) as WechatConfig & { error?: string };
       if (!res.ok) throw new Error(cfg.error ?? `HTTP ${res.status}`);
       if (!cfg.enabled) {
@@ -93,7 +95,7 @@ export function WechatQrPanel({ mode }: { mode: "login" | "bind" }) {
       mounted.current = false;
       window.clearTimeout(timer);
     };
-  }, [mode, containerId, nonce, t]);
+  }, [mode, returnTo, containerId, nonce, t]);
 
   if (status === "disabled") {
     return <p className="py-6 text-center text-sm text-fs-muted">{t("disabled")}</p>;
