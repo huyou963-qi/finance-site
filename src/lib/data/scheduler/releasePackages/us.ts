@@ -1,3 +1,4 @@
+import { PRIVATE_CREDIT_RULE, Z1_PACKAGE_ID, Z1_PRIVATE_CREDIT_SERIES } from "../usPrivateCreditCatalog";
 import type { ReleasePackageDef } from "../releasePackageTypes";
 import { H6_MONEY_IDS, H8_CORE_IDS } from "../usMoneyCreditCatalog";
 import { CP_FRED_SERIES, CP_WEEKLY_PACKAGE, FINANCING_PROBE_HOURS } from "../usFinancing/catalog";
@@ -487,7 +488,7 @@ export const US_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
     intervalHours: 168,
     sortOrder: 203,
     // DRSFRMACBS（单户抵押拖欠）/ CORCCACBS（信用卡核销，消费域）同属 Fed 同一发布
-    members: { fredSeriesIds: ["DRCCLACBS", "DRBLACBS", "DRSFRMACBS", "CORCCACBS"] },
+    members: { fredSeriesIds: ["DRCCLACBS", "DRBLACBS", "DRSFRMACBS", "CORCCACBS", "DRCRELEXFACBS"] },
   }),
   probePkg("us.nyfed.effr", "纽约联储：有效联邦基金利率", {
     labelEn: "Federal Funds Data",
@@ -554,7 +555,7 @@ export const US_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
     granularity: "QUARTERLY",
     intervalHours: 168,
     sortOrder: 207,
-    members: { fredSeriesIds: ["DRTSCILM"] },
+    members: { fredSeriesIds: ["DRTSCILM", "DRSDCILM"] },
   }),
   probePkg("us.frb.h8_bank_assets", "美国 H.8 商业银行资产负债", {
     labelEn: "H.8 Assets and Liabilities of Commercial Banks in the United States",
@@ -715,6 +716,16 @@ export const US_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
     intervalHours: 168,
     sortOrder: 228,
     members: { fredSeriesIds: ["TDSP"] },
+  }),
+  probePkg(Z1_PACKAGE_ID, "美国 Z.1 私人部门信用", {
+    labelEn: "Z.1 Financial Accounts — Private Sector Credit",
+    granularity: "QUARTERLY",
+    intervalHours: PRIVATE_CREDIT_RULE.intervalHours,
+    sortOrder: 257,
+    members: {
+      instrumentCodes: Z1_PRIVATE_CREDIT_SERIES.map(row => row.code),
+      fredSeriesIds: ["TCMILBSNNB", "BOGZ1FA114104005Q"],
+    },
   }),
   probePkg("us.frb.z1_corporate_bonds", "美国 Z.1 非金融企业公司债", {
     labelEn: "Z.1 Financial Accounts — Nonfinancial Corporate Bonds",
