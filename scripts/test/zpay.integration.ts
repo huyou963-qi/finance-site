@@ -47,12 +47,12 @@ async function assertions() {
   const { prisma } = await import("../../src/lib/prisma");
   const { checkoutForUser, fulfillVerifiedOrder, reconcileOrder, reconcileDueOrders } = await import("../../src/lib/billing/zpayService");
   const { signZpay } = await import("../../src/lib/billing/zpay");
-  const { activatePaidOrder, createPaymentOrder } = await import("../../src/lib/billing/orders");
+  const { activatePaidOrder } = await import("../../src/lib/billing/orders");
   const { POST: checkout } = await import("../../src/app/api/billing/zpay/checkout/route");
   const { GET: notify } = await import("../../src/app/api/billing/zpay/notify/route");
   const { GET: getOrder, POST: checkOrder } = await import("../../src/app/api/billing/orders/[id]/route");
   const { GET: adminEvents, POST: adminRecheck } = await import("../../src/app/api/admin/orders/[id]/events/route");
-  const { POST: manualCheckout } = await import("../../src/app/api/billing/orders/route");
+  const ordersRoute = await import("../../src/app/api/billing/orders/route");
   const { NextRequest } = await import("next/server");
   const userId = randomUUID(), otherId = randomUUID();
   const token = randomUUID(), otherToken = randomUUID();
@@ -96,7 +96,10 @@ async function assertions() {
     assert.equal((await adminRecheck(req("/api/admin/orders/nonexistent/events", {}, "invalid"), adminContext)).status, 401);
     assert.equal((await adminEvents(req("/api/admin/orders/nonexistent/events"), adminContext)).status, 403);
     assert.equal((await adminRecheck(req("/api/admin/orders/nonexistent/events", {}), adminContext)).status, 403);
-    assert.equal((await manualCheckout(req("/api/billing/orders", {}, token, "https://evil.example"))).status, 403);
+    assert.equal("POST" in ordersRoute, false, "the order catalog does not accept manual checkout");
+    const catalog = await (await ordersRoute.GET(req("/api/billing/orders"))).json();
+    assert.deepEqual(catalog.onlineMethods, ["alipay", "wxpay"]);
+    assert.equal("payment" in catalog, false, "no manual payment instructions in the catalog");
     assert.equal((await checkout(req("/api/billing/zpay/checkout", {}, token, "https://evil.example"))).status, 403);
     process.env.ZPAY_ENABLED = "false";
     assert.equal((await checkout(req("/api/billing/zpay/checkout", { productType: "pro_month", method: "alipay", idempotencyKey: randomUUID() }))).status, 503);
@@ -139,7 +142,6 @@ async function assertions() {
     await Promise.all([fulfillVerifiedOrder(monthly.id, evidence(monthly), "test"), fulfillVerifiedOrder(yearly.id, evidence(yearly), "test")]);
     assert.equal((await user()).planExpiresAt?.getTime(), before + 395 * 86400000, "concurrent purchases cannot lose renewal days");
     const newCreditInput = { productType: "credits", method: "alipay", idempotencyKey: randomUUID() };
-    assert.equal((await manualCheckout(req("/api/billing/orders", newCreditInput))).status, 400);
     assert.equal((await checkout(req("/api/billing/zpay/checkout", newCreditInput))).status, 400);
     const credits = await legacyCreditOrder();
     assert.equal((await checkout(req("/api/billing/zpay/checkout", { orderId: credits.id }))).status, 400);
@@ -183,7 +185,10 @@ async function assertions() {
     assert.equal((await prisma.paymentOrder.findUniqueOrThrow({ where: { id: timeout.id } })).status, "paid");
     await prisma.user.update({ where: { id: userId }, data: { plan: "pro", planExpiresAt: null } });
     await assert.rejects(fresh("pro_year"), /PERMANENT_PRO/);
-    const manual = await createPaymentOrder({ userId, productType: "pro_month" });
+    const manual = await prisma.paymentOrder.create({ data: {
+      userId, orderNo: `legacy-${userId.slice(0, 12)}`, productType: "pro_month", period: "month",
+      amountCny: 39, channel: "manual", expiresAt: new Date(Date.now() + 3600000),
+    } });
     await activatePaidOrder(manual.id, { id: otherId, username: "fixture-admin" }, "integration evidence");
     assert.equal((await user()).planExpiresAt, null, "manual confirmation also preserves permanent membership");
     // Published catalog and transactional price snapshots, using a fresh first-time buyer.

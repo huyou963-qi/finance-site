@@ -1,6 +1,7 @@
 "use client";
 
 import type { MembershipProduct, quotePrice } from "@/lib/billing/config";
+import type { PaymentMethod } from "@/lib/billing/zpay";
 import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "@/i18n/navigation";
@@ -25,16 +26,8 @@ type Order = {
   status: string;
   createdAt: string;
   channel: string;
-  paymentMethod: string;
+  paymentMethod: PaymentMethod | "";
   expiresAt: string;
-};
-
-type PaymentHints = {
-  wechatHint: string;
-  alipayHint: string;
-  transferHint: string;
-  wechatQrUrl: string;
-  alipayQrUrl: string;
 };
 
 export function PricingClient() {
@@ -53,15 +46,13 @@ export function PricingClient() {
   const [trialEndsAt, setTrialEndsAt] = useState<string | null>(null);
   const [hint, setHint] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [checkout, setCheckout] = useState<{
-    order: Order;
-    payment: PaymentHints;
+  const [catalog, setCatalog] = useState<{
+    offers: MembershipOffer[];
+    orders: Order[];
+    onlineMethods: PaymentMethod[];
   } | null>(null);
-  const [offers, setOffers] = useState<MembershipOffer[]>([]);
-  const [catalogReady, setCatalogReady] = useState(false);
-  const [orders, setOrders] = useState<Order[]>([]);
-  const [onlineMethods, setOnlineMethods] = useState<string[]>([]);
-  const [method, setMethod] = useState("alipay");
+  const [catalogFailed, setCatalogFailed] = useState(false);
+  const [method, setMethod] = useState<PaymentMethod>("alipay");
   const [onlineCheckout, setOnlineCheckout] = useState<OnlineCheckout | null>(null);
   const [requestKey, setRequestKey] = useState<{ product: string; method: string; key: string } | null>(null);
 
@@ -87,15 +78,17 @@ export function PricingClient() {
   const refreshOrders = useCallback(async () => {
     try {
       const res = await fetch("/api/billing/orders", { cache: "no-store" });
-      if (!res.ok) throw new Error(t("catalogFailed"));
-      const j = (await res.json()) as { orders?: Order[]; onlineMethods?: string[]; offers?: MembershipOffer[] };
-      setOffers(j.offers ?? []); setCatalogReady(true);
-      setOrders(j.orders ?? []);
-      setOnlineMethods(j.onlineMethods ?? []);
+      if (!res.ok) throw new Error();
+      setCatalog(await res.json());
+      setCatalogFailed(false);
     } catch {
-      setCatalogReady(false); setHint(t("catalogRetry"));
+      setCatalogFailed(true);
     }
-  }, [t]);
+  }, []);
+
+  const orders = catalog?.orders ?? [];
+  const onlineMethods = catalog?.onlineMethods ?? [];
+  const selectedMethod = !catalogFailed && (onlineMethods.includes(method) ? method : onlineMethods[0]);
 
   useEffect(() => {
     void refreshMe();
@@ -110,7 +103,7 @@ export function PricingClient() {
       const res = await fetch("/api/billing/zpay/checkout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ orderId }) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? t("resumeFailedCheck"));
-      setOnlineCheckout(data); setCheckout(null);
+      setOnlineCheckout(data);
     } catch (e) { setHint(e instanceof Error ? e.message : t("resumeFailed")); }
     finally { setBusy(null); }
   }
@@ -121,33 +114,25 @@ export function PricingClient() {
       setHint(t("loginFirst"));
       return;
     }
+    if (!selectedMethod) return;
+    const pending = orders.find(o => o.productType === productType && o.channel === "zpay" && o.status === "pending" && o.paymentMethod === selectedMethod && new Date(o.expiresAt).getTime() > Date.now());
+    if (pending) {
+      await resumeOrder(pending.id);
+      return;
+    }
     setBusy(productType);
     try {
-      if (onlineMethods.length) {
-        const selected = onlineMethods.includes(method) ? method : onlineMethods[0];
-        const pending = orders.find(o => o.productType === productType && o.channel === "zpay" && o.status === "pending" && o.paymentMethod === selected && new Date(o.expiresAt).getTime() > Date.now());
-        if (pending) { await resumeOrder(pending.id); return; }
-        const key = requestKey?.product === productType && requestKey.method === selected ? requestKey.key : randomUUID();
-        setRequestKey({ product: productType, method: selected, key });
-        const res = await fetch("/api/billing/zpay/checkout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ productType, method: selected, idempotencyKey: key }) });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error ?? t("orderIncomplete"));
-        setOnlineCheckout(data); setCheckout(null); setRequestKey(null);
-        await refreshOrders(); return;
-      }
-      const res = await fetch("/api/billing/orders", {
+      const key = requestKey?.product === productType && requestKey.method === selectedMethod ? requestKey.key : randomUUID();
+      setRequestKey({ product: productType, method: selectedMethod, key });
+      const res = await fetch("/api/billing/zpay/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ productType }),
+        body: JSON.stringify({ productType, method: selectedMethod, idempotencyKey: key }),
       });
-      const j = (await res.json()) as {
-        order?: Order;
-        payment?: PaymentHints;
-        error?: string;
-      };
-      if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
-      if (!j.order || !j.payment) throw new Error(t("orderFailed"));
-      setCheckout({ order: j.order, payment: j.payment });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? t("orderIncomplete"));
+      setOnlineCheckout(data);
+      setRequestKey(null);
       await refreshOrders();
     } catch (e) {
       setHint(e instanceof Error ? e.message : t("orderFailed"));
@@ -185,12 +170,28 @@ export function PricingClient() {
       ) : null}
 
       <div className="mt-6 flex flex-wrap items-center gap-3 text-sm text-fs-secondary">
-        {onlineMethods.length ? <><span>{t("onlineMethod")}</span><select aria-label={t("onlineMethod")} value={onlineMethods.includes(method) ? method : onlineMethods[0]} onChange={e => setMethod(e.target.value)} className="rounded border border-fs-border bg-white px-3 py-2">{onlineMethods.map(v => <option key={v} value={v}>{v === "alipay" ? t("alipay") : t("wechatPay")}</option>)}</select><span className="text-xs">{t("autoActivate")}</span></> : <span>{t("manualOnly")}</span>}
+        {selectedMethod ? (
+          <>
+            <label htmlFor="payment-method">{t("onlineMethod")}</label>
+            <select
+              id="payment-method"
+              value={selectedMethod}
+              onChange={e => setMethod(e.target.value as PaymentMethod)}
+              className="rounded border border-fs-border bg-white px-3 py-2"
+            >
+              {onlineMethods.map(value => (
+                <option key={value} value={value}>{value === "alipay" ? t("alipay") : t("wechatPay")}</option>
+              ))}
+            </select>
+            <span className="text-xs">{t("autoActivate")}</span>
+          </>
+        ) : (
+          <p role="status">{catalogFailed ? t("catalogRetry") : catalog ? t("onlineUnavailable") : t("loadingPlans")}</p>
+        )}
       </div>
       <ZpayCheckout initial={onlineCheckout} onPaid={onPaid} />
-      {!catalogReady && <p className="mt-6 text-sm text-fs-muted">{t("loadingPlans")}</p>}
       <div className="mt-8 grid gap-4 md:grid-cols-3">
-        {offers.map(offer => <article key={offer.productType} className="rounded-xl border border-fs-border bg-fs-bg p-6"><h2 className="text-sm font-medium text-fs-text">{offerName(offer)}</h2><p className="mt-2 text-3xl font-semibold text-fs-text">{money(offer.amountCents / 100)}</p><p className="mt-2 text-xs text-fs-muted">{t("period", { days: PERIOD_DAYS[offer.period ?? "year"] })}</p>{offer.discountCents > 0 && <p className="mt-2 text-xs text-fs-accent-text"><del className="mr-2 text-fs-muted">{money(offer.baseCents / 100)}</del>{campaignName(offer.campaign?.name)} · {t("save", { amount: money(offer.discountCents / 100) })}</p>}<p className="mt-3 text-xs text-fs-muted">{offerTagline(offer)}</p><button disabled={busy !== null || !catalogReady} onClick={() => void createOrder(offer.productType)} className="mt-5 w-full rounded-lg bg-fs-accent px-4 py-2.5 text-sm text-white disabled:opacity-50">{busy === offer.productType ? t("creatingOrder") : t("choose", { name: offerName(offer) })}</button></article>)}
+        {catalog?.offers.map(offer => <article key={offer.productType} className="rounded-xl border border-fs-border bg-fs-bg p-6"><h2 className="text-sm font-medium text-fs-text">{offerName(offer)}</h2><p className="mt-2 text-3xl font-semibold text-fs-text">{money(offer.amountCents / 100)}</p><p className="mt-2 text-xs text-fs-muted">{t("period", { days: PERIOD_DAYS[offer.period ?? "year"] })}</p>{offer.discountCents > 0 && <p className="mt-2 text-xs text-fs-accent-text"><del className="mr-2 text-fs-muted">{money(offer.baseCents / 100)}</del>{campaignName(offer.campaign?.name)} · {t("save", { amount: money(offer.discountCents / 100) })}</p>}<p className="mt-3 text-xs text-fs-muted">{offerTagline(offer)}</p><button disabled={busy !== null || !selectedMethod} onClick={() => void createOrder(offer.productType)} className="mt-5 w-full rounded-lg bg-fs-accent px-4 py-2.5 text-sm text-white disabled:opacity-50">{busy === offer.productType ? t("creatingOrder") : t("choose", { name: offerName(offer) })}</button></article>)}
       </div>
       <p className="mt-3 text-xs text-fs-muted">{t("offerNote")}</p>
 
@@ -212,50 +213,6 @@ export function PricingClient() {
         </p>
       ) : null}
       {hint ? <p className="mt-3 text-sm text-fs-negative">{hint}</p> : null}
-
-      {checkout ? (
-        <div className="mt-8 rounded-xl border border-fs-border bg-fs-elevated/50 p-6">
-          <h2 className="text-lg font-semibold text-fs-text">{t("paymentGuide")}</h2>
-          <p className="mt-2 text-sm text-fs-secondary">
-            {t.rich("orderLine", {
-              no: () => (
-                <span className="font-mono text-base font-semibold text-fs-text">
-                  {checkout.order.orderNo}
-                </span>
-              ),
-              amount: () => <strong>{money(checkout.order.amountCny)}</strong>,
-            })}
-          </p>
-          <ul className="mt-4 space-y-2 text-sm text-fs-secondary">
-            <li>{checkout.payment.wechatHint}</li>
-            <li>{checkout.payment.alipayHint}</li>
-            <li className="font-medium text-fs-text">{checkout.payment.transferHint}</li>
-          </ul>
-          {(checkout.payment.wechatQrUrl || checkout.payment.alipayQrUrl) && (
-            <div className="mt-4 flex flex-wrap gap-4">
-              {checkout.payment.wechatQrUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={checkout.payment.wechatQrUrl}
-                  alt={t("wechatQr")}
-                  className="h-40 w-40 rounded-md border border-fs-border bg-white object-contain"
-                />
-              ) : null}
-              {checkout.payment.alipayQrUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={checkout.payment.alipayQrUrl}
-                  alt={t("alipayQr")}
-                  className="h-40 w-40 rounded-md border border-fs-border bg-white object-contain"
-                />
-              ) : null}
-            </div>
-          )}
-          <p className="mt-4 text-xs text-fs-muted">
-            {t("transferNote")}
-          </p>
-        </div>
-      ) : null}
 
       <div className="mt-10 grid gap-6 md:grid-cols-3">
         {TIERS.map((tier) => (
@@ -293,7 +250,7 @@ export function PricingClient() {
                   {o.productType === "credits" ? t("offers.credits.name") : o.productType} · {money(o.amountCny)}
                 </span>
                 <span>{statusLabel(o.status)}</span>
-                {o.channel === "zpay" ? <div className="flex flex-wrap gap-2">{o.status === "pending" && o.productType !== "credits" ? <button type="button" disabled={busy !== null} onClick={() => void resumeOrder(o.id)} className="rounded border border-fs-border px-2 py-2 disabled:opacity-50">{t("continuePayment")}</button> : null}<button type="button" onClick={() => { void fetch(`/api/billing/orders/${encodeURIComponent(o.id)}`, { method: "POST" }).then(async res => { const data = await res.json(); if (!res.ok) throw new Error(data.error); setOnlineCheckout({ order: data.order }); onPaid(); }).catch(() => setHint(t("checkFailed"))); }} className="rounded border border-fs-border px-2 py-2">{t("checkStatus")}</button></div> : null}
+                {o.channel === "zpay" ? <div className="flex flex-wrap gap-2">{o.status === "pending" && o.productType !== "credits" ? <button type="button" disabled={busy !== null || !o.paymentMethod || !onlineMethods.includes(o.paymentMethod) || catalogFailed || new Date(o.expiresAt).getTime() <= Date.now()} onClick={() => void resumeOrder(o.id)} className="rounded border border-fs-border px-2 py-2 disabled:opacity-50">{t("continuePayment")}</button> : null}<button type="button" onClick={() => { void fetch(`/api/billing/orders/${encodeURIComponent(o.id)}`, { method: "POST" }).then(async res => { const data = await res.json(); if (!res.ok) throw new Error(data.error); setOnlineCheckout({ order: data.order }); onPaid(); }).catch(() => setHint(t("checkFailed"))); }} className="rounded border border-fs-border px-2 py-2">{t("checkStatus")}</button></div> : null}
               </li>
             ))}
           </ul>

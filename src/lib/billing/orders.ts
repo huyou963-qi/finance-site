@@ -1,53 +1,6 @@
 import type { Prisma } from "@prisma/client";
-import { quoteForOrder } from "./configStore";
 import { prisma } from "@/lib/prisma";
-import { randomBytes } from "node:crypto";
 import { grantOrderEntitlement, serializable } from "./fulfillment";
-import { periodForProduct } from "@/lib/billing/pricing";
-import type { MembershipProduct } from "./config";
-
-const ORDER_TTL_HOURS = 48;
-
-function randomOrderNo(): string {
-  return `FN-${randomBytes(8).toString("hex").toUpperCase()}`;
-}
-
-export async function createPaymentOrder(input: {
-  userId: string;
-  productType: MembershipProduct;
-  channel?: string;
-  manualNote?: string;
-}) {
-  const period = periodForProduct(input.productType);
-  const expiresAt = new Date(Date.now() + ORDER_TTL_HOURS * 60 * 60 * 1000);
-
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const orderNo = randomOrderNo();
-    try {
-      return await serializable(async tx => {
-        const quote = await quoteForOrder(tx, input.userId, input.productType);
-        return tx.paymentOrder.create({
-          data: {
-            orderNo,
-            userId: input.userId,
-            productType: input.productType,
-            period,
-            amountCny: quote.amountCents / 100,
-            pricingSnapshot: quote,
-            status: "pending",
-            channel: input.channel ?? "manual",
-            manualNote: input.manualNote?.trim() || null,
-            expiresAt,
-          },
-        });
-      });
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : "";
-      if (!msg.includes("Unique") && !msg.includes("unique")) throw e;
-    }
-  }
-  throw new Error("无法生成订单号，请重试");
-}
 
 export function serializeOrder(o: {
   pricingSnapshot?: unknown;
@@ -158,16 +111,4 @@ export async function listAllOrders(opts?: { status?: string; limit?: number }) 
     username: o.user.username,
     email: o.user.email ?? "",
   }));
-}
-
-export function paymentInstructions() {
-  return {
-    wechatHint: process.env.PAYMENT_WECHAT_HINT?.trim() || "请使用微信转账至站长个人收款码",
-    alipayHint: process.env.PAYMENT_ALIPAY_HINT?.trim() || "请使用支付宝转账至站长个人收款码",
-    transferHint:
-      process.env.PAYMENT_TRANSFER_HINT?.trim() ||
-      "转账备注务必填写订单号；到账后管理员将尽快开通。",
-    wechatQrUrl: process.env.PAYMENT_WECHAT_QR_URL?.trim() || "",
-    alipayQrUrl: process.env.PAYMENT_ALIPAY_QR_URL?.trim() || "",
-  };
 }

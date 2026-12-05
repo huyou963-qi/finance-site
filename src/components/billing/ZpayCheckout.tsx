@@ -99,15 +99,15 @@ export function ZpayCheckout({ initial, onPaid }: { initial: OnlineCheckout | nu
     <p className="mt-2 break-all text-sm text-fs-secondary">{t.rich("orderNo", { no: () => <span className="font-mono">{order.orderNo}</span> })}</p>
     <p className="mt-2 text-sm text-fs-text">{money(order.amountCny)} · {statusLabel(order.status)}</p>
     {order.pricingSnapshot && <p className="mt-2 text-xs text-fs-muted">{t("snapshot", { base: money(order.pricingSnapshot.baseCents / 100), discount: money(order.pricingSnapshot.discountCents / 100), campaign: order.pricingSnapshot.campaign && locale !== "en" ? ` · ${order.pricingSnapshot.campaign.name}` : "" })}</p>}
-    <p className="mt-2 text-xs text-fs-muted">{payable ? t("validUntil", { time: new Date(order.expiresAt).toLocaleString(INTL_LOCALE[locale], { timeZone: "Asia/Shanghai" }) }) : t("alreadyCharged")}</p>
+    {!settled && <p className="mt-2 text-xs text-fs-muted">{payable ? t("validUntil", { time: new Date(order.expiresAt).toLocaleString(INTL_LOCALE[locale], { timeZone: "Asia/Shanghai" }) }) : t("alreadyCharged")}</p>}
     <div className="mt-4 flex flex-wrap gap-3">
-      {checkout && payable && checkout.action === "https://zpayz.cn/submit.php" ? <form method="post" action={checkout.action} target="_blank" rel="noopener noreferrer">
+      {checkout && payable && checkout.action === "https://zpayz.cn/submit.php" ? <form method="post" action={checkout.action}>
         {Object.entries(checkout.fields).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
         <button type="submit" className="rounded-md bg-fs-accent px-4 py-2.5 text-sm text-white">{t("goPay")}</button>
       </form> : null}
-      {!settled ? <button type="button" onClick={() => void check()} disabled={checking} className="rounded-md border border-fs-border px-4 py-2.5 text-sm text-fs-text disabled:opacity-50">{checking ? t("checking") : t("iPaid")}</button> : null}
+      {!settled ? <button type="button" onClick={() => void check()} disabled={checking} className="rounded-md border border-fs-border px-4 py-2.5 text-sm text-fs-text disabled:opacity-50">{checking ? t("checking") : t("refreshStatus")}</button> : null}
     </div>
-    <p className="mt-3 text-xs text-fs-muted">{t("howTo")}</p>
+    {!settled && <p className="mt-3 text-xs text-fs-muted">{t("howTo")}</p>}
     {hint ? <p role="status" className="mt-3 text-sm text-fs-secondary">{hint}</p> : null}
   </section>;
 }

@@ -24,6 +24,7 @@ const render = (initial: OnlineCheckout, locale: AppLocale = "zh") =>
 test("checkout only offers payment for an unexpired pending order at the expected gateway", () => {
   const html = render(base);
   assert.match(html, /method="post"/); assert.match(html, /name="money" value="421.00"/);
+  assert.doesNotMatch(html, /target="_blank"/);
   assert.match(html, /前往 ZPAY 付款/); assert.match(html, /1793500000123456789012345678901/);
   assert.doesNotMatch(render({ ...base, checkout: { ...base.checkout!, action: "https://evil.example" } }), /<form/);
   for (const status of ["paid", "review", "expired", "cancelled"]) assert.doesNotMatch(render({ ...base, order: { ...base.order, status } }), /<form/);
@@ -32,9 +33,9 @@ test("checkout only offers payment for an unexpired pending order at the expecte
 test("payment success requires recorded entitlement; anomalous payments show reconciliation", () => {
   assert.doesNotMatch(render({ ...base, order: { ...base.order, status: "paid" } }), /付款成功，权益已开通/);
   const paid = render({ ...base, order: { ...base.order, status: "paid", fulfilledAt: "2026-11-01T00:00:00Z" } });
-  assert.match(paid, /付款成功，权益已开通/); assert.doesNotMatch(paid, /我已付款，核验开通/);
+  assert.match(paid, /付款成功，权益已开通/); assert.doesNotMatch(paid, /刷新支付状态/);
   const review = render({ ...base, order: { ...base.order, status: "review" } });
-  assert.match(review, /付款需人工核对/); assert.match(review, /我已付款，核验开通/);
+  assert.match(review, /付款状态异常/); assert.match(review, /刷新支付状态/);
   assert.doesNotMatch(render({ ...base, order: { ...base.order, orderNo: '<img src=x onerror="alert(1)">' } }), /<img/);
 });
 test("English checkout shows English labels and CNY amounts", () => {
