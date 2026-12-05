@@ -1,3 +1,4 @@
+import { privateCreditGroup } from "./scheduler/usPrivateCreditCatalog";
 import { allItemsInGroup } from "@/lib/data/catalogTree";
 import { randomUUID } from "@/lib/randomId";
 import { buildUsCatalogLayoutCountry } from "./buildUsCatalogLayout";
@@ -135,6 +136,8 @@ function chinaPlacement(item: UnifiedCatalogItem): GlobalCatalogPlacement | null
 /** Maps every country's source category into the same top-level taxonomy as the US. */
 export function resolveGlobalCatalogPlacement(item: UnifiedCatalogItem): GlobalCatalogPlacement {
   if (item.countryCode === "US") {
+    const privateCredit = privateCreditGroup(item.key);
+    if (privateCredit) return p("金融条件与银行", privateCredit);
     const known = resolveUsCatalogPlacement({ key: item.key, label: item.label, legacyCategory: item.categoryName });
     if (known.category !== "未分配" && known.subgroup) return { category: known.category, subgroup: known.subgroup };
   }
