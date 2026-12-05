@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ArticleDocument } from "@/components/articles/ArticleDocument";
-import { checkResearchAccess } from "@/lib/research/access";
+import { checkFeatureAccess } from "@/lib/access/featureAccess";
+import { checkFeatureGateAvailability } from "@/lib/access/featureGateAvailability";
 import { PUBLIC_ARTICLE_SAMPLE } from "@/lib/research/preview";
 import { ReadFullResearch } from "@/components/research/ReadFullResearch";
 import { PreviewUsage } from "@/components/research/PreviewUsage";
@@ -64,7 +65,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 }
 
 export default async function ArticleDetailPage({ params }: PageProps) {
-  const gate = await checkResearchAccess("articles");
+  const gate = await checkFeatureGateAvailability("articles", checkFeatureAccess);
   if (!gate) return <FeatureAccessUnavailable />;
   if (!gate.released && gate.state !== "allowed") return <FeatureLocked featureId="articles" state={gate.state} viewer={gate.viewer} />;
   const article = await getPublishedArticleBySlug((await params).slug);

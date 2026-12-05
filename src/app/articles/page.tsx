@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { Link } from "@/i18n/navigation";
 import { getTranslations } from "next-intl/server";
 import { PUBLIC_ARTICLE_SAMPLE } from "@/lib/research/preview";
-import { checkResearchAccess } from "@/lib/research/access";
+import { checkFeatureAccess } from "@/lib/access/featureAccess";
+import { checkFeatureGateAvailability } from "@/lib/access/featureGateAvailability";
 import { FeatureLocked } from "@/components/access/FeatureLocked";
 import { FeatureAccessUnavailable } from "@/components/access/FeatureAccessUnavailable";
 import { listArticles } from "@/lib/articles/articleStore";
@@ -25,7 +26,7 @@ function dateLabel(value: string | null): string {
 export default async function ArticlesPage() {
   const tr = await getServerTr();
   const previewText = await getTranslations("researchPreview");
-  const gate = await checkResearchAccess("articles");
+  const gate = await checkFeatureGateAvailability("articles", checkFeatureAccess);
   if (!gate) return <FeatureAccessUnavailable />;
   if (!gate.released && gate.state !== "allowed") {
     return (

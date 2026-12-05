@@ -96,11 +96,6 @@ jobs:
             npx playwright install --with-deps chromium
           fi
       - name: Start server and run Playwright smoke
-        env:
-          ZPAY_ENABLED: "true"
-          ZPAY_PID: "000000"
-          ZPAY_KEY: "local-e2e-fixture-only"
-          ZPAY_METHODS: alipay
         run: |
           npx next start -H 127.0.0.1 -p 3000 &
           echo $! > /tmp/l3-next.pid

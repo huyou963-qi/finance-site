@@ -427,10 +427,7 @@
     "startTrial": "试用 Pro，阅读全文",
     "signIn": "已有账号，登录",
     "upgrade": "查看 Pro 权益",
-    "openOilChart": "试用原油对比图，切换时间范围",
-    "saveChart": "保存这张图",
-    "chartSaved": "已保存至常用链接。",
-    "chartSaveError": "图表暂未保存，请重试。"
+    "openOilChart": "试用原油对比图，切换时间范围"
   },
   "payment": {
     "status": {

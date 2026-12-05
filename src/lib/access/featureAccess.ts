@@ -12,6 +12,7 @@ import { userHasProAccess } from "@/lib/billing/access";
 import type { Role } from "@/lib/auth/types";
 import {
   defaultFeatureAccessPolicy,
+  featureRuleFor,
   normalizeFeatureAccessPolicy,
   resolveFeatureAccess,
   viewerFeatureMap,
@@ -100,6 +101,7 @@ export async function getViewerFromRequest(req: NextRequest): Promise<FeatureVie
 
 export type FeatureGateResult = {
   allowed: boolean;
+  released?: boolean;
   /** 未通过时的原因：hidden（开发中）/ needs-register（游客）/ needs-upgrade（普通用户） */
   state: FeatureAccessState;
   viewer: FeatureViewer;
@@ -112,7 +114,7 @@ export async function checkFeatureAccess(featureId: string): Promise<FeatureGate
     getViewerFromCookies(),
   ]);
   const state = resolveFeatureAccess(policy, featureId, viewer);
-  return { allowed: state === "allowed", state, viewer };
+  return { allowed: state === "allowed", released: featureRuleFor(policy, featureId)?.status === "released", state, viewer };
 }
 
 /** 当前访问者的导航入口（listed）与需要 Pro 的入口（locked）。 */

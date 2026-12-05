@@ -5,8 +5,7 @@ import dynamic from "next/dynamic";
 import { macroPayloadToChartOption } from "@/lib/macroChartOption";
 import type { ChartData } from "@/lib/market/charts";
 import type { StoredChartReference } from "@/lib/market/attach";
-import { useLocale, useTranslations } from "next-intl";
-import { localizeHref } from "@/i18n/locales";
+import { localizeHref, splitLocalePath } from "@/i18n/locales";
 import { researchAuthHref } from "@/lib/auth/researchReturn";
 import { trackResearch } from "@/components/research/PreviewUsage";
 import { useTr } from "@/i18n/TextProvider";
@@ -19,8 +18,6 @@ export function ArticleChart({ referenceId, chartId, bookmarkPath, initialRange 
   referenceId?: string; chartId?: string; bookmarkPath?: string; initialRange?: DateRange;
 }) {
   const tr = useTr();
-  const previewText = useTranslations("researchPreview");
-  const locale = useLocale();
   const [saving, setSaving] = useState(false);
   const [bookmarkStatus, setBookmarkStatus] = useState<"saved" | "error" | null>(null);
   const [result, setResult] = useState<Response | null>(null), [error, setError] = useState("");
@@ -49,6 +46,7 @@ export function ArticleChart({ referenceId, chartId, bookmarkPath, initialRange 
   }
   async function saveChart() {
     if (!bookmarkPath || !data) return;
+    const { locale } = splitLocalePath(window.location.pathname);
     const url = localizeHref(`${bookmarkPath}?${new URLSearchParams({ startDate: data.displayStartDate, endDate: data.displayEndDate })}`, locale);
     setSaving(true);
     setBookmarkStatus(null);
@@ -83,8 +81,8 @@ export function ArticleChart({ referenceId, chartId, bookmarkPath, initialRange 
       </form>}
       {data.series.some(s => s.data.some(v => v != null)) ? <div className="w-full min-w-0" style={{ height: `clamp(300px, 65vh, ${result.displayOptions.height}px)` }}><ReactECharts option={option!} style={{ height: "100%", width: "100%" }} notMerge /></div> : <p className="py-8 text-sm">{tr("该区间无可用数据；快照模式只能查看捕获时保存的范围。")}</p>}
       {bookmarkPath && <div className="mt-3 flex flex-wrap items-center gap-3">
-        <button type="button" onClick={() => void saveChart()} disabled={saving} className="rounded border border-fs-border px-3 py-2 text-sm">{previewText("saveChart")}</button>
-        {bookmarkStatus && <p role="status" className="text-sm text-fs-muted">{previewText(bookmarkStatus === "saved" ? "chartSaved" : "chartSaveError")}</p>}
+        <button type="button" onClick={() => void saveChart()} disabled={saving} className="rounded border border-fs-border px-3 py-2 text-sm">{tr("保存这张图")}</button>
+        {bookmarkStatus && <p role="status" className="text-sm text-fs-muted">{bookmarkStatus === "saved" ? tr("已保存至常用链接。") : tr("图表暂未保存，请重试。")}</p>}
       </div>}
       <p className="mt-2 text-xs text-fs-muted">{tr("点击图例切换序列；触摸或悬停查看数值。缺失日期不插值。")}</p>
       {data.formulas.map(f => <p key={f} className="mt-2 break-words text-xs text-fs-muted">{tr("计算：")}{f}</p>)}

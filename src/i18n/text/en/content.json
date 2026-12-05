@@ -174,5 +174,8 @@
   "，标准差": ", std dev ",
   "，样本": ", sample ",
   "｜ 查询区间：": " | Range: ",
-  "｜ 资产：": " | Assets: "
+  "｜ 资产：": " | Assets: ",
+  "保存这张图": "Save this chart",
+  "已保存至常用链接。": "Saved to your bookmarks.",
+  "图表暂未保存，请重试。": "Could not save the chart. Try again."
 }

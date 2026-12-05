@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { FeatureLocked } from "@/components/access/FeatureLocked";
 import { FeatureAccessUnavailable } from "@/components/access/FeatureAccessUnavailable";
-import { checkResearchAccess } from "@/lib/research/access";
+import { checkFeatureAccess } from "@/lib/access/featureAccess";
+import { checkFeatureGateAvailability } from "@/lib/access/featureGateAvailability";
 import { WeeklyPreview } from "./WeeklyPreview";
 import { WeeklyClient } from "./WeeklyClient";
 import { getServerTr } from "@/i18n/serverText";
@@ -18,7 +19,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function WeeklyPage({ searchParams }: { searchParams: Promise<{ report?: string | string[] }> }) {
-  const gate = await checkResearchAccess("weekly");
+  const gate = await checkFeatureGateAvailability("weekly", checkFeatureAccess);
   if (!gate) return <FeatureAccessUnavailable />;
   if (gate.released && !gate.viewer.hasProAccess && gate.viewer.role !== "admin") {
     const { report } = await searchParams;

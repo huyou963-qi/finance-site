@@ -427,10 +427,7 @@
     "startTrial": "Try Pro and read the full analysis",
     "signIn": "Sign in",
     "upgrade": "See Pro plans",
-    "openOilChart": "Explore the oil comparison chart and change the date range",
-    "saveChart": "Save this chart",
-    "chartSaved": "Saved to your bookmarks.",
-    "chartSaveError": "Could not save the chart. Try again."
+    "openOilChart": "Explore the oil comparison chart and change the date range"
   },
   "payment": {
     "status": {

@@ -17,9 +17,34 @@ async function collectPageErrors(page: Page): Promise<string[]> {
   return errors;
 }
 
+async function mockOnlineCheckout(page: Page, withOrder = false) {
+  const order = {
+    id: "fixture-online", orderNo: "1793500000123456789012345678901",
+    productType: "pro_month", amountCny: 39, status: "pending",
+    createdAt: "2026-12-01T00:00:00Z", expiresAt: "2099-01-01T00:00:00Z",
+    channel: "zpay", paymentMethod: "alipay", fulfilledAt: "",
+  };
+  let created = false;
+  await page.route("**/api/billing/orders", async route => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const catalog = await response.json();
+    return route.fulfill({ response, json: { ...catalog, onlineMethods: ["alipay"], orders: created ? [order] : [] } });
+  });
+  if (withOrder) {
+    await page.route("**/api/billing/zpay/checkout", route => {
+      expect(route.request().postDataJSON()).toMatchObject({ productType: "pro_month", method: "alipay" });
+      created = true;
+      return route.fulfill({ json: { order, checkout: { action: "https://zpayz.cn/submit.php", fields: { out_trade_no: order.orderNo } } } });
+    });
+    await page.route("**/api/billing/orders/fixture-online", route => route.fulfill({ json: { order } }));
+  }
+}
+
 test.describe("L3 pricing and order flow", () => {
   test("anonymous visitor sees offers and is prompted to log in before ordering", async ({ page }) => {
     const errors = await collectPageErrors(page);
+    await mockOnlineCheckout(page);
 
     await page.goto("/pricing", { waitUntil: "domcontentloaded" });
     const monthBtn = page.getByRole("button", { name: "选择月付会员" });
@@ -58,16 +83,13 @@ test.describe("L3 pricing and order flow", () => {
       page.locator("form").getByRole("button", { name: "登录", exact: true }).click(),
     ]);
 
+    await mockOnlineCheckout(page, true);
     await page.goto("/pricing", { waitUntil: "domcontentloaded" });
     await expect(page.getByText("当前已具备 Pro 能力")).toBeVisible();
 
     const monthBtn = page.getByRole("button", { name: "选择月付会员" });
     await expect(monthBtn).toBeEnabled();
 
-    // Keep the browser on the order screen and avoid querying the live gateway.
-    await page.route("**/api/billing/orders/*", route =>
-      route.request().method() === "POST" ? route.fulfill({ status: 503, json: {} }) : route.continue(),
-    );
     const [createRes] = await Promise.all([
       page.waitForResponse(
         (res) => res.url().endsWith("/api/billing/zpay/checkout") && res.request().method() === "POST",
