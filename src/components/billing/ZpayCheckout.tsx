@@ -1,6 +1,6 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { INTL_LOCALE } from "@/i18n/locales";
 import { formatNumber } from "@/lib/i18n/format";
 
@@ -29,8 +29,10 @@ export function ZpayCheckout({ initial, onPaid }: { initial: OnlineCheckout | nu
   const [active, setActive] = useState<OnlineCheckout | null>(initial);
   const [hint, setHint] = useState("");
   const [checking, setChecking] = useState(false);
+  const leavingForPayment = useRef(false);
   useEffect(() => {
     if (initial) {
+      leavingForPayment.current = false;
       setActive(initial); setHint("");
       try { sessionStorage.setItem(STORAGE_KEY, initial.order.id); } catch { /* payment still works */ }
     }
@@ -43,9 +45,15 @@ export function ZpayCheckout({ initial, onPaid }: { initial: OnlineCheckout | nu
       if (!res.ok) return;
       const data = await res.json();
       setActive(previous => previous ?? { order: data.order });
+      if (data.order.status === "paid" && data.order.fulfilledAt) {
+        try {
+          if (sessionStorage.getItem(STORAGE_KEY) === id) sessionStorage.removeItem(STORAGE_KEY);
+        } catch { /* ignore */ }
+        onPaid();
+      }
     }).catch(() => {});
     return () => controller.abort();
-  }, []);
+  }, [onPaid]);
 
   const orderId = active?.order.id;
   const settled = active?.order.status === "paid" && Boolean(active.order.fulfilledAt);
@@ -65,8 +73,10 @@ export function ZpayCheckout({ initial, onPaid }: { initial: OnlineCheckout | nu
           if (res.ok) {
             const data = await res.json();
             if (!stopped) setActive(previous => previous?.order.id === orderId ? { ...previous, order: data.order } : previous);
-            if (data.order.status === "paid" && data.order.fulfilledAt) {
-              try { sessionStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
+            if (!stopped && data.order.status === "paid" && data.order.fulfilledAt) {
+              if (!leavingForPayment.current) {
+                try { sessionStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
+              }
               onPaid(); return;
             }
           }
@@ -101,7 +111,10 @@ export function ZpayCheckout({ initial, onPaid }: { initial: OnlineCheckout | nu
     {order.pricingSnapshot && <p className="mt-2 text-xs text-fs-muted">{t("snapshot", { base: money(order.pricingSnapshot.baseCents / 100), discount: money(order.pricingSnapshot.discountCents / 100), campaign: order.pricingSnapshot.campaign && locale !== "en" ? ` · ${order.pricingSnapshot.campaign.name}` : "" })}</p>}
     {!settled && <p className="mt-2 text-xs text-fs-muted">{payable ? t("validUntil", { time: new Date(order.expiresAt).toLocaleString(INTL_LOCALE[locale], { timeZone: "Asia/Shanghai" }) }) : t("alreadyCharged")}</p>}
     <div className="mt-4 flex flex-wrap gap-3">
-      {checkout && payable && checkout.action === "https://zpayz.cn/submit.php" ? <form method="post" action={checkout.action}>
+      {checkout && payable && checkout.action === "https://zpayz.cn/submit.php" ? <form method="post" action={checkout.action} onSubmit={() => {
+        leavingForPayment.current = true;
+        try { sessionStorage.setItem(STORAGE_KEY, order.id); } catch { /* payment still works */ }
+      }}>
         {Object.entries(checkout.fields).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
         <button type="submit" className="rounded-md bg-fs-accent px-4 py-2.5 text-sm text-white">{t("goPay")}</button>
       </form> : null}
