@@ -30,11 +30,17 @@ test.describe("L3 pricing and order flow", () => {
     await expect(page.getByText("请先登录后再下单")).toBeVisible();
 
     const baseUrl = new URL(page.url()).origin;
-    const unauthPost = await page.request.post("/api/billing/orders", {
+    const unauthPost = await page.request.post("/api/billing/zpay/checkout", {
       headers: { Origin: baseUrl },
       data: { productType: "pro_month" },
     });
     expect(unauthPost.status()).toBe(401);
+    const legacyPost = await page.request.post("/api/billing/orders", {
+      headers: { Origin: baseUrl },
+      data: { productType: "pro_month" },
+    });
+    expect(legacyPost.status()).toBe(405);
+    await expect(page.getByText(/人工转账|审核或维护/)).toHaveCount(0);
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
@@ -58,22 +64,28 @@ test.describe("L3 pricing and order flow", () => {
     const monthBtn = page.getByRole("button", { name: "选择月付会员" });
     await expect(monthBtn).toBeEnabled();
 
+    // Keep the browser on the order screen and avoid querying the live gateway.
+    await page.route("**/api/billing/orders/*", route =>
+      route.request().method() === "POST" ? route.fulfill({ status: 503, json: {} }) : route.continue(),
+    );
     const [createRes] = await Promise.all([
       page.waitForResponse(
-        (res) => res.url().includes("/api/billing/orders") && res.request().method() === "POST",
+        (res) => res.url().endsWith("/api/billing/zpay/checkout") && res.request().method() === "POST",
       ),
       monthBtn.click(),
     ]);
-    expect(createRes.status()).toBe(201);
+    expect(createRes.status()).toBe(200);
     const created = (await createRes.json()) as {
       order?: { orderNo?: string; status?: string; productType?: string };
     };
     const orderNo = created.order?.orderNo ?? "";
-    expect(orderNo).toMatch(/^FN-[0-9A-F]{16}$/);
+    expect(orderNo).toMatch(/^\d{31}$/);
     expect(created.order?.status).toBe("pending");
     expect(created.order?.productType).toBe("pro_month");
 
-    await expect(page.getByRole("heading", { name: "付款指引" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "在线支付订单" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "前往 ZPAY 付款" })).toBeVisible();
+    await expect(page.getByText(/系统确认付款后自动开通权益/)).toBeVisible();
     await expect(page.getByText(orderNo).first()).toBeVisible();
     await expect(page.getByRole("heading", { name: "我的订单" })).toBeVisible();
     await expect(page.locator("li", { hasText: orderNo }).first()).toBeVisible();
