@@ -38,6 +38,10 @@ function codeStart(load: () => Promise<CodeStart>): FetchIncrementalHandler {
 
 /** REST：在 scrape 之前按 `source.id` 命中（eurostat / ecb / boj） */
 export const REST_SOURCE_ID_EARLY_HANDLERS: Readonly<Record<string, FetchIncrementalHandler>> = {
+  "fed-z1": async sub => {
+    const { fetchFedZ1Series } = await import("./adapters/fedZ1Adapter");
+    return fetchFedZ1Series(sub.sourceSeriesKey);
+  },
   eurostat: async (sub, fetchStart) => {
     const { fetchEurostatIncremental } = await import("./adapters/eurostatAdapter");
     return fetchEurostatIncremental(sub.instrument.code, fetchStart);
