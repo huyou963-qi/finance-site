@@ -1,4 +1,4 @@
-import { PRIVATE_CREDIT_RULE, Z1_PACKAGE_ID, Z1_PRIVATE_CREDIT_SERIES } from "../usPrivateCreditCatalog";
+import { equivalentZ1FredId, PRIVATE_CREDIT_RULE, Z1_PACKAGE_ID, Z1_PRIVATE_CREDIT_SERIES } from "../usPrivateCreditCatalog";
 import type { ReleasePackageDef } from "../releasePackageTypes";
 import { H6_MONEY_IDS, H8_CORE_IDS } from "../usMoneyCreditCatalog";
 import { CP_FRED_SERIES, CP_WEEKLY_PACKAGE, FINANCING_PROBE_HOURS } from "../usFinancing/catalog";
@@ -9,7 +9,7 @@ import { MANHEIM_MUVVI_CODE, MANHEIM_MUVVI_PACKAGE_ID } from "../manheimMuvvi/ca
 import { EIA_WPSR_PACKAGE_ID, EIA_WPSR_SERIES } from "../eiaWpsr/catalog";
 import { ZILLOW_ZORI_PROBE_HOURS } from "../zillowZori/catalog";
 import { FISCAL_NATIVE_TREASURY, FISCAL_HOLDER_FRED } from "../usFiscalFoundation/catalog";
-import { fredIdsFromLabor, pkg, probePkg, usovCodesForFred } from "./helpers";
+import { ecRule, fredIdsFromLabor, pkg, probePkg, usovCodesForFred } from "./helpers";
 
 /**
  * BLS CPI 月报里的全部序列（季调 CUSR 前缀、未季调 CUUR 前缀与 CPILFENS、各聚合）。
@@ -717,16 +717,20 @@ export const US_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
     sortOrder: 228,
     members: { fredSeriesIds: ["TDSP"] },
   }),
-  probePkg(Z1_PACKAGE_ID, "美国 Z.1 私人部门信用", {
-    labelEn: "Z.1 Financial Accounts — Private Sector Credit",
-    granularity: "QUARTERLY",
-    intervalHours: PRIVATE_CREDIT_RULE.intervalHours,
-    sortOrder: 257,
-    members: {
-      instrumentCodes: Z1_PRIVATE_CREDIT_SERIES.map(row => row.code),
-      fredSeriesIds: ["TCMILBSNNB", "BOGZ1FA114104005Q"],
-    },
-  }),
+  {
+    ...pkg(Z1_PACKAGE_ID, "美国 Z.1 私人部门信用", {
+      labelEn: "Z.1 Financial Accounts — Private Sector Credit",
+      agencyId: "us-frb",
+      granularity: "QUARTERLY",
+      calendar: { countryCodes: ["US"], keywords: ["z.1 financial accounts", "financial accounts of the united states"] },
+      sortOrder: 257,
+      members: {
+        instrumentCodes: Z1_PRIVATE_CREDIT_SERIES.map(row => row.code),
+        fredSeriesIds: ["TCMILBSNNB", "BOGZ1FA114104005Q", ...Z1_PRIVATE_CREDIT_SERIES.map(row => equivalentZ1FredId(row.id))],
+      },
+    }),
+    release: { ...ecRule("QUARTERLY"), fallback: PRIVATE_CREDIT_RULE },
+  },
   probePkg("us.frb.z1_corporate_bonds", "美国 Z.1 非金融企业公司债", {
     labelEn: "Z.1 Financial Accounts — Nonfinancial Corporate Bonds",
     granularity: "QUARTERLY",

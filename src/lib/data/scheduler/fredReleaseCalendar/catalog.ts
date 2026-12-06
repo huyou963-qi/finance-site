@@ -1,3 +1,5 @@
+import { Z1_PACKAGE_ID } from "../usPrivateCreditCatalog";
+
 /**
  * 发布包 → FRED release id 映射（单一真源）。
  *
@@ -111,6 +113,7 @@ export const FRED_RELEASE_IDS_BY_PACKAGE: Readonly<Record<string, readonly numbe
   "us.frb.z1_corporate_bonds": [52],
   /** Z.1 Financial Accounts of the United States (release:52:1) */
   "us.frb.z1_household": [52],
+  [Z1_PACKAGE_ID]: [52],
   /** Weekly Economic Index (Lewis-Mertens-Stock) (release:465:1) */
   "us.fred.weekly_economic_index": [465],
   /** Primary Mortgage Market Survey (release:190:2) */

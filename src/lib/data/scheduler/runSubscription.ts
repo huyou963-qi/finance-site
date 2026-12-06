@@ -202,7 +202,9 @@ export async function runDataSubscription(
       : {inserted:0,fetched:0};
     const rawInserted=rawResult.inserted;
     const { upserted, skipped, inserted, changed, latestObsDate, latestValue } =
-      await upsertMacroObservations(prisma, sub.instrumentId, fetchResult.points);
+      await upsertMacroObservations(prisma, sub.instrumentId, fetchResult.points, {
+        relativeValueTolerance: fetchResult.relativeValueTolerance,
+      });
 
     const newMax = isRawResult ? fetchResult.sourceLatestObsDate : maxObsDate(fetchResult.points);
     const lastObs =

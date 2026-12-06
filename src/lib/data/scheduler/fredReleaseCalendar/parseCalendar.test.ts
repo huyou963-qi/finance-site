@@ -63,6 +63,13 @@ test("MTIS（release 25）真实发布日展开与前后定位", () => {
   assert.equal(lastFredReleaseBefore(occ, now)?.date, "2026-09-16");
 });
 
+test("Z.1 私人部门信用按美联储美东正午排期", () => {
+  const occ = fredReleaseOccurrencesForPackage(calendar({ 52: ["2026-09-11", "2026-12-10"] }), "us.frb.z1_private_credit");
+  assert.deepEqual(occ.map((item) => item.releaseAt.toISOString()), [
+    "2026-09-11T16:00:00.000Z", "2026-12-10T17:00:00.000Z",
+  ]);
+});
+
 test("刚发布 6 秒：next 仍指向本期（60 秒宽限），last 已能看到本期", () => {
   const cal = calendar({ 25: ["2026-09-16", "2026-10-15"] });
   const occ = fredReleaseOccurrencesForPackage(cal, "us.census.mtis");

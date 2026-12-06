@@ -36,7 +36,13 @@ export type UpsertObservationOptions = {
   vintageSource?: string;
   /** 测试/可复现实验可固定捕获时点。 */
   capturedAt?: Date;
+  relativeValueTolerance?: number;
 };
+
+export function observationValuesMatch(a: number, b: number, relativeTolerance = 0): boolean {
+  const difference = Math.abs(a - b);
+  return a === b || (Number.isFinite(difference) && difference <= relativeTolerance * Math.max(Math.abs(a), Math.abs(b)));
+}
 
 export async function upsertMacroObservations(
   prisma: PrismaClient,
@@ -92,7 +98,7 @@ export async function upsertMacroObservations(
       const prev = existingByTime.get(p.obsDate.getTime());
       if (prev === undefined) {
         toInsert.push(p);
-      } else if (prev !== p.value) {
+      } else if (!observationValuesMatch(prev, p.value, options.relativeValueTolerance)) {
         toChange.push(p);
       } else {
         unchanged += 1;

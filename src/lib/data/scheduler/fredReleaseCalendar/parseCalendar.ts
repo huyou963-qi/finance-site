@@ -2,6 +2,7 @@ import { civilTimeInZoneToUtc } from "../civilTime";
 import type { EconomicCalendarEvent } from "../economicCalendar/types";
 import { FRED_RELEASE_NAMES, fredReleaseIdsForPackage } from "./catalog";
 import type { FredReleaseCalendar } from "./client";
+import { Z1_PACKAGE_ID } from "../usPrivateCreditCatalog";
 
 /**
  * FRED `/fred/release/dates` 只给日期，不给时刻。美国统计发布绝大多数在
@@ -39,15 +40,15 @@ function parseYmd(date: string): { y: number; m: number; d: number } | null {
   return { y, m, d };
 }
 
-export function fredReleaseAtFromDate(date: string): Date | null {
+export function fredReleaseAtFromDate(date: string, hour = FRED_RELEASE_HOUR_ET, minute = FRED_RELEASE_MINUTE_ET): Date | null {
   const parts = parseYmd(date);
   if (!parts) return null;
   return civilTimeInZoneToUtc(
     parts.y,
     parts.m,
     parts.d,
-    FRED_RELEASE_HOUR_ET,
-    FRED_RELEASE_MINUTE_ET,
+    hour,
+    minute,
     FRED_RELEASE_TIME_ZONE,
   );
 }
@@ -62,7 +63,8 @@ export function fredReleaseOccurrencesForPackage(
   const out: FredReleaseOccurrence[] = [];
   for (const releaseId of releaseIds) {
     for (const date of calendar.datesByRelease.get(releaseId) ?? []) {
-      const releaseAt = fredReleaseAtFromDate(date);
+      // The Fed publishes the Z.1 archive at noon Eastern.
+      const releaseAt = packageId === Z1_PACKAGE_ID ? fredReleaseAtFromDate(date, 12, 0) : fredReleaseAtFromDate(date);
       if (releaseAt) out.push({ releaseId, date, releaseAt });
     }
   }

@@ -44,31 +44,28 @@ export function parseZ1Csv(csv: string, ids: ReadonlySet<string>): Map<string, Z
 }
 
 export function readFedZ1Archive(bytes: Uint8Array) {
-  const files = unzipSync(bytes, { filter: file => /\.csv$/i.test(file.name) });
-  const byId = new Map<string, { filename: string; csv: string }[]>();
-  const known = new Set(Z1_PRIVATE_CREDIT_SERIES.map(row => `${row.id}.Q`));
-  for (const [path, file] of Object.entries(files)) {
-    const filename = path.split("/").at(-1)?.toLowerCase() ?? "";
-    const csv = strFromU8(file);
-    const header = csv.slice(0, csv.indexOf("\n")).replace(/^\uFEFF/, "");
-    for (const field of parseCsvLine(header)) {
-      const code = field.trim().toUpperCase();
-      if (!known.has(code)) continue;
-      const candidates = byId.get(code) ?? [];
-      candidates.push({ filename, csv });
-      byId.set(code, candidates);
-    }
+  const fileForId = new Map<string, string>();
+  const idsByFile = new Map<string, Set<string>>();
+  for (const row of Z1_PRIVATE_CREDIT_SERIES) {
+    const path = `csv/${row.table.toLowerCase()}.csv`;
+    fileForId.set(row.id, path);
+    const ids = idsByFile.get(path) ?? new Set<string>();
+    ids.add(row.id);
+    idsByFile.set(path, ids);
   }
-  const columns = new Map<string, Z1Column | undefined>();
+  const files = unzipSync(bytes, { filter: file => idsByFile.has(file.name.toLowerCase()) });
+  const filesByPath = new Map(Object.entries(files).map(([path, file]) => [path.toLowerCase(), file]));
+  const columnsByFile = new Map<string, Map<string, Z1Column>>();
   return {
     get(id: string) {
-      if (columns.has(id)) return columns.get(id);
-      const table = Z1_PRIVATE_CREDIT_SERIES.find(row => row.id === id)?.table.toLowerCase();
-      const candidates = byId.get(`${id}.Q`) ?? [];
-      const source = candidates.find(file => file.filename === `${table}.csv`) ?? candidates[0];
-      const column = source ? parseZ1Csv(source.csv, new Set([id])).get(id) : undefined;
-      columns.set(id, column);
-      return column;
+      const path = fileForId.get(id);
+      if (!path) return undefined;
+      if (!columnsByFile.has(path)) {
+        const file = filesByPath.get(path);
+        if (!file) throw new Error(`Z.1 官方发布包缺少 ${path}`);
+        columnsByFile.set(path, parseZ1Csv(strFromU8(file), idsByFile.get(path)!));
+      }
+      return columnsByFile.get(path)?.get(id);
     },
   };
 }
@@ -99,6 +96,8 @@ export async function fetchFedZ1Series(id: string): Promise<FetchIncrementalResu
   ).filter(date => !dates.has(date.getTime())).map(date => date.toISOString().slice(0, 10));
   return {
     ...series,
+    // Prisma's PostgreSQL Float round trip can shift the last binary digits of growth rates.
+    relativeValueTolerance: id.startsWith("FG") ? 4 * Number.EPSILON : undefined,
     sourceLatestObsDate: series.points.at(-1)!.obsDate,
     sourceMetadata: {
       url: Z1_ZIP_URL,

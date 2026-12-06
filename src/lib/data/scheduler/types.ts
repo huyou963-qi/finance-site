@@ -26,6 +26,8 @@ export type FetchIncrementalResult = {
   /** Official dataset identity and revision/estimate flags, preserved in fetch logs. */
   sourceMetadata?: Prisma.InputJsonObject;
   points: ObservationPoint[];
+  /** Ignore only Float round-trip noise when detecting revisions for this source. */
+  relativeValueTolerance?: number;
   sourceLatestObsDate: Date | null;
   skippedInvalid: number;
 };

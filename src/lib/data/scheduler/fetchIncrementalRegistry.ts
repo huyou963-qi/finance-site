@@ -6,6 +6,7 @@
  */
 import type { SubscriptionWithRelations } from "./runSubscription";
 import type { FetchIncrementalResult } from "./types";
+import { Z1_PROVIDER, Z1_SOURCE_ID } from "./usPrivateCreditCatalog";
 
 export type FetchIncrementalHandler = (
   sub: SubscriptionWithRelations,
@@ -37,11 +38,13 @@ function codeStart(load: () => Promise<CodeStart>): FetchIncrementalHandler {
 }
 
 /** REST：在 scrape 之前按 `source.id` 命中（eurostat / ecb / boj） */
+const fetchZ1: FetchIncrementalHandler = async (sub) => {
+  const { fetchFedZ1Series } = await import("./adapters/fedZ1Adapter");
+  return fetchFedZ1Series(sub.sourceSeriesKey);
+};
+
 export const REST_SOURCE_ID_EARLY_HANDLERS: Readonly<Record<string, FetchIncrementalHandler>> = {
-  "fed-z1": async sub => {
-    const { fetchFedZ1Series } = await import("./adapters/fedZ1Adapter");
-    return fetchFedZ1Series(sub.sourceSeriesKey);
-  },
+  [Z1_SOURCE_ID]: fetchZ1,
   eurostat: async (sub, fetchStart) => {
     const { fetchEurostatIncremental } = await import("./adapters/eurostatAdapter");
     return fetchEurostatIncremental(sub.instrument.code, fetchStart);
@@ -370,6 +373,7 @@ export const REST_BIS_FALLBACK: FetchIncrementalHandler = async (sub, fetchStart
 
 /** BULK_FILE：`metadata.scrape.provider` 精确匹配 */
 export const BULK_SCRAPE_PROVIDER_HANDLERS: Readonly<Record<string, FetchIncrementalHandler>> = {
+  [Z1_PROVIDER]: fetchZ1,
   umich_official_csv: async () => {
     const { fetchUmichCsvIncremental } = await import("./adapters/umichCsvAdapter");
     return fetchUmichCsvIncremental();
@@ -495,6 +499,7 @@ export function resolveRestFetchIncremental(
 export function resolveBulkFetchIncremental(
   sub: SubscriptionWithRelations,
 ): FetchIncrementalHandler | null {
+  if (sub.sourceId === Z1_SOURCE_ID) return fetchZ1;
   const scrapeObj = readScrapeObject(sub.instrument.metadata);
   if (!scrapeObj) return null;
   return resolveScrapeProvider(scrapeObj.provider, BULK_SCRAPE_PROVIDER_HANDLERS);
