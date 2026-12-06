@@ -8,6 +8,7 @@ import { isPaidProActive } from "@/lib/billing/access";
 import { prisma } from "@/lib/prisma";
 import { personalReadScope, personalWriteScope, researchResource, researchScope, workspaceReadScope } from "@/lib/researchMcp/oauth";
 import { getResearchUsage } from "@/lib/researchMcp/usage";
+import { McpGuide } from "./McpGuide";
 
 export const dynamic = "force-dynamic";
 export const metadata = { robots: { index: false, follow: false } };
@@ -37,14 +38,18 @@ export default async function AiConnections() {
     [workspaceReadScope]: t("workspaceRead"),
   };
 
-  return <section aria-labelledby="ai-connections-title" className="mx-auto max-w-3xl space-y-6 px-4 py-8">
+  return <section aria-labelledby="ai-connections-title" className="mx-auto max-w-5xl space-y-6 px-4 py-8">
     <h1 id="ai-connections-title" className="text-2xl font-semibold">{t("title")}</h1>
-    {usage ? <section className="space-y-3 rounded border border-fs-border p-4">
-      <p>{t("howTo")}</p>
-      <p className="break-all font-mono text-sm">{resource}</p>
-      <p>{t("usage", { used: usage.used, limit: usage.limit })}</p>
-      <p className="text-sm text-fs-muted">{t("reset", { date: dateTime.format(usage.resetAt) })}</p>
-    </section> : <p>{released ? t("proRequired") : t("unavailable")} {released && <Link href="/pricing" className="text-fs-accent-text underline">{t("viewPlans")}</Link>}</p>}
+    {usage ? <>
+      <p className="text-sm leading-6 text-fs-muted">{t("intro")}</p>
+      <McpGuide />
+      <section className="space-y-2 rounded-lg border border-fs-border p-4 sm:p-6">
+        <h2 className="text-lg font-semibold">{t("usageTitle")}</h2>
+        <p>{t("usage", { used: usage.used, limit: usage.limit })}</p>
+        <p className="text-sm text-fs-muted">{t("reset", { date: dateTime.format(usage.resetAt) })}</p>
+        <p className="text-sm text-fs-muted">{t("usageHelp")}</p>
+      </section>
+    </> : <p>{released ? t("proRequired") : t("unavailable")} {released && <Link href="/pricing" className="text-fs-accent-text underline">{t("viewPlans")}</Link>}</p>}
     {user && <section className="space-y-3">
       <h2 className="text-lg font-semibold">{t("authorizedClients")}</h2>
       {grants.length === 0 && <p className="text-sm text-fs-muted">{t("noConnections")}</p>}
