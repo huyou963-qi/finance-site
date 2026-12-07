@@ -46,8 +46,8 @@ git push -u origin feature/macro-xxx
 
 - 标题：简短说明「做了什么」（中文或英文均可）
 - 填写 PR 模板（变更说明、测试、是否含 migration）
-- 至少 **1 人 Review** 后再合并（建议 2 人改同一模块时）
-- CI 绿灯（完整单元测试 + 架构守卫 + Prisma schema + lint + build）才能合并
+- 人工审阅可选。人工或 AI 编写的变更均按同一套 CI 门槛验收。
+- `main` 的必过检查 `build`、`l3` 和 `billing-integration` 全部通过后即可合并。
 - 合并方式：**Squash merge**（保持 `main` 历史清晰）
 
 合并后：
