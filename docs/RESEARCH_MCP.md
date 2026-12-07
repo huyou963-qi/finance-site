@@ -49,10 +49,13 @@
 | `list_my_stock_templates`、`get_my_stock_template` | 个人读取。查看本人保存的股票数据模板及可传给取数工具的列参数。 |
 | `add_to_my_watchlist` | 个人写入。一次添加最多 10 只站内已登记美股。已存在的标的保留原分组。 |
 | `save_my_stock_template` | 个人写入。另存新的股票数据模板。相同名称及内容可重试，同名不同内容需要换名。 |
+| `preview_stock_template_periods` | 基础研究读取权限。输入现有 `columns` 与 `batchPeriods`，返回展开前后的列数、可保存的 `columns` 和可分批取数的 `queryColumns`。 |
 
 基础权限仍为 `research:read`。客户端可额外请求 `research:personal:read` 或 `research:personal:write`，用户在授权页分别勾选。已有连接可继续读取研究数据，增加个人权限时需重新授权。连接管理页会显示每个授权实际拥有的权限。
 
 股票模板与「股票数据」页面同步，自选与「行情」页面同步。访问范围取自 OAuth 所属账号，写入沿用同一份数据和共享额度。模板可保存网站允许的最多 50 列与 50 只股票，实际 AI 取数仍按现有每次 20 列、10 只股票分批。
+
+预览和另存使用同一套批量配置。`batchPeriods` 可包含 `fiscal`（起止财年季度）、`asOf`（单一截止日或周五／自然月末／自然季末取样）及 `range`（统计区间），各项可用 `indicatorIds` 缩小到输入列里的适用指标。预览只计算列配置；保存仍需用户明确指令和个人写入权限。连接在服务端部署后可刷新工具列表获取新参数。
 
 ## 同业、事件行情与图表
 

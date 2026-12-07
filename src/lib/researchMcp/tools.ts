@@ -8,6 +8,7 @@ import { calculateMarketSeries } from "@/lib/market/calculate";
 import { queryMarketData } from "@/lib/market/data";
 import { getChart, renderChartData, searchCharts } from "@/lib/market/charts";
 import { calculateMarketSchema, day, getChartSchema, MarketError, queryMarketSchema, searchChartsSchema, searchIndicatorsSchema } from "@/lib/market/schema";
+import { applyBatchPeriods, batchColumnCount, batchPeriodTargets, expandBatchPeriod, type BatchPeriod } from "@/lib/equity/stockData/batchPeriods";
 import { INDICATORS, getIndicator } from "@/lib/equity/stockData/indicatorRegistry";
 import { filterIndicators } from "@/lib/equity/stockData/indicatorSearch";
 import { parseColumns, parseSymbols, StockDataRequestError } from "@/lib/equity/stockData/request";
@@ -17,7 +18,7 @@ import { parseTemplateInput, MAX_TEMPLATE_NAME } from "@/lib/equity/stockData/te
 import { saveStockDataTemplate, TemplateStoreError } from "@/lib/equity/stockData/templateStore";
 import { WatchlistStoreError } from "@/lib/data/marketWatchlistStore";
 import {
-  addMyWatchlistStocks, getMyMacroTemplates, getMyScreenerStrategies, getMyTemplate, getMyWatchlist, listMyTemplates, stockDataUrl,
+  addMyWatchlistStocks, getMyMacroTemplates, getMyScreenerStrategies, getMyTemplate, getMyWatchlist, listMyTemplates, stockDataUrl, stockTemplateQueryColumns,
 } from "./personal";
 import { personalReadScope, personalWriteScope, researchScope, researchScopeChallenge, workspaceReadScope, type ResearchScope, type ResearchFeature, type ResearchPrincipal } from "./oauth";
 import { getResearchUsage, ResearchBudgetError, withResearchBudget } from "./usage";
@@ -43,22 +44,25 @@ const search = z.object({
   limit: z.number().int().min(1).max(20).default(10),
 }).strict();
 const year = z.number().int().min(1990).max(2100);
+const quarter = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]);
+const asOf = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("latest") }).strict(),
+  z.object({ kind: z.literal("date"), date: day }).strict(),
+]);
+const range = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("preset"), preset: z.enum(RANGE_PRESETS) }).strict(),
+  z.object({ kind: z.literal("custom"), from: day, to: day }).strict(),
+]);
 const params = z.object({
   period: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("latestFY") }).strict(),
     z.object({ kind: z.literal("latestQ") }).strict(),
     z.object({ kind: z.literal("FY"), year }).strict(),
-    z.object({ kind: z.literal("FQ"), year, q: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]) }).strict(),
+    z.object({ kind: z.literal("FQ"), year, q: quarter }).strict(),
   ]).optional(),
   basis: z.enum(["single", "ttm"]).optional(),
-  asOf: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("latest") }).strict(),
-    z.object({ kind: z.literal("date"), date: day }).strict(),
-  ]).optional(),
-  range: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("preset"), preset: z.enum(RANGE_PRESETS) }).strict(),
-    z.object({ kind: z.literal("custom"), from: day, to: day }).strict(),
-  ]).optional(),
+  asOf: asOf.optional(),
+  range: range.optional(),
   adjust: z.enum(["forward", "none"]).optional(),
 }).strict();
 
@@ -66,6 +70,9 @@ const stockColumn = z.object({
   indicatorId: z.string().max(80),
   params: params.optional(),
 }).strict();
+const templateColumn = stockColumn.extend({
+  params: params.extend({ scale: z.enum(["auto", "raw", "k", "m", "b"]).optional() }).optional(),
+});
 
 const stockQuery = z.object({
   symbols: z.array(z.string().max(24)).min(1).max(10),
@@ -82,16 +89,64 @@ const watchlistWrite = z.object({
   symbols: z.array(z.string().trim().min(1).max(24)).min(1).max(10),
   groupId: groupId.default(null).describe("目标分组 ID，省略或 null 为未分组。"),
 }).strict();
+const fiscalQuarter = z.object({ year, q: quarter }).strict();
+const batchIndicatorIds = z.array(z.string().min(1).max(80)).min(1).max(MAX_COLUMNS).optional()
+  .describe("只修改已在 columns 中且支持此参数的指标。省略时应用到所有适用的输入列。");
+const templateBatchPeriods = z.object({
+  fiscal: z.object({ from: fiscalQuarter, to: fiscalQuarter, indicatorIds: batchIndicatorIds }).strict().optional(),
+  asOf: z.object({
+    value: z.discriminatedUnion("kind", [
+      ...asOf.options,
+      z.object({ kind: z.literal("sample"), frequency: z.enum(["week", "month", "quarter"]), from: day, to: day }).strict(),
+    ]),
+    indicatorIds: batchIndicatorIds,
+  }).strict().optional(),
+  range: z.object({ value: range, indicatorIds: batchIndicatorIds }).strict().optional(),
+}).strict();
+const templatePreview = z.object({
+  columns: z.array(templateColumn).min(1).max(MAX_COLUMNS),
+  batchPeriods: templateBatchPeriods,
+}).strict();
 const templateWrite = z.object({
   name: z.string().trim().min(1).max(MAX_TEMPLATE_NAME),
-  columns: z.array(stockColumn).min(1).max(MAX_COLUMNS),
+  columns: z.array(templateColumn).min(1).max(MAX_COLUMNS),
   symbols: z.array(z.string().trim().min(1).max(24)).max(MAX_SYMBOLS).optional(),
+  batchPeriods: templateBatchPeriods.optional(),
 }).strict();
 
 function supportedStockIndicator(id: string) {
   const def = getIndicator(id);
   // Exchange needs an external directory on a cache miss.
   return def && id !== "sec.exchange" ? def : undefined;
+}
+
+function prepareTemplateColumns(input: z.output<typeof templatePreview>["columns"], changes?: z.output<typeof templateBatchPeriods>) {
+  const columns = parseColumns(input.map((column, i) => ({ ...column, key: `c${i + 1}` })));
+  const requests: Array<{ batch: BatchPeriod; indicatorIds?: string[] }> = [];
+  if (changes?.fiscal) {
+    const { from, to, indicatorIds } = changes.fiscal;
+    requests.push({ batch: { mode: "period", from, to }, indicatorIds });
+  }
+  if (changes?.asOf) requests.push({ batch: { mode: "asOf", value: changes.asOf.value }, indicatorIds: changes.asOf.indicatorIds });
+  if (changes?.range) requests.push({ batch: { mode: "range", value: changes.range.value }, indicatorIds: changes.range.indicatorIds });
+  if (changes && !requests.length) throw new StockDataRequestError("请提供至少一种批量期间");
+  const today = new Date().toISOString().slice(0, 10);
+  const plans = requests.map(({ batch, indicatorIds }) => {
+    const ids = indicatorIds && new Set(indicatorIds);
+    const keys = ids && new Set(columns.filter((column) => ids.has(column.indicatorId)).map((column) => column.key));
+    const targets = batchPeriodTargets(columns, batch.mode, keys);
+    const eligible = new Set(targets.map((target) => target.columns[0]!.indicatorId));
+    if (!targets.length || indicatorIds?.some((id) => !eligible.has(id))) {
+      throw new StockDataRequestError("请选择输入列中支持此期间类型的指标");
+    }
+    const periods = expandBatchPeriod(batch, today);
+    return { targets, periods, projected: batchColumnCount(columns, targets, periods.length) };
+  });
+  // Shrink independent groups first so the shared 50-column limit also works at each expansion step.
+  plans.sort((a, b) => a.projected - b.projected);
+  let nextKey = 0;
+  const expanded = plans.reduce((current, plan) => applyBatchPeriods(current, plan.targets, plan.periods, () => `b${++nextKey}`), columns);
+  return expanded.map((column, i) => ({ ...column, key: `c${i + 1}` }));
 }
 
 function prepareStockQuery(input: z.infer<typeof stockQuery>) {
@@ -351,6 +406,16 @@ export function createResearchMcpServer(user: ResearchPrincipal) {
     () => ({ cost: 1, run: () => listMyTemplates(user.id) }), personalReadScope);
   register("get_my_stock_template", "读取自己的股票数据模板、股票列表和可用于取数的列参数。", z.object({ id: z.string().min(1).max(64) }).strict(), "equity-stock-data",
     ({ id }) => ({ cost: 1, run: () => getMyTemplate(user.id, id) }), personalReadScope);
+  register("preview_stock_template_periods", "预览对输入的股票数据模板列批量设置财季、取值截止日或统计区间后的列配置。不会取数或保存。", templatePreview, "equity-stock-data",
+    ({ columns, batchPeriods }) => {
+      const expanded = prepareTemplateColumns(columns, batchPeriods);
+      return { cost: 1, run: async () => ({
+        beforeColumnCount: columns.length,
+        columnCount: expanded.length,
+        columns: expanded.map(({ indicatorId, params }) => ({ indicatorId, params })),
+        queryColumns: stockTemplateQueryColumns(expanded),
+      }) };
+    });
   register("get_my_macro_templates", "列出你自己的宏观模板；提供模板 ID 时返回图表分组、指标和计算配置。", z.object({
     id: z.string().min(1).max(128).optional(),
   }).strict(), "macro", ({ id }) => ({ cost: 1, run: () => getMyMacroTemplates(user.id, id) }), workspaceReadScope);
@@ -360,12 +425,12 @@ export function createResearchMcpServer(user: ResearchPrincipal) {
 
   register("add_to_my_watchlist", "仅在用户明确要求时，将最多 10 只站内美股加入其自选分组。已有标的保留原分组。", watchlistWrite, "markets",
     input => ({ cost: 2, run: () => addMyWatchlistStocks(user.id, input.symbols, input.groupId) }), personalWriteScope);
-  register("save_my_stock_template", "仅在用户明确要求时另存新的股票数据模板。同名内容冲突时须换名。", templateWrite, "equity-stock-data",
+  register("save_my_stock_template", "仅在用户明确要求时另存新的股票数据模板。可选批量设置报告期、截止日和统计区间。同名内容冲突时须换名。", templateWrite, "equity-stock-data",
     input => {
       if (input.symbols?.length && parseSymbols(input.symbols).ignored.length) {
         throw new StockDataRequestError("股票代码格式不正确");
       }
-      const template = parseTemplateInput({ ...input, columns: input.columns.map((column, i) => ({ ...column, key: `c${i + 1}` })) });
+      const template = parseTemplateInput({ name: input.name, symbols: input.symbols, columns: prepareTemplateColumns(input.columns, input.batchPeriods) });
       return { cost: 2, run: async () => {
         const { created, template: saved } = await saveStockDataTemplate(user.id, template, "create-only");
         return { created, template: saved, websiteUrl: stockDataUrl() };

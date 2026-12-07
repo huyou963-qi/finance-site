@@ -125,7 +125,7 @@ test("SDK discovery exposes separate personal scopes and enforces them before qu
     "get_usage", "search_market_indicators", "query_macro_data", "calculate_macro_series",
     "search_system_charts", "get_system_chart_data", "search_securities", "search_stock_indicators", "query_stock_data",
     "query_stock_quarterly_financials", "compare_stock_macro_quarters",
-    "list_my_stock_templates", "get_my_stock_template", "get_my_macro_templates", "save_my_stock_template",
+    "list_my_stock_templates", "get_my_stock_template", "preview_stock_template_periods", "get_my_macro_templates", "save_my_stock_template",
   ]);
   for (const tool of result.tools) {
     const write = tool.name === "save_my_stock_template";
@@ -142,6 +142,15 @@ test("SDK discovery exposes separate personal scopes and enforces them before qu
     arguments: { symbols: Array.from({ length: 11 }, () => "AAPL"), columns: [{ indicatorId: "sec.name" }] },
   });
   assert.equal(oversized.result.isError, true);
+  const indicatorsOutsideTemplate = await send("tools/call", {
+    name: "preview_stock_template_periods",
+    arguments: {
+      columns: [{ indicatorId: "val.pe" }],
+      batchPeriods: { fiscal: { from: { year: 2024, q: 3 }, to: { year: 2025, q: 2 }, indicatorIds: ["fs.revenue"] } },
+    },
+  });
+  assert.equal(indicatorsOutsideTemplate.result.isError, true);
+  assert.match(indicatorsOutsideTemplate.result.content[0].text, /INVALID_INPUT/);
 
   const phaseTwo: ResearchPrincipal = { ...paid, enabledFeatures: [
     "markets", "equity-ownership", "equity-industries", "weekly", "quant-screener", "forecast-us-nfp",
