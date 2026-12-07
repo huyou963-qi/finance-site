@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { isStaffRole } from "@/lib/auth/types";
 
 type UserRow = {
   id: string; username: string; email: string; phone: string;
@@ -36,6 +37,7 @@ export function AdminUsersClient() {
   const [hint, setHint] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [createFeedback, setCreateFeedback] = useState<{ kind: "success" | "error"; message: string } | null>(null);
   const [create, setCreate] = useState({ username: "", email: "", phone: "", password: "", role: "user", plan: "standard", reason: "", adminPassword: "", adminTotpCode: "" });
 
   const load = useCallback(async () => {
@@ -95,6 +97,7 @@ export function AdminUsersClient() {
   }
 
   async function createUser() {
+    setCreateFeedback(null);
     setCreating(true);
     try {
       const response = await fetch("/api/admin/users", {
@@ -102,12 +105,12 @@ export function AdminUsersClient() {
       });
       const payload = (await response.json()) as { error?: string };
       if (!response.ok) throw new Error(payload.error ?? "创建失败");
+      setCreateFeedback({ kind: "success", message: `已创建用户 ${create.username.trim()}` });
       setCreate({ username: "", email: "", phone: "", password: "", role: "user", plan: "standard", reason: "", adminPassword: "", adminTotpCode: "" });
-      setPage(1);
-      await load();
-      setHint("用户已创建");
+      if (page === 1) void load();
+      else setPage(1);
     } catch (error) {
-      setHint(error instanceof Error ? error.message : "创建失败");
+      setCreateFeedback({ kind: "error", message: error instanceof Error ? error.message : "创建失败" });
     } finally {
       setCreating(false);
     }
@@ -220,17 +223,33 @@ export function AdminUsersClient() {
 
       {myRole === "admin" ? <details className="rounded-lg border border-fs-border p-4">
         <summary className="cursor-pointer font-medium text-fs-text">创建用户</summary>
-        <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void createUser(); }}>
+        <form
+          className="mt-4 grid gap-3 sm:grid-cols-2"
+          onInvalid={() => setCreateFeedback({ kind: "error", message: "请补全必填项并检查输入格式。" })}
+          onSubmit={(event) => { event.preventDefault(); void createUser(); }}
+        >
           {(["username", "email", "phone", "password"] as const).map((key) => <label key={key} className="text-sm text-fs-secondary">
             {{ username: "用户名", email: "邮箱", phone: "手机号", password: "新用户密码" }[key]}
-            <input className={fieldClass} type={key === "password" ? "password" : key === "email" ? "email" : "text"} value={create[key]} onChange={(event) => setCreate((value) => ({ ...value, [key]: event.target.value }))} required={key !== "phone" || create.role !== "admin"} />
+            <input
+              className={fieldClass}
+              type={key === "password" ? "password" : key === "email" ? "email" : key === "phone" ? "tel" : "text"}
+              autoComplete={key === "password" ? "new-password" : "off"}
+              minLength={key === "password" ? 8 : undefined}
+              value={create[key]}
+              onChange={(event) => setCreate((value) => ({ ...value, [key]: event.target.value }))}
+              required={key !== "phone" || !isStaffRole(create.role)}
+            />
           </label>)}
           <label className="text-sm text-fs-secondary">角色<select className={fieldClass} value={create.role} onChange={(event) => setCreate((value) => ({ ...value, role: event.target.value }))}><option value="user">普通用户</option><option value="admin">最高管理员</option><option value="admin_support">客服只读</option><option value="admin_membership">会员运营</option><option value="admin_orders">订单处理</option></select></label>
           <label className="text-sm text-fs-secondary">会员类型<select className={fieldClass} value={create.plan} onChange={(event) => setCreate((value) => ({ ...value, plan: event.target.value }))}><option value="standard">普通用户</option><option value="pro">Pro 用户</option></select></label>
           <label className="text-sm text-fs-secondary sm:col-span-2">创建原因<input className={fieldClass} value={create.reason} onChange={(event) => setCreate((value) => ({ ...value, reason: event.target.value }))} required maxLength={500} /></label>
           <label className="text-sm text-fs-secondary">你的管理员密码<input className={fieldClass} type="password" autoComplete="current-password" value={create.adminPassword} onChange={(event) => setCreate((value) => ({ ...value, adminPassword: event.target.value }))} required /></label>
           <label className="text-sm text-fs-secondary">你的动态验证码<input className={fieldClass} inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={create.adminTotpCode} onChange={(event) => setCreate((value) => ({ ...value, adminTotpCode: event.target.value.replace(/\D/g, "") }))} required /></label>
-          <button className="rounded-md bg-fs-accent px-4 py-2 text-sm text-white disabled:opacity-50 sm:col-span-2" disabled={creating}>创建用户</button>
+          <button className="rounded-md bg-fs-accent px-4 py-2 text-sm text-white disabled:opacity-50 sm:col-span-2" disabled={creating}>{creating ? "正在创建…" : "创建用户"}</button>
+          <div className="sm:col-span-2">
+            <p role="alert" className="text-sm text-fs-negative">{createFeedback?.kind === "error" ? createFeedback.message : null}</p>
+            <p role="status" className="text-sm text-fs-secondary">{createFeedback?.kind === "success" ? createFeedback.message : null}</p>
+          </div>
         </form>
       </details> : null}
     </div>
