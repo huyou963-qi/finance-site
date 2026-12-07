@@ -5,6 +5,7 @@ import { Link } from "@/i18n/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useVisibleFeatures } from "@/hooks/useVisibleFeatures";
 import { randomUUID } from "@/lib/randomId";
+import { applyBatchPeriods, BATCH_PERIOD_MODES, type BatchTarget } from "@/lib/equity/stockData/batchPeriods";
 import { buildColumns, columnCountAfterEdit, editColumns, expandToGroups, multiPeriodCount } from "@/lib/equity/stockData/columns";
 import { buildCsv, buildSheetData, formatCellValue, sortRows, type SortState } from "@/lib/equity/stockData/display";
 import { computeGroupStats } from "@/lib/equity/stockData/groupStats";
@@ -30,6 +31,7 @@ import {
   type StockDataRow,
 } from "@/lib/equity/stockData/types";
 import { DataGrid } from "./DataGrid";
+import { BatchPeriodEditor } from "./BatchPeriodEditor";
 import { IndicatorPanel } from "./IndicatorPanel";
 import { ParamEditor } from "./ParamEditor";
 import { StockPoolPanel, type PickedStock } from "./StockPoolPanel";
@@ -109,6 +111,7 @@ export function StockDataWorkspace() {
   const [selectedCols, setSelectedCols] = useState<Set<string>>(new Set());
   const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [batchEditorOpen, setBatchEditorOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>("table");
   const [leftTab, setLeftTab] = useState<LeftTab>("indicators");
   const [myTemplates, setMyTemplates] = useState<StockDataTemplate[] | null>(null);
@@ -159,7 +162,9 @@ export function StockDataWorkspace() {
         const ignored = new Set(res.ignored.map((s) => normalizeUsTicker(s) ?? s));
         next = { ...d, stocks: d.stocks.filter((s) => !ignored.has(s.symbol)) };
         setNotice(tr("已忽略 {length} 只非美股标的：{v1}{v2}", { length: res.ignored.length, v1: res.ignored.slice(0, 8).join("、"), v2: res.ignored.length > 8 ? tr(" 等") : "" }));
-        setDraft(next);
+        setDraft((current) => ({
+          ...current, stocks: current.stocks.filter((s) => !ignored.has(normalizeUsTicker(s.symbol) ?? s.symbol)),
+        }));
       }
       setResult(res);
       setFetchedKey(fetchSignature(next.stocks.map((s) => s.symbol), next.columns));
@@ -278,6 +283,20 @@ export function StockDataWorkspace() {
     if (editor.mode === "add") insertColumns(editor.defs, params, multi);
     else setDraft((d) => ({ ...d, columns: editColumns(d.columns, editor.keys, params, multi, newKey) }));
     setEditor(null);
+  };
+
+  const applyBatch = (targets: BatchTarget[], periods: ColumnParams[]) => {
+    const columns = applyBatchPeriods(draft.columns, targets, periods, newKey);
+    const survivingKeys = new Set(columns.map((c) => c.key));
+    const removed = (key: string) => draft.columns.some((c) => c.key === key) && !survivingKeys.has(key);
+    setDraft((current) => ({ ...current, columns }));
+    setSelectedCols((keys) => new Set([...keys].filter((key) => survivingKeys.has(key))));
+    setSort((current) => current && removed(current.key) ? null : current);
+    setActiveFilters((list) => list.filter((filter) => !removed(filter.columnKey)));
+    setFilterDraft((filter) => removed(filter.columnKey) ? { ...filter, columnKey: "$symbol" } : filter);
+    setGroupValueKey((key) => removed(key) ? "" : key);
+    setBatchEditorOpen(false);
+    showToast(tr("已应用 · 当前 {length} 列", { length: columns.length }), true);
   };
 
   const totalColumnsFor = (multi: MultiPeriod | undefined) =>
@@ -464,8 +483,11 @@ export function StockDataWorkspace() {
   const canFetch = draft.stocks.length > 0 && draft.columns.length > 0 && !loading;
   const canExport = !!result && !stale && rows.length > 0;
 
+  const canBatchEdit = draft.columns.some((column) =>
+    BATCH_PERIOD_MODES.some((mode) => getIndicator(column.indicatorId)?.params.includes(mode)));
   const actions = [
     { label: tr("修改参数"), run: () => setEditor({ mode: "edit", keys: editableSelected.map((c) => c.key) }), disabled: !editableSelected.length },
+    { label: tr("批量设置期间"), run: () => setBatchEditorOpen(true), disabled: !canBatchEdit },
     { label: tr("删除列"), run: deleteColumns, disabled: !selectedCols.size },
     { label: tr("删除行"), run: deleteRows, disabled: !selectedRows.size },
     { label: tr("清空股票"), run: clearAll, disabled: !draft.stocks.length },
@@ -785,6 +807,10 @@ export function StockDataWorkspace() {
           onConfirm={confirmEditor}
           onCancel={() => setEditor(null)}
         />
+      ) : null}
+
+      {batchEditorOpen ? (
+        <BatchPeriodEditor columns={draft.columns} selectedKeys={selectedCols} onApply={applyBatch} onClose={() => setBatchEditorOpen(false)} />
       ) : null}
 
       {seriesTarget ? (

@@ -4,6 +4,7 @@ import { MarketError } from "@/lib/market/schema";
 import { addMarketWatchlistItems, listMarketWatchlist } from "@/lib/data/marketWatchlistStore";
 import { normalizeUsTicker } from "@/lib/equity/stockData/request";
 import { listStockDataTemplates, getStockDataTemplate } from "@/lib/equity/stockData/templateStore";
+import type { ColumnSpec } from "@/lib/equity/stockData/types";
 import { loadMacroChartPrefsForUser } from "@/lib/data/macroChartPrefs";
 import { toStrategyRow } from "@/lib/quant/screenerStrategies";
 
@@ -55,14 +56,17 @@ export async function listMyTemplates(userId: string) {
   };
 }
 
+export function stockTemplateQueryColumns(columns: readonly ColumnSpec[]) {
+  return columns.filter(c => c.indicatorId !== "sec.exchange").map(({ indicatorId, params }) => {
+    const { scale: _scale, ...queryParams } = params;
+    return { indicatorId, params: queryParams };
+  });
+}
+
 export async function getMyTemplate(userId: string, id: string) {
   const template = await getStockDataTemplate(userId, id);
   if (!template) throw new MarketError("NOT_FOUND", "未找到你自己的股票数据模板");
-  const queryColumns = template.columns.filter(c => c.indicatorId !== "sec.exchange").map(c => {
-    const { scale: _scale, ...queryParams } = c.params;
-    return { indicatorId: c.indicatorId, params: queryParams };
-  });
-  return { template, queryColumns, websiteUrl: stockDataUrl() };
+  return { template, queryColumns: stockTemplateQueryColumns(template.columns), websiteUrl: stockDataUrl() };
 }
 
 export async function getMyMacroTemplates(userId: string, id?: string) {
