@@ -1847,5 +1847,6 @@
   "金额采用各期财报币种。点击期末日期可查看 SEC 原始申报。": "Amounts use each report’s original currency. Select a period end to open the SEC filing.",
   "更早报告期": "Earlier reporting periods",
   "合并净利润": "Consolidated net income",
-  "{form} · {start} 至 {fiscalDate} · 申报 {filed}": "{form} · {start} to {fiscalDate} · filed {filed}"
+  "{form} · {start} 至 {fiscalDate} · 申报 {filed}": "{form} · {start} to {fiscalDate} · filed {filed}",
+  "区间最长 10 年": "Range cannot exceed 10 years"
 }

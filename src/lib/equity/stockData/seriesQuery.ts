@@ -38,13 +38,15 @@ export function buildHistoryColumns(
   }
 
   if (src.kind === "price" || src.kind === "trend" || src.kind === "valuation" || src.kind === "technical" || src.kind === "insider") {
-    // 按月末回溯：最近 12 个截止日
+    if (!def.params.includes("asOf")) return null;
+    // 按月末回溯：最近 N 个截止日（当月截断到 today，避免未来日期触发 noPrice）
     const cols: ColumnSpec[] = [];
     for (let i = years - 1; i >= 0; i--) {
       const d = new Date(Date.UTC(y, Number(today.slice(5, 7)) - 1 - i, 1));
-      // 取该月最后一天
+      // 取该月最后一天，但不超过 today
       const end = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
-      const date = end.toISOString().slice(0, 10);
+      const rawDate = end.toISOString().slice(0, 10);
+      const date = rawDate > today ? today : rawDate;
       cols.push({
         key: `${prefix}${date}`,
         indicatorId,

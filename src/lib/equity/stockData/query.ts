@@ -7,7 +7,8 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getQuarterlyFundamentalsBatch, type QuarterSnapshotRow } from "@/lib/equity/equityFundamentalsStore";
 import { ensureDailyBars, getRawDailyBarWindowsDbOnly } from "@/lib/equity/equityPriceStore";
-import { loadNasdaqSymbolDirectory } from "@/lib/equity/nasdaqSymbolDirectory";
+import { getCachedNasdaqSymbolDirectory, loadNasdaqSymbolDirectory } from "@/lib/equity/nasdaqSymbolDirectory";
+import { findOfflineUsEtf, isSecurityMetadataFund } from "@/lib/equity/usEtfCatalog";
 import { createBoundedCache, estimateJsonBytes } from "@/lib/observability/boundedCache";
 import type { RawDailyBar, SplitEvent } from "@/lib/equity/priceAdjustment";
 import type { InsiderMonthAgg } from "@/lib/quant/insiderFactors";
@@ -105,7 +106,7 @@ async function loadMarketData(plan: MarketPlan, lookup: string[], dbOnly: boolea
     }).catch(() => ({ missing: [] as string[] }));
   }
   const insiderMinMonth = plan.insiderDates.length
-    ? shiftMonths([...plan.insiderDates].sort().at(-1)!, -8).slice(0, 7) + "-01"
+    ? shiftMonths([...plan.insiderDates].sort()[0]!, -8).slice(0, 7) + "-01"
     : null;
   const [barSets, pitSets, insiderMap] = await Promise.all([
     plan.windows.length
@@ -219,10 +220,10 @@ async function readStockData(
       where: { symbol: { in: lookup } },
       select: {
         symbol: true, name: true, gicsSector: true, gicsIndustryGroup: true, gicsIndustry: true,
-        gicsSubIndustry: true, marketCap: true, website: true,
+        gicsSubIndustry: true, marketCap: true, website: true, metadata: true,
       },
     }),
-    dbOnly ? Promise.resolve(null) : directoryWithin(DIRECTORY_WAIT_MS),
+    dbOnly ? Promise.resolve(getCachedNasdaqSymbolDirectory()) : directoryWithin(DIRECTORY_WAIT_MS),
     needsFundamentals ? getQuarterlyFundamentalsBatch(lookup, { since }, db) : Promise.resolve(new Map<string, QuarterSnapshotRow[]>()),
     plan ? loadMarketData(plan, lookup, dbOnly, db) : Promise.resolve(null),
   ]);
@@ -247,13 +248,15 @@ async function readStockData(
   for (const symbol of symbols) {
     const sec = secBy.get(symbol);
     const dir = dirBy.get(symbol);
+    const etf = findOfflineUsEtf(symbol);
     const quarters = fundamentals.get(symbol) ?? [];
     const bars = pick(market?.bars, symbol, (b) => b.length > 0) ?? [];
     const pitByDate = pick(market?.pit, symbol, (m) => [...m.values()].some((r) => r.quarters.length > 0)) ?? new Map();
     const hasPitQuarters = [...pitByDate.values()].some((r) => r.quarters.length > 0);
-    // 美股判定：在证券主表、上市目录、基本面库或行情库任一处出现（目录没加载到时不据此剔除）
-    if (!sec && !dir && !quarters.length && !bars.length && !hasPitQuarters && (directoryReady || dbOnly)) { ignored.push(symbol); continue; }
-    const isFund = dir?.type === "ETF" && !quarters.length && !hasPitQuarters;
+    // 美股判定：在证券主表、上市目录、离线 ETF 目录、基本面库或行情库任一处出现（目录没加载到时不据此剔除）
+    if (!sec && !dir && !etf && !quarters.length && !bars.length && !hasPitQuarters && (directoryReady || dbOnly)) { ignored.push(symbol); continue; }
+    const knownFund = dir?.type === "ETF" || Boolean(etf) || isSecurityMetadataFund(sec?.metadata);
+    const isFund = knownFund && !quarters.length && !hasPitQuarters;
     const insiderMonths = pick(market?.insider, symbol, (x) => x.length > 0) ?? [];
     const resolver = market
       ? createMarketResolver(
@@ -271,8 +274,8 @@ async function readStockData(
       symbol,
       isFund,
       security: {
-        name: sec?.name ?? dir?.name ?? null,
-        exchange: dir?.exchange ?? null,
+        name: sec?.name ?? dir?.name ?? etf?.name ?? null,
+        exchange: dir?.exchange ?? etf?.exchange ?? null,
         gicsSector: sec?.gicsSector ?? null,
         gicsIndustryGroup: sec?.gicsIndustryGroup ?? null,
         gicsIndustry: sec?.gicsIndustry ?? null,

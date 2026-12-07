@@ -3,7 +3,7 @@
 import { useCallback, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Link } from "@/i18n/navigation";
 import { columnHeader, formatCellValue, type SortState } from "@/lib/equity/stockData/display";
-import { getIndicator } from "@/lib/equity/stockData/indicatorRegistry";
+import { getIndicator, takesScale } from "@/lib/equity/stockData/indicatorRegistry";
 import {
   COL_WIDTH_DEFAULT,
   clampColWidth,
@@ -137,7 +137,7 @@ export function DataGrid({
                     <button
                       type="button"
                       onClick={(e) => onSelectCol(c.key, e.ctrlKey || e.metaKey || e.shiftKey)}
-                      onDoubleClick={() => def?.params.length && onEditCol(c.key)}
+                      onDoubleClick={() => def && (def.params.length || takesScale(def)) && onEditCol(c.key)}
                       title={def?.note ? `${h.label}：${tr(def.note)}` : h.label}
                       className="min-w-0 flex-1 text-left"
                     >

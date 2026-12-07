@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { RANGE_PRESET_LABELS, SCALE_LABELS, takesScale } from "@/lib/equity/stockData/indicatorRegistry";
+import { MAX_RANGE_DAYS } from "@/lib/equity/stockData/request";
 import {
   MAX_COLUMNS,
   RANGE_PRESETS,
@@ -72,7 +73,12 @@ export function ParamEditor({ title, indicators, initial, initialMulti, totalCol
   if (isMulti && multi.fromYear > multi.toYear) problems.push(tr("起始财年不能晚于结束财年"));
   if (total > MAX_COLUMNS) problems.push(tr("确定后共 {total} 列，超过 {MAX_COLUMNS} 列上限", { total, MAX_COLUMNS }));
   if (has("asOf") && asOfKind === "date" && !asOfDate) problems.push(tr("请选择截止日"));
-  if (has("range") && rangeChoice === "custom" && (!rangeFrom || !rangeTo || rangeFrom > rangeTo)) problems.push(tr("区间开始日不能晚于结束日"));
+  if (has("range") && rangeChoice === "custom") {
+    if (!rangeFrom || !rangeTo || rangeFrom > rangeTo) problems.push(tr("区间开始日不能晚于结束日"));
+    else if ((Date.parse(`${rangeTo}T00:00:00Z`) - Date.parse(`${rangeFrom}T00:00:00Z`)) / 86_400_000 > MAX_RANGE_DAYS) {
+      problems.push(tr("区间最长 10 年"));
+    }
+  }
 
   const confirm = () => {
     if (problems.length) return;

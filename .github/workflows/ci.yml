@@ -67,6 +67,8 @@ jobs:
         run: npm run test:l3-db
       - name: L3 API contracts
         run: npm run test:l3-api
+      - name: L3 stock-data API, DB and MCP contracts
+        run: npx tsx scripts/test/l3/stock-data.integration.ts
       - name: Prepare Playwright database
         run: |
           npm run test:l3-prepare-e2e

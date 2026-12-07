@@ -17,7 +17,7 @@ import {
 } from "@/lib/equity/stockData/layoutPrefs";
 import { applyResultFilters, FILTER_OP_LABELS, type FilterOp, type ResultFilter } from "@/lib/equity/stockData/resultFilter";
 import { systemTemplates, type StockDataTemplate } from "@/lib/equity/stockData/templates";
-import { getIndicator, INDICATORS, normalizeParams, publicIndicator } from "@/lib/equity/stockData/indicatorRegistry";
+import { columnParamLabel, getIndicator, INDICATORS, normalizeParams, publicIndicator, takesScale } from "@/lib/equity/stockData/indicatorRegistry";
 import { normalizeUsTicker } from "@/lib/equity/stockData/request";
 import {
   MAX_COLUMNS,
@@ -260,17 +260,20 @@ export function StockDataWorkspace() {
 
   const addIndicators = (defs: IndicatorDef[]) => {
     if (!defs.length) return;
-    if (defs.every((d) => !d.params.length)) insertColumns(defs, {});
+    if (defs.every((d) => !d.params.length && !takesScale(d))) insertColumns(defs, {});
     else setEditor({ mode: "add", defs });
   };
 
   const addIndicatorIds = (ids: string[]) =>
     addIndicators(ids.map((id) => PUBLIC_INDICATORS.find((d) => d.id === id)).filter((d): d is IndicatorDef => !!d));
 
-  /** 有参数可改的选中列（多报告期的组自动扩到整组） */
+  /** 有参数或显示单位可改的选中列（多报告期的组自动扩到整组） */
   const editableSelected = useMemo(() => {
     const keys = new Set(expandToGroups(draft.columns, selectedCols));
-    return draft.columns.filter((c) => keys.has(c.key) && getIndicator(c.indicatorId)?.params.length);
+    return draft.columns.filter((c) => {
+      const def = getIndicator(c.indicatorId);
+      return keys.has(c.key) && Boolean(def && (def.params.length || takesScale(def)));
+    });
   }, [draft.columns, selectedCols]);
 
   const confirmEditor = (params: ColumnParams, multi: MultiPeriod | undefined) => {
@@ -305,8 +308,17 @@ export function StockDataWorkspace() {
   };
 
   const deleteColumns = () => {
-    setDraft((d) => ({ ...d, columns: d.columns.filter((c) => !selectedCols.has(c.key)) }));
-    if (sort && selectedCols.has(sort.key)) setSort(null);
+    const removed = new Set(selectedCols);
+    const nextCols = draft.columns.filter((c) => !removed.has(c.key));
+    setDraft((d) => ({ ...d, columns: d.columns.filter((c) => !removed.has(c.key)) }));
+    if (sort && removed.has(sort.key)) setSort(null);
+    setActiveFilters((list) => list.filter((f) => !removed.has(f.columnKey)));
+    if (removed.has(groupValueKey) || !nextCols.some((c) => c.indicatorId === "sec.gicsSector")) {
+      setGroupValueKey("");
+    }
+    if (removed.has(filterDraft.columnKey)) {
+      setFilterDraft((f) => ({ ...f, columnKey: "$symbol" }));
+    }
     setSelectedCols(new Set());
   };
   const deleteRows = () => {
@@ -423,6 +435,9 @@ export function StockDataWorkspace() {
       setDraft((d) => ({ columns, stocks: stocks ?? d.stocks }));
       setSort(null);
       setSelectedCols(new Set());
+      setActiveFilters((list) => list.filter((f) => f.columnKey.startsWith("$")));
+      setGroupValueKey("");
+      if (!filterDraft.columnKey.startsWith("$")) setFilterDraft((f) => ({ ...f, columnKey: "$symbol" }));
       showToast(tr("已应用「{name}」：{length} 列{v2}，点「提取数据」刷新", { name: t.name, length: columns.length, v2: stocks ? tr("、{length} 只股票", { length: stocks.length }) : "" }), true);
     } finally {
       if (seq === applySeq.current) setApplyingTemplate(false);
@@ -521,9 +536,13 @@ export function StockDataWorkspace() {
             >
               <option value="$symbol">{tr("代码")}</option>
               <option value="$name">{tr("简称")}</option>
-              {draft.columns.map((c) => (
-                <option key={c.key} value={c.key}>{tr(getIndicator(c.indicatorId)?.label ?? c.indicatorId)}</option>
-              ))}
+              {draft.columns.map((c) => {
+                const label = tr(getIndicator(c.indicatorId)?.label ?? c.indicatorId);
+                const paramText = columnParamLabel(c.params, tr);
+                return (
+                  <option key={c.key} value={c.key}>{paramText ? `${label} (${paramText})` : label}</option>
+                );
+              })}
             </select>
             <select
               className="min-h-8 rounded border border-fs-border bg-fs-bg px-2"
@@ -558,7 +577,7 @@ export function StockDataWorkspace() {
             ) : null}
           </div>
           {gicsColumnKey && numericColumns.length ? (
-            <div className="hidden flex-wrap items-center gap-2 md:flex">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-fs-muted">{tr("GICS 分组")}</span>
               <select
                 className="min-h-8 rounded border border-fs-border bg-fs-bg px-2"
@@ -567,9 +586,13 @@ export function StockDataWorkspace() {
                 aria-label={tr("分组统计数值列")}
               >
                 <option value="">{tr("选择数值列")}</option>
-                {numericColumns.map((c) => (
-                  <option key={c.key} value={c.key}>{tr(getIndicator(c.indicatorId)?.label ?? c.indicatorId)}</option>
-                ))}
+                {numericColumns.map((c) => {
+                  const label = tr(getIndicator(c.indicatorId)?.label ?? c.indicatorId);
+                  const paramText = columnParamLabel(c.params, tr);
+                  return (
+                    <option key={c.key} value={c.key}>{paramText ? `${label} (${paramText})` : label}</option>
+                  );
+                })}
               </select>
             </div>
           ) : null}

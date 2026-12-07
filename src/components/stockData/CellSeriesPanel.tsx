@@ -127,7 +127,7 @@ export function CellSeriesPanel({ symbol, name, column, onClose }: Props) {
       <div className="relative z-10 flex max-h-[85vh] w-full max-w-2xl flex-col rounded-t-2xl border border-fs-border bg-fs-bg shadow-xl md:rounded-2xl">
         <div className="flex items-start gap-3 border-b border-fs-border px-4 py-3">
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold">{def?.label ?? column.indicatorId}</p>
+            <p className="text-sm font-semibold">{def ? tr(def.label) : column.indicatorId}</p>
             <p className="text-xs text-fs-muted">{symbol} · {name}</p>
           </div>
           <button type="button" onClick={onClose} className="rounded-lg px-2 py-1 text-sm text-fs-muted hover:bg-fs-elevated" aria-label={tr("关闭")}>✕</button>

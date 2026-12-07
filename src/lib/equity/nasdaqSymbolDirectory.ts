@@ -33,6 +33,11 @@ let cache: { until: number; rows: SymbolSearchItem[] } | null = null;
 let pending: Promise<SymbolSearchItem[]> | null = null;
 let retryAt = 0;
 
+/** 零网络 IO 读取当前进程内已缓存的 Nasdaq 上市目录（未命中返回 null） */
+export function getCachedNasdaqSymbolDirectory(): SymbolSearchItem[] | null {
+  return cache?.rows.length ? cache.rows : null;
+}
+
 export async function loadNasdaqSymbolDirectory(): Promise<SymbolSearchItem[]> {
   if (cache && cache.until > Date.now()) return cache.rows;
   if (pending) return pending;

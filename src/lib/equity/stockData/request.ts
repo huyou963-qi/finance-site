@@ -61,7 +61,11 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const MAX_RANGE_DAYS = 3660;
 
 function parseDate(v: unknown, what: string): string {
-  if (typeof v !== "string" || !ISO_DATE.test(v) || Number.isNaN(Date.parse(`${v}T00:00:00Z`)) || v < "1990-01-01" || v > "2100-01-01") {
+  if (typeof v !== "string" || !ISO_DATE.test(v) || v < "1990-01-01" || v > "2100-01-01") {
+    throw new StockDataRequestError(`${what}格式不正确`);
+  }
+  const ts = Date.parse(`${v}T00:00:00Z`);
+  if (Number.isNaN(ts) || new Date(ts).toISOString().slice(0, 10) !== v) {
     throw new StockDataRequestError(`${what}格式不正确`);
   }
   return v;

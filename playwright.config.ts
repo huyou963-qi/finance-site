@@ -13,9 +13,12 @@ export default defineConfig({
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
     baseURL,
+    ...(process.env.PLAYWRIGHT_CHROME_CHANNEL
+      ? { channel: process.env.PLAYWRIGHT_CHROME_CHANNEL }
+      : {}),
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
-    video: "retain-on-failure",
+    video: process.env.PLAYWRIGHT_VIDEO === "off" ? "off" : "retain-on-failure",
   },
   projects: [
     {
