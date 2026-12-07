@@ -22,7 +22,7 @@ export const { GET, POST } = createConsentHandlers({
       return { body: '<h1>请先登录网站</h1><p>登录后回到 AI 客户端重新连接。</p><a href="/">打开 GekkoTech</a>', status: 401 };
     }
     return { body: error instanceof OAuthError && error.code === "pro_required"
-      ? '<h1>需要有效的 Pro 订阅</h1><a href="/pricing">查看 Pro 会员</a>'
+      ? '<h1>需要有效的 Pro 订阅</h1><p>当前账号没有使用 AI 数据连接的权限。</p>'
       : '<h1>AI 数据连接暂不可用</h1>', status: 403 };
   },
 });

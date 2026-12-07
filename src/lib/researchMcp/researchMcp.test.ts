@@ -154,6 +154,13 @@ test("SDK discovery exposes separate personal scopes and enforces them before qu
     "compare_industries", "list_screener_factors", "screen_stocks", "search_research", "get_research", "get_forecast_summary",
     "get_my_watchlist", "get_my_screener_strategies", "add_to_my_watchlist",
   ]);
+  for (const [name, openWorldHint] of [["render_stock_chart_png", false], ["render_stock_event_pack_chart", true]] as const) {
+    const tool = next.result.tools.find((entry: { name: string }) => entry.name === name);
+    assert.deepEqual(tool.annotations, {
+      readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint,
+    });
+    assert.deepEqual(tool.securitySchemes, [{ type: "oauth2", scopes: [researchScope] }]);
+  }
   const deniedInputs = [
     { name: "get_research", arguments: { kind: "article", id: "draft" } },
     { name: "get_forecast_summary", arguments: { forecast: "us-gdp" } },

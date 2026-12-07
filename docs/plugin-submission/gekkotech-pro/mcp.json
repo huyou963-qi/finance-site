@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "gekkotech-pro": {
+      "type": "streamable-http",
+      "url": "https://www.gekkotech.cn/api/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "baseScopes": [
+              "research:read"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

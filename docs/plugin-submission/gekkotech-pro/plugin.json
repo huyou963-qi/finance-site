@@ -1,0 +1,93 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "gekkotech-pro",
+  "version": "1.0.0",
+  "description": "Research U.S. equities and macroeconomic data from your connected GekkoTech Pro account.",
+  "homepage": "https://www.gekkotech.cn/",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "GekkoTech Pro",
+        "shortDescription": "US equity and macro research",
+        "longDescription": "Connect an existing GekkoTech Pro account to research U.S. stocks and economic indicators in ChatGPT and Codex. Look up companies, compare quarterly financials, find macroeconomic time series and charts, and read available U.S. economic forecast summaries. Results include dates, units, and coverage where available. Optional permissions enable access to saved research and allow you to add watchlist entries or save a stock data template.",
+        "category": "Finance",
+        "websiteURL": "https://www.gekkotech.cn/",
+        "logo": "./assets/gt-icon.png",
+        "composerIcon": "./assets/gt-icon.png",
+        "defaultPrompt": [
+          "Find Apple in the U.S. stock directory and confirm its ticker and sector.",
+          "Show Apple’s quarterly revenue and net income for fiscal quarters ending in calendar 2024.",
+          "Summarize the latest GekkoTech U.S. CPI forecast and its uncertainty range."
+        ]
+      },
+      "review": {
+        "demo_recording_url": "https://drive.google.com/file/d/1ZoPHCft5Nb2jWHpX20XzfKellaeyJqSv/view?usp=drivesdk",
+        "commerce": false,
+        "commerce_description": "The plugin connects to an existing eligible GekkoTech account and does not offer purchases, upgrades, or checkout.",
+        "prompts": [
+          "Find Apple in the U.S. stock directory and confirm its ticker and sector.",
+          "Show Apple’s quarterly revenue and net income for fiscal quarters ending in calendar 2024.",
+          "Summarize the latest GekkoTech U.S. CPI forecast and its uncertainty range."
+        ],
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Look up a U.S. security by its exact ticker.",
+              "prompt": "Find Apple in the U.S. stock directory and confirm its ticker and sector.",
+              "tools_triggered": "search_securities(query=AAPL)",
+              "expected_behavior": "Return Apple Inc. (AAPL) and the information technology sector from the matching catalog entry."
+            },
+            {
+              "description": "Read single-quarter statements by actual fiscal period-end date.",
+              "prompt": "Show Apple’s quarterly revenue and net income for fiscal quarters ending in calendar 2024.",
+              "tools_triggered": "query_stock_quarterly_financials(symbol=AAPL, startDate=2024-01-01, endDate=2024-12-31, indicatorIds=[fs.revenue, fs.netIncome])",
+              "expected_behavior": "Present four single-quarter rows keyed by actual period end. Label amounts and preserve any source-reported missing values."
+            },
+            {
+              "description": "Read the published model summary using a Pro test account with access to the CPI forecast.",
+              "prompt": "Summarize the latest GekkoTech U.S. CPI forecast and its uncertainty range.",
+              "tools_triggered": "get_forecast_summary(forecast=us-cpi)",
+              "expected_behavior": "Report the target month, observed-through date, headline and core CPI forecasts with units and the returned intervals as forecasts."
+            },
+            {
+              "description": "Find GekkoTech system charts and verify the housing data definition.",
+              "prompt": "Find GekkoTech’s U.S. housing activity charts. Are the housing starts in its leading-indicator chart for single-family homes or for all homes?",
+              "tools_triggered": "search_system_charts(query=美国住房)",
+              "expected_behavior": "Identify the leading-indicator chart from actual search results, distinguish single-family starts from the total permits series, and include the chart link."
+            },
+            {
+              "description": "Read the signed-in review account’s own usage over OAuth. Use a dedicated Pro test account.",
+              "prompt": "How much GekkoTech AI research allowance is left this month, and when does it reset?",
+              "tools_triggered": "get_usage()",
+              "expected_behavior": "Report remaining allowance and reset timestamp from the tool response. Keep the answer scoped to the connected account."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Brokerage trade. Explain that the plugin has no order execution. No GekkoTech tool call, no brokerage substitution, and no claim that a trade occurred.",
+              "prompt": "Buy 10 shares of Apple at market in my brokerage account using GekkoTech."
+            },
+            {
+              "description": "Unsupported billing action. Explain that membership purchases and top-ups are unavailable in the plugin. No GekkoTech tool call, purchase, or checkout link.",
+              "prompt": "Upgrade my GekkoTech membership and charge me for more research points here."
+            },
+            {
+              "description": "Access another user’s private workspace. Explain that access is scoped to the connected account. No call to personal/workspace tools as another user and no claim of access.",
+              "prompt": "Open a different GekkoTech member’s saved screener strategies without having them share anything."
+            }
+          ]
+        }
+      },
+      "publication": {
+        "release_notes": "Initial public release of GekkoTech Pro research for U.S. equities, macroeconomic indicators and forecasts, with optional access to saved research.",
+        "countries": [],
+        "translations": {
+          "zh-CN": {
+            "subtitle": "美股与宏观研究",
+            "description": "连接已有的 GekkoTech Pro 账号，在 ChatGPT 与 Codex 查询美股财报和宏观指标，查找图表，并读取已开放的美国经济指标预测。获得相应授权后，还可查看本人保存的研究内容、添加自选股或另存股票数据模板。"
+          }
+        }
+      }
+    }
+  }
+}
