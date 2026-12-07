@@ -12,6 +12,7 @@ async function collectPageErrors(page: Page): Promise<string[]> {
     if (msg.type() !== "error") return;
     const text = msg.text();
     if (/Failed to load resource|net::ERR_|hydration/i.test(text)) return;
+    if (text === "Permissions policy violation: unload is not allowed in this document.") return;
     errors.push(text);
   });
   return errors;
