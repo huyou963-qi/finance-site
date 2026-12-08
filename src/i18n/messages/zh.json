@@ -36,6 +36,7 @@
     "usageTitle": "会员月度额度",
     "usageHelp": "同一账号的各个客户端共用每月额度。查看积分余额不消耗积分。",
     "usage": "会员月度额度已使用 {used} / {limit} 点（与回测、稳健性分析共用）",
+    "adminExempt": "管理员账号免月度 AI 积分额度与普通会员业务限流，仅受服务端基础设施保护与安全审计约束。",
     "reset": "额度重置于 {date}（UTC）",
     "proRequired": "此功能需要有效的 Pro 订阅。",
     "unavailable": "AI 数据连接暂未开放。",

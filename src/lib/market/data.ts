@@ -23,10 +23,26 @@ export async function readMarketSeries(input: ReturnType<typeof queryMarketSchem
   const obsDate: Prisma.DateTimeFilter = { gte: start, lte: end, ...(input.cursor ? { gt: new Date(input.cursor) } : {}) };
   const [current, versions] = await prisma.$transaction(async tx => {
     await tx.$executeRaw`SET LOCAL statement_timeout = '12000'`;
-    return Promise.all([
-      tx.macroObservation.findMany({ where: { instrumentId: row.id, obsDate }, orderBy: { obsDate: "asc" }, take: input.maxPoints + 1, select: { obsDate: true, value: true } }),
-      tx.macroObservationVintage.findMany({ where: { instrumentId: row.id, obsDate, ...(input.dataCutoff ? { availableAt: { lte: new Date(input.dataCutoff) } } : {}) }, orderBy: [{ obsDate: "asc" }, { availableAt: "asc" }], take: 20001, select: { obsDate: true, value: true, availableAt: true, realtimeStart: true, source: true, isInitialRelease: true } }),
-    ]);
+    const vintageSelect = { obsDate: true, value: true, availableAt: true, realtimeStart: true, source: true, isInitialRelease: true } as const;
+    if (input.dataCutoff) {
+      return Promise.all([
+        tx.macroObservation.findMany({ where: { instrumentId: row.id, obsDate }, orderBy: { obsDate: "asc" }, take: input.maxPoints + 1, select: { obsDate: true, value: true } }),
+        tx.macroObservationVintage.findMany({ where: { instrumentId: row.id, obsDate, availableAt: { lte: new Date(input.dataCutoff) } }, orderBy: [{ obsDate: "asc" }, { availableAt: "asc" }], take: 20001, select: vintageSelect }),
+      ]);
+    }
+    const pageRows = await tx.macroObservation.findMany({ where: { instrumentId: row.id, obsDate }, orderBy: { obsDate: "asc" }, take: input.maxPoints + 1, select: { obsDate: true, value: true } });
+    if (pageRows.length === 0) {
+      const emptyVintages: { obsDate: Date; value: number; availableAt: Date; realtimeStart: Date | null; source: string; isInitialRelease: boolean }[] = [];
+      return [pageRows, emptyVintages] as [typeof pageRows, typeof emptyVintages];
+    }
+    const pageSlice = pageRows.slice(0, input.maxPoints);
+    const pageVintages = await tx.macroObservationVintage.findMany({
+      where: { instrumentId: row.id, obsDate: { gte: pageSlice[0]!.obsDate, lte: pageSlice.at(-1)!.obsDate } },
+      orderBy: [{ obsDate: "asc" }, { availableAt: "asc" }],
+      take: 20001,
+      select: vintageSelect,
+    });
+    return [pageRows, pageVintages] as [typeof pageRows, typeof pageVintages];
   }, { isolationLevel: "RepeatableRead", timeout: 15000, maxWait: 3000 });
   if (versions.length > 20000) throw new MarketError("RANGE_TOO_LARGE", "版本数据过多，请缩短查询区间");
   const byDate = new Map<string, typeof versions>();

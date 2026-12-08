@@ -19,6 +19,8 @@
 
 每账号滚动一分钟 20 次、同时 2 个查询。全站默认同时 4 个查询，默认每账号每 UTC 自然月 1,000 点会员额度，和网页回测、稳健性分析共用。每次网页任务扣 1 点。短时并发和频率限制只针对 AI 调用。查询按指标数、时间范围和计算规模预扣额度，已开始执行的调用计量包括空结果和执行失败。用量查询不扣点，仍受频率及并发限制。短时限流、并发租约和月用量事务由同一 PostgreSQL 实例在多个进程间共享。
 
+**管理员豁免与基础设施保护**：服务端基于 OAuth 认证后的 `userId` 查询数据库 `User` 记录，仅当 `role === "admin"`、`status === "active"` 且已配置管理员 MFA（`adminTotpSecret`）时生效，不依赖任何客户端参数、请求头或连接名称（`admin_support` 等限定后台岗位不豁免）。管理员调用不扣减月度 AI 积分、不受普通会员 `20 次/分钟` 与 `2 并发` 业务限流约束；但继续保留 OAuth 认证、Scope 与功能权限校验、单次查询数据量上限与数据库查询超时，以及独立的基础设施并发池（默认 `RESEARCH_MCP_ADMIN_CONCURRENCY=4`，与普通会员池隔离，全站硬并发上限 `RESEARCH_MCP_INFRA_MAX_CONCURRENCY=8`）和异常流量熔断（默认 `RESEARCH_MCP_ADMIN_SAFETY_CALLS_PER_MINUTE=300`）。每次调用（含管理员）均记录结构化安全审计日志（`userId`、`role`、`adminExempt`、`grantId`、`clientId`、`toolName`、`calledAt`、`durationMs`、`status`、`errorCode`、`estimatedPoints`、`chargedPoints`、`responseBytes`）。
+
 批量股票工具的单季毛利率与季度财务查询使用同一取值逻辑，均返回 `grossMarginSource`。两者优先保留已有毛利率，来源标记为 `stored`，入库值可能已由财报科目计算。缺失时，只用同季同口径的毛利润与营收，或营业成本与营收计算，返回相应的 `grossMarginSource`。季度对齐使用最新可得观测，保留聚合口径和配对缺口，要求同时具备宏观和股票数据功能权限。
 
 限流和额度错误保留原有 `code`，增加 `reason`、`retryAfterSeconds` 和 `retryAt`。并发等待值为建议退避时间。额度拒绝返回剩余点数、请求所需点数及重置时间；单次请求超过月上限时，重试时间为空，需缩小查询。
