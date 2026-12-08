@@ -105,7 +105,7 @@ async function loadMarketData(plan: MarketPlan, lookup: string[], dbOnly: boolea
     }).catch(() => ({ missing: [] as string[] }));
   }
   const insiderMinMonth = plan.insiderDates.length
-    ? shiftMonths([...plan.insiderDates].sort().at(-1)!, -8).slice(0, 7) + "-01"
+    ? shiftMonths([...plan.insiderDates].sort()[0]!, -8).slice(0, 7) + "-01"
     : null;
   const [barSets, pitSets, insiderMap] = await Promise.all([
     plan.windows.length

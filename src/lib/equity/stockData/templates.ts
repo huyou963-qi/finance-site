@@ -3,6 +3,7 @@
  */
 
 import { buildColumns } from "./columns";
+import { parseStockChartBoard, type StockChartBoard } from "./chartConfig";
 import { getIndicator, publicIndicator } from "./indicatorRegistry";
 import { parseColumns, parseSymbols, StockDataRequestError } from "./request";
 import { MAX_SYMBOLS, type ColumnParams, type ColumnSpec, type MultiPeriod } from "./types";
@@ -15,6 +16,7 @@ export type StockDataTemplate = {
   name: string;
   columns: ColumnSpec[];
   symbols: string[] | null;
+  charts?: StockChartBoard;
   updatedAt?: string;
   system?: boolean;
   /**
@@ -147,17 +149,25 @@ export function systemTemplates(newKey: () => string): StockDataTemplate[] {
 }
 
 /** 用户模板的写入校验：名称、列（与查询同一套校验）、可选的股票列表 */
-export function parseTemplateInput(body: unknown): { name: string; columns: ColumnSpec[]; symbols: string[] | null } {
+export function parseTemplateInput(body: unknown): { name: string; columns: ColumnSpec[]; symbols: string[] | null; charts?: StockChartBoard } {
   const o = (body ?? {}) as Record<string, unknown>;
   const name = typeof o.name === "string" ? o.name.trim() : "";
   if (!name) throw new StockDataRequestError("请填写模板名称");
   if (name.length > MAX_TEMPLATE_NAME) throw new StockDataRequestError(`模板名称最多 ${MAX_TEMPLATE_NAME} 个字`);
-  const columns = parseColumns(o.columns);
   let symbols: string[] | null = null;
   if (Array.isArray(o.symbols) && o.symbols.length) {
     symbols = parseSymbols(o.symbols).symbols.slice(0, MAX_SYMBOLS);
   }
-  return { name, columns, symbols };
+  let charts: StockChartBoard | undefined;
+  if (o.charts !== undefined) {
+    try {
+      charts = parseStockChartBoard(o.charts);
+    } catch {
+      throw new StockDataRequestError("请核对图表模板配置");
+    }
+  }
+  const columns = charts?.charts.length && Array.isArray(o.columns) && !o.columns.length ? [] : parseColumns(o.columns);
+  return { name, columns, symbols, ...(charts ? { charts } : {}) };
 }
 
 /** 库里读出的模板：列定义随注册表演进，读出时再校验一遍，失效的列丢掉 */

@@ -63,10 +63,11 @@ export function stockTemplateQueryColumns(columns: readonly ColumnSpec[]) {
   });
 }
 
-export async function getMyTemplate(userId: string, id: string) {
+export async function getMyTemplate(userId: string, id: string, includeCharts = false) {
   const template = await getStockDataTemplate(userId, id);
   if (!template) throw new MarketError("NOT_FOUND", "未找到你自己的股票数据模板");
-  return { template, queryColumns: stockTemplateQueryColumns(template.columns), websiteUrl: stockDataUrl() };
+  const { charts: _charts, ...tableTemplate } = template;
+  return { template: includeCharts ? template : tableTemplate, queryColumns: stockTemplateQueryColumns(template.columns), websiteUrl: stockDataUrl() };
 }
 
 export async function getMyMacroTemplates(userId: string, id?: string) {

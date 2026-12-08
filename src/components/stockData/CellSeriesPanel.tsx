@@ -17,13 +17,14 @@ type Props = {
   symbol: string;
   name: string;
   column: ColumnSpec;
+  onAddChart?: () => void;
   onClose: () => void;
 };
 
 /**
  * 点格子弹出的时序面板：对同一指标拉多期/多截止日，用现有 query 接口，简单折线展示。
  */
-export function CellSeriesPanel({ symbol, name, column, onClose }: Props) {
+export function CellSeriesPanel({ symbol, name, column, onClose, onAddChart }: Props) {
   const tr = useTr();
   const def = getIndicator(column.indicatorId);
   const [loading, setLoading] = useState(true);
@@ -130,6 +131,7 @@ export function CellSeriesPanel({ symbol, name, column, onClose }: Props) {
             <p className="text-sm font-semibold">{def?.label ?? column.indicatorId}</p>
             <p className="text-xs text-fs-muted">{symbol} · {name}</p>
           </div>
+          {onAddChart ? <button type="button" onClick={onAddChart} className="min-h-10 shrink-0 rounded-lg border border-fs-border px-3 text-xs hover:bg-fs-elevated md:min-h-8">{tr("加入图表")}</button> : null}
           <button type="button" onClick={onClose} className="rounded-lg px-2 py-1 text-sm text-fs-muted hover:bg-fs-elevated" aria-label={tr("关闭")}>✕</button>
         </div>
         <div className="min-h-0 flex-1 p-4">

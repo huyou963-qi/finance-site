@@ -4,9 +4,11 @@ import dynamic from "next/dynamic";
 import { Link } from "@/i18n/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useVisibleFeatures } from "@/hooks/useVisibleFeatures";
+import { STOCK_DATA_CHARTS_FEATURE_ID } from "@/lib/access/featureCatalog";
 import { randomUUID } from "@/lib/randomId";
 import { applyBatchPeriods, BATCH_PERIOD_MODES, type BatchTarget } from "@/lib/equity/stockData/batchPeriods";
 import { buildColumns, columnCountAfterEdit, editColumns, expandToGroups, multiPeriodCount } from "@/lib/equity/stockData/columns";
+import { EMPTY_STOCK_CHART_BOARD, isStockChartMetric, MAX_STOCK_CHARTS, MAX_STOCK_CHART_SYMBOLS, newStockChart, readStockChartBoard, stockMetricFromColumn, type StockChartBoard } from "@/lib/equity/stockData/chartConfig";
 import { buildCsv, buildSheetData, formatCellValue, sortRows, type SortState } from "@/lib/equity/stockData/display";
 import { computeGroupStats } from "@/lib/equity/stockData/groupStats";
 import {
@@ -42,10 +44,11 @@ const CellSeriesPanel = dynamic(
   () => import("./CellSeriesPanel").then((m) => m.CellSeriesPanel),
   { ssr: false },
 );
+const StockChartsWorkspace = dynamic(() => import("./StockChartsWorkspace"), { ssr: false });
 
-type Draft = { stocks: PickedStock[]; columns: ColumnSpec[] };
+type Draft = { stocks: PickedStock[]; columns: ColumnSpec[]; charts?: StockChartBoard; chartName?: string };
 type Editor = { mode: "add"; defs: IndicatorDef[] } | { mode: "edit"; keys: string[] };
-type MobileTab = "stocks" | "indicators" | "table";
+type MobileTab = "stocks" | "indicators" | "table" | "charts";
 type LeftTab = "indicators" | "templates";
 
 const DRAFT_KEY = "gekko.stockData.draft.v1";
@@ -86,6 +89,8 @@ function readDraft(): Draft | null {
     return {
       stocks: d.stocks.filter((s) => typeof s?.symbol === "string").slice(0, MAX_SYMBOLS),
       columns: d.columns.filter((c) => typeof c?.key === "string" && getIndicator(c.indicatorId)).slice(0, MAX_COLUMNS),
+      charts: readStockChartBoard(d.charts),
+      chartName: typeof d.chartName === "string" ? d.chartName.slice(0, 60) : undefined,
     };
   } catch {
     return null;
@@ -99,6 +104,7 @@ function writeDraft(d: Draft) {
 export function StockDataWorkspace() {
   const tr = useTr();
   const features = useVisibleFeatures();
+  const canUseCharts = features.can(STOCK_DATA_CHARTS_FEATURE_ID) && !features.locked(STOCK_DATA_CHARTS_FEATURE_ID);
   const [draft, setDraft] = useState<Draft>({ stocks: [], columns: [] });
   const [restored, setRestored] = useState(false);
   const [result, setResult] = useState<StockDataResponse | null>(null);
@@ -113,6 +119,7 @@ export function StockDataWorkspace() {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [batchEditorOpen, setBatchEditorOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>("table");
+  const [chartEditing, setChartEditing] = useState<string | null>(null);
   const [leftTab, setLeftTab] = useState<LeftTab>("indicators");
   const [myTemplates, setMyTemplates] = useState<StockDataTemplate[] | null>(null);
   const [templateError, setTemplateError] = useState("");
@@ -134,6 +141,8 @@ export function StockDataWorkspace() {
 
   const draftKey = fetchSignature(draft.stocks.map((s) => s.symbol), draft.columns);
   const stale = !!result && fetchedKey !== draftKey;
+  const showCharts = canUseCharts && mobileTab === "charts";
+  const tableSelected = mobileTab === "table" || (mobileTab === "charts" && !canUseCharts);
 
   const showToast = useCallback((text: string, goTable = false) => {
     setToast({ text, goTable });
@@ -271,6 +280,43 @@ export function StockDataWorkspace() {
 
   const addIndicatorIds = (ids: string[]) =>
     addIndicators(ids.map((id) => PUBLIC_INDICATORS.find((d) => d.id === id)).filter((d): d is IndicatorDef => !!d));
+
+  const updateChartBoard = (charts: StockChartBoard) => setDraft((current) => ({ ...current, charts }));
+
+  const addChartColumns = (columns: readonly ColumnSpec[], symbols: string[] = []) => {
+    const board = draft.charts ?? EMPTY_STOCK_CHART_BOARD;
+    const metrics = new Map(columns.filter((column) => isStockChartMetric(column.indicatorId)).map((column) => {
+      const metric = stockMetricFromColumn(column);
+      return [JSON.stringify(metric), metric];
+    }));
+    const additions = [...metrics.values()].slice(0, MAX_STOCK_CHARTS - board.charts.length).map((metric) => newStockChart(newKey(), metric));
+    if (!additions.length) return;
+    updateChartBoard({
+      ...board,
+      charts: [...board.charts, ...additions],
+      ...(symbols.length ? { symbols: symbols.slice(0, MAX_STOCK_CHART_SYMBOLS) } : {}),
+    });
+    setMobileTab("charts");
+    setChartEditing(additions[0]!.id);
+    setSeriesTarget(null);
+  };
+
+  const applyChartSample = () => {
+    const symbols = ["NVDA", "AMD", "AVGO"];
+    const additions = symbols.filter((symbol) => !draft.stocks.some((stock) => stock.symbol === symbol)).map((symbol) => ({ symbol, name: symbol }));
+    if (draft.stocks.length + additions.length > MAX_SYMBOLS) {
+      showToast(tr("股票池已满，请先移除一些股票"));
+      return;
+    }
+    setDraft((current) => ({
+      ...current, stocks: [...current.stocks, ...additions], chartName: tr("半导体财务与走势对比"),
+      charts: {
+        years: 2, symbols,
+        charts: ["fs.revenue", "fs.grossMargin", "val.pe", "px.close"].map((indicatorId) => newStockChart(newKey(), { indicatorId })),
+      },
+    }));
+    setChartEditing(null);
+  };
 
   /** 有参数可改的选中列（多报告期的组自动扩到整组） */
   const editableSelected = useMemo(() => {
@@ -439,7 +485,13 @@ export function StockDataWorkspace() {
         }
       }
       if (seq !== applySeq.current) return;
-      setDraft((d) => ({ columns, stocks: stocks ?? d.stocks }));
+      setDraft((d) => ({
+        columns, stocks: stocks ?? d.stocks,
+        charts: canUseCharts && t.charts ? { ...t.charts, ...(withStocks ? {} : { symbols: undefined }) } : undefined,
+        chartName: canUseCharts && t.charts ? t.name : undefined,
+      }));
+      setChartEditing(null);
+      if (canUseCharts && t.charts?.charts.length) setMobileTab("charts");
       setSort(null);
       setSelectedCols(new Set());
       showToast(tr("已应用「{name}」：{length} 列{v2}，点「提取数据」刷新", { name: t.name, length: columns.length, v2: stocks ? tr("、{length} 只股票", { length: stocks.length }) : "" }), true);
@@ -468,12 +520,18 @@ export function StockDataWorkspace() {
       const r = await fetch("/api/equity/stock-data/templates", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, columns: draft.columns, symbols: saving.withStocks ? draft.stocks.map((s) => s.symbol) : null }),
+        body: JSON.stringify({
+          name, columns: draft.columns, symbols: saving.withStocks ? draft.stocks.map((s) => s.symbol) : null,
+          ...(canUseCharts && draft.charts ? { charts: {
+            ...draft.charts, ...(saving.withStocks ? {} : { symbols: undefined }),
+          } } : {}),
+        }),
       });
       const j = await r.json();
       if (!r.ok) { setSaving({ ...saving, busy: false, error: j.error || tr("保存失败") }); return; }
       setSaving(null);
       setMyTemplates(null);
+      if (draft.charts) setDraft((current) => ({ ...current, chartName: name }));
       showToast(j.overwritten ? tr("已覆盖模板「{name}」", { name }) : tr("已保存模板「{name}」", { name }));
     } catch {
       setSaving({ ...saving, busy: false, error: tr("网络异常，保存失败") });
@@ -485,13 +543,26 @@ export function StockDataWorkspace() {
 
   const canBatchEdit = draft.columns.some((column) =>
     BATCH_PERIOD_MODES.some((mode) => getIndicator(column.indicatorId)?.params.includes(mode)));
+  const chartColumns = draft.columns.filter((column) => selectedCols.has(column.key) && isStockChartMetric(column.indicatorId));
+  const canAddCharts = (draft.charts?.charts.length ?? 0) < MAX_STOCK_CHARTS;
+  const saveAction = {
+    label: tr("保存模板"), run: () => setSaving({
+      name: showCharts ? draft.chartName ?? "" : "",
+      withStocks: Boolean(showCharts && draft.charts?.symbols?.length && draft.stocks.length),
+      busy: false, error: "",
+    }),
+    disabled: !draft.columns.length && !(canUseCharts && draft.charts?.charts.length),
+  };
   const actions = [
     { label: tr("修改参数"), run: () => setEditor({ mode: "edit", keys: editableSelected.map((c) => c.key) }), disabled: !editableSelected.length },
     { label: tr("批量设置期间"), run: () => setBatchEditorOpen(true), disabled: !canBatchEdit },
     { label: tr("删除列"), run: deleteColumns, disabled: !selectedCols.size },
     { label: tr("删除行"), run: deleteRows, disabled: !selectedRows.size },
     { label: tr("清空股票"), run: clearAll, disabled: !draft.stocks.length },
-    { label: tr("保存模板"), run: () => setSaving({ name: "", withStocks: false, busy: false, error: "" }), disabled: !draft.columns.length },
+    ...(canUseCharts ? [{
+      label: tr("将选中列加入图表"), run: () => addChartColumns(chartColumns, [...selectedRows]), disabled: !canAddCharts || !chartColumns.length,
+    }] : []),
+    saveAction,
     {
       label: layout.freezeIdentity ? tr("取消冻结列") : tr("冻结代码列"),
       run: () => patchLayout({ freezeIdentity: !layout.freezeIdentity }),
@@ -650,6 +721,16 @@ export function StockDataWorkspace() {
       {/* 工具条 */}
       <div className="flex flex-wrap items-center gap-2 border-b border-fs-border px-3 py-2 md:py-1 md:px-4">
         <h1 className="mr-2 text-base md:text-sm font-semibold">{tr("股票数据")}</h1>
+        {canUseCharts ? (
+          <div role="group" aria-label={tr("股票数据视图")} className="hidden rounded-lg border border-fs-border bg-fs-elevated p-0.5 md:flex">
+            <button type="button" aria-pressed={!showCharts} className={`rounded-md px-2.5 py-1 text-xs ${!showCharts ? "bg-fs-bg font-semibold text-fs-accent-text" : "text-fs-muted"}`} onClick={() => setMobileTab("table")}>{tr("表格")}</button>
+            <button type="button" aria-pressed={showCharts} className={`rounded-md px-2.5 py-1 text-xs ${showCharts ? "bg-fs-bg font-semibold text-fs-accent-text" : "text-fs-muted"}`} onClick={() => setMobileTab("charts")}>{tr("图表")}</button>
+          </div>
+        ) : null}
+        {showCharts ? (
+          <button type="button" className="min-h-9 rounded-lg border border-fs-border px-3 text-sm hover:bg-fs-elevated disabled:opacity-40 md:min-h-7 md:text-xs"
+            disabled={saveAction.disabled} onClick={saveAction.run}>{saveAction.label}</button>
+        ) : <>
         <button
           type="button"
           onClick={() => { void fetchData(draft); setMobileTab("table"); }}
@@ -691,28 +772,34 @@ export function StockDataWorkspace() {
           {activeFilters.length ? <span className="ml-2">{tr("显示 {length} 行", { length: rows.length })}</span> : null}
           {loading && result ? <span className="ml-2">{tr("刷新中…")}</span> : null}
         </span>
+        </>}
       </div>
 
       {/* 手机：三个标签 */}
       <div role="tablist" aria-label={tr("股票数据视图")} className="flex border-b border-fs-border md:hidden">
-        {([["stocks", tr("股票 {length}", { length: draft.stocks.length })], ["indicators", tr("指标 {length}", { length: draft.columns.length })], ["table", tr("表格")]] as [MobileTab, string][]).map(([id, label]) => (
+        {([["stocks", tr("股票 {length}", { length: draft.stocks.length })], ["indicators", tr("指标 {length}", { length: draft.columns.length })], ["table", tr("表格")],
+          ...(canUseCharts ? [["charts", tr("图表")]] : []),
+        ] as [MobileTab, string][]).map(([id, label]) => (
           <button
             key={id}
             type="button"
             role="tab"
-            aria-selected={mobileTab === id}
+            aria-selected={id === "table" ? tableSelected : mobileTab === id}
             onClick={() => setMobileTab(id)}
-            className={`min-h-10 md:min-h-8 flex-1 text-sm md:text-xs ${mobileTab === id ? "border-b-2 border-fs-accent font-semibold" : "text-fs-muted"}`}
+            className={`min-h-10 md:min-h-8 flex-1 text-sm md:text-xs ${(id === "table" ? tableSelected : mobileTab === id) ? "border-b-2 border-fs-accent font-semibold" : "text-fs-muted"}`}
           >
             {label}
           </button>
         ))}
       </div>
 
-      <div className="flex min-h-0 flex-1">
+      {showCharts ? (
+        <StockChartsWorkspace board={draft.charts ?? EMPTY_STOCK_CHART_BOARD} title={draft.chartName} stocks={draft.stocks}
+          editing={chartEditing} onEdit={setChartEditing} onChange={updateChartBoard} onSample={applyChartSample} onPickStocks={() => setMobileTab("stocks")} />
+      ) : <div className="flex min-h-0 flex-1">
         {/* 电脑：左栏上下两块（可拖宽）；手机：按标签只显示其一 */}
         <aside
-          className={`relative min-h-0 w-full flex-col border-fs-border md:flex md:shrink-0 md:border-r md:w-[var(--sd-left-w)] ${mobileTab === "table" ? "hidden" : "flex"}`}
+          className={`relative min-h-0 w-full flex-col border-fs-border md:flex md:shrink-0 md:border-r md:w-[var(--sd-left-w)] ${tableSelected ? "hidden" : "flex"}`}
           style={{ ["--sd-left-w" as string]: `${layout.leftWidthPx}px` }}
         >
           <div className={`min-h-0 flex-col md:flex md:flex-[3] md:border-b md:border-fs-border ${mobileTab === "indicators" ? "flex flex-1" : "hidden"}`}>
@@ -747,11 +834,11 @@ export function StockDataWorkspace() {
             className="absolute inset-y-0 right-0 z-30 hidden w-1.5 cursor-col-resize hover:bg-fs-accent/30 md:block"
           />
         </aside>
-        <section aria-label={tr("数据表格")} className={`min-h-0 min-w-0 flex-1 flex-col md:flex ${mobileTab === "table" ? "flex" : "hidden"}`}>
+        <section aria-label={tr("数据表格")} className={`min-h-0 min-w-0 flex-1 flex-col md:flex ${tableSelected ? "flex" : "hidden"}`}>
           {tableArea}
           <p className="border-t border-fs-border px-3 py-1.5 text-xs text-fs-muted">{tr("财务数据来自上市公司公开披露的定期报告，取最新修订值；报告期按公司财年。估值只用截止日之前已披露的财报。悬停单元格可看实际报告期或交易日；点击格子可看时序。")}</p>
         </section>
-      </div>
+      </div>}
 
       {toast ? (
         <div role="status" className="fixed inset-x-4 bottom-4 z-[150] mx-auto flex max-w-md items-center gap-3 rounded-lg bg-fs-text px-4 py-3 text-sm md:text-xs text-white shadow-lg">
@@ -775,6 +862,7 @@ export function StockDataWorkspace() {
           >
             <h2 className="text-base md:text-sm font-semibold">{tr("保存模板")}</h2>
             <p className="mt-1 text-xs text-fs-muted">{tr("保存当前的")} {draft.columns.length} {tr("列及其参数；同名模板会被覆盖。")}</p>
+            {canUseCharts && draft.charts?.charts.length ? <p className="mt-1 text-xs text-fs-muted">{tr("随模板保存 {length} 张图表", { length: draft.charts.charts.length })}</p> : null}
             <input
               autoFocus
               maxLength={60}
@@ -818,6 +906,8 @@ export function StockDataWorkspace() {
           symbol={seriesTarget.symbol}
           name={seriesTarget.name}
           column={seriesTarget.column}
+          onAddChart={canUseCharts && canAddCharts && isStockChartMetric(seriesTarget.column.indicatorId)
+            ? () => addChartColumns([seriesTarget.column], [seriesTarget.symbol]) : undefined}
           onClose={() => setSeriesTarget(null)}
         />
       ) : null}

@@ -1,17 +1,20 @@
 import { isDeepStrictEqual } from "node:util";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { readStockChartBoard } from "./chartConfig";
 import { MAX_TEMPLATES, parseTemplateInput, readStoredColumns, type StockDataTemplate } from "./templates";
 
-type StoredTemplate = { id: string; name: string; columns: unknown; symbols: unknown; updatedAt: Date };
+type StoredTemplate = { id: string; name: string; columns: unknown; symbols: unknown; charts: unknown; updatedAt: Date };
 export class TemplateStoreError extends Error {
   constructor(public readonly code: "TEMPLATE_LIMIT" | "TEMPLATE_NAME_EXISTS", message: string) { super(message); }
 }
 
 function toTemplate(row: StoredTemplate): StockDataTemplate {
+  const charts = readStockChartBoard(row.charts);
   return {
     id: row.id, name: row.name, columns: readStoredColumns(row.columns),
     symbols: Array.isArray(row.symbols) ? row.symbols.filter((s): s is string => typeof s === "string") : null,
+    ...(charts ? { charts } : {}),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
@@ -35,7 +38,8 @@ export async function saveStockDataTemplate(userId: string, input: ReturnType<ty
     if (existing && mode === "create-only") {
       const saved = toTemplate(existing);
       // Compare the stored document so retired columns do not turn a conflict into a retry.
-      if (!isDeepStrictEqual(existing.columns, input.columns) || !isDeepStrictEqual(saved.symbols, input.symbols)) {
+      if (!isDeepStrictEqual(existing.columns, input.columns) || !isDeepStrictEqual(saved.symbols, input.symbols)
+        || !isDeepStrictEqual(existing.charts ?? undefined, input.charts)) {
         throw new TemplateStoreError("TEMPLATE_NAME_EXISTS", "已有同名模板，请换一个名称另存");
       }
       return { template: saved, overwritten: false, created: false };
@@ -46,6 +50,7 @@ export async function saveStockDataTemplate(userId: string, input: ReturnType<ty
     const data = {
       columns: input.columns as unknown as Prisma.InputJsonValue,
       symbols: input.symbols ? (input.symbols as Prisma.InputJsonValue) : Prisma.DbNull,
+      ...(input.charts !== undefined ? { charts: input.charts as Prisma.InputJsonValue } : {}),
     };
     const row = existing
       ? await tx.userStockDataTemplate.update({ where, data })
