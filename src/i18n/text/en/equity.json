@@ -1732,6 +1732,8 @@
   "默认股票池暂无成分": "The default stock pool has no members",
   "网络异常，未能加载股票池": "Network error; could not load the stock pool",
   "取消冻结列": "Unfreeze identity columns",
+  "加载模板": "Load template",
+  "加载系统模板或我的模板": "Load a system template or one of my templates",
   "冻结代码列": "Freeze identity columns",
   "拖动调整左栏宽度": "Drag to resize the left panel",
   "拖动调整列宽": "Drag to resize column",

@@ -123,6 +123,8 @@ export function StockDataWorkspace() {
   const [leftTab, setLeftTab] = useState<LeftTab>("indicators");
   const [myTemplates, setMyTemplates] = useState<StockDataTemplate[] | null>(null);
   const [templateError, setTemplateError] = useState("");
+  const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
+  const templateMenuRef = useRef<HTMLDivElement | null>(null);
   const [saving, setSaving] = useState<{ name: string; withStocks: boolean; busy: boolean; error: string } | null>(null);
   const [filterDraft, setFilterDraft] = useState<ResultFilter>({ columnKey: "$symbol", op: "contains", value: "" });
   const [activeFilters, setActiveFilters] = useState<ResultFilter[]>([]);
@@ -235,7 +237,18 @@ export function StockDataWorkspace() {
       setTemplateError(tr("网络异常，模板未加载"));
     }
   }, [tr]);
-  useEffect(() => { if (leftTab === "templates" && myTemplates == null) void loadTemplates(); }, [leftTab, myTemplates, loadTemplates]);
+  useEffect(() => { if ((leftTab === "templates" || templateMenuOpen) && myTemplates == null) void loadTemplates(); }, [leftTab, templateMenuOpen, myTemplates, loadTemplates]);
+  // 「加载模板」下拉：点外部或按 Esc 关闭
+  useEffect(() => {
+    if (!templateMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (templateMenuRef.current && !templateMenuRef.current.contains(e.target as Node)) setTemplateMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setTemplateMenuOpen(false); };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("mousedown", onDown); window.removeEventListener("keydown", onKey); };
+  }, [templateMenuOpen]);
 
   // ---------- 股票 ----------
   const inTable = useMemo(() => new Set(draft.stocks.map((s) => s.symbol)), [draft.stocks]);
@@ -553,6 +566,11 @@ export function StockDataWorkspace() {
     }),
     disabled: !draft.columns.length && !(canUseCharts && draft.charts?.charts.length),
   };
+  /** 同宏观数据工具条：分段视图按钮与模板按钮样式 */
+  const segBtn = (active: boolean) => `rounded px-2.5 py-1 text-xs font-semibold tracking-wide transition ${
+    active ? "border border-fs-accent bg-fs-accent-soft text-fs-accent-text" : "border border-transparent text-fs-text hover:border-fs-border hover:bg-fs-elevated/40"
+  }`;
+  const toolBtn = "shrink-0 whitespace-nowrap rounded border border-transparent px-1.5 py-1 text-[11px] font-medium text-fs-text transition hover:border-fs-border hover:bg-fs-elevated disabled:cursor-not-allowed disabled:border-transparent disabled:bg-transparent disabled:opacity-40";
   const actions = [
     { label: tr("修改参数"), run: () => setEditor({ mode: "edit", keys: editableSelected.map((c) => c.key) }), disabled: !editableSelected.length },
     { label: tr("批量设置期间"), run: () => setBatchEditorOpen(true), disabled: !canBatchEdit },
@@ -562,7 +580,6 @@ export function StockDataWorkspace() {
     ...(canUseCharts ? [{
       label: tr("将选中列加入图表"), run: () => addChartColumns(chartColumns, [...selectedRows]), disabled: !canAddCharts || !chartColumns.length,
     }] : []),
-    saveAction,
     {
       label: layout.freezeIdentity ? tr("取消冻结列") : tr("冻结代码列"),
       run: () => patchLayout({ freezeIdentity: !layout.freezeIdentity }),
@@ -570,6 +587,12 @@ export function StockDataWorkspace() {
     },
     { label: tr("导出 Excel"), run: () => void exportXlsx(), disabled: !canExport },
     { label: tr("导出 CSV"), run: exportCsv, disabled: !canExport },
+  ];
+  // 手机「⋯」菜单：模板操作在前（加载模板跳到「指标 → 模板」标签），图表页只保留模板操作
+  const mobileActions = [
+    { label: tr("加载模板"), run: () => { setLeftTab("templates"); setMobileTab("indicators"); }, disabled: false },
+    saveAction,
+    ...(showCharts ? [] : actions),
   ];
 
   const tableArea = (
@@ -718,38 +741,68 @@ export function StockDataWorkspace() {
 
   return (
     <div className="flex min-h-[560px] flex-1 flex-col text-fs-text">
-      {/* 工具条 */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-fs-border px-3 py-2 md:py-1 md:px-4">
-        <h1 className="mr-2 text-base md:text-sm font-semibold">{tr("股票数据")}</h1>
-        {canUseCharts ? (
-          <div role="group" aria-label={tr("股票数据视图")} className="hidden rounded-lg border border-fs-border bg-fs-elevated p-0.5 md:flex">
-            <button type="button" aria-pressed={!showCharts} className={`rounded-md px-2.5 py-1 text-xs ${!showCharts ? "bg-fs-bg font-semibold text-fs-accent-text" : "text-fs-muted"}`} onClick={() => setMobileTab("table")}>{tr("表格")}</button>
-            <button type="button" aria-pressed={showCharts} className={`rounded-md px-2.5 py-1 text-xs ${showCharts ? "bg-fs-bg font-semibold text-fs-accent-text" : "text-fs-muted"}`} onClick={() => setMobileTab("charts")}>{tr("图表")}</button>
-          </div>
-        ) : null}
-        {showCharts ? (
-          <button type="button" className="min-h-9 rounded-lg border border-fs-border px-3 text-sm hover:bg-fs-elevated disabled:opacity-40 md:min-h-7 md:text-xs"
-            disabled={saveAction.disabled} onClick={saveAction.run}>{saveAction.label}</button>
-        ) : <>
+      {/* 工具条：电脑版严格单行，不占多余高度 */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-fs-border px-3 py-2 md:flex-nowrap md:py-1 md:px-4">
+        <h1 className="sr-only">{tr("股票数据")}</h1>
+        {/* 顺序与样式同宏观数据：提取数据 → 视图切换（表格/图表）→ 模板（加载/保存） */}
         <button
           type="button"
           onClick={() => { void fetchData(draft); setMobileTab("table"); }}
           disabled={!canFetch}
-          className="min-h-9 md:min-h-7 rounded-lg bg-fs-accent px-4 text-sm md:text-xs text-white disabled:opacity-40"
+          className="h-9 shrink-0 whitespace-nowrap rounded-md border border-fs-accent/30 bg-fs-accent-soft px-3 text-sm font-medium text-fs-accent-text transition hover:border-fs-accent disabled:cursor-not-allowed disabled:opacity-40 md:h-auto md:px-2.5 md:py-1 md:text-xs"
         >
           {loading ? tr("提取中…") : tr("提取数据")}
         </button>
-        <div className="hidden flex-wrap items-center gap-1 md:flex">
-          {actions.map((a) => (
-            <button key={a.label} type="button" onClick={a.run} disabled={a.disabled} className="min-h-9 md:min-h-7 rounded-lg px-3 text-sm md:text-xs hover:bg-fs-elevated disabled:opacity-40">
-              {a.label}
-            </button>
-          ))}
+        <div className="hidden shrink-0 items-center gap-0.5 rounded-md border border-fs-border/90 bg-fs-elevated p-0.5 md:flex">
+          {canUseCharts ? (
+            <>
+              <div role="tablist" aria-label={tr("股票数据视图")} className="flex items-center gap-0.5">
+                <button type="button" role="tab" aria-selected={!showCharts} className={`whitespace-nowrap ${segBtn(!showCharts)}`} onClick={() => setMobileTab("table")}>{tr("表格")}</button>
+                <span className="h-4 w-px shrink-0 bg-fs-border/90" aria-hidden />
+                <button type="button" role="tab" aria-selected={showCharts} className={`whitespace-nowrap ${segBtn(showCharts)}`} onClick={() => setMobileTab("charts")}>{tr("图表")}</button>
+              </div>
+              <span className="h-4 w-px shrink-0 bg-fs-border/90" aria-hidden />
+            </>
+          ) : null}
+          <div ref={templateMenuRef} className="relative">
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={templateMenuOpen}
+              onClick={() => setTemplateMenuOpen((v) => !v)}
+              className={`${toolBtn} ${templateMenuOpen ? "border-fs-border bg-fs-bg" : ""}`}
+              title={tr("加载系统模板或我的模板")}
+            >{tr("加载模板")} ▾</button>
+            {templateMenuOpen ? (
+              <div role="dialog" aria-label={tr("加载模板")} className="absolute left-0 top-full z-50 mt-1 flex max-h-[60vh] w-80 flex-col overflow-auto rounded-lg border border-fs-border bg-fs-bg shadow-lg">
+                <TemplatePanel
+                  system={SYSTEM_TEMPLATES}
+                  mine={myTemplates}
+                  loadError={templateError}
+                  applying={applyingTemplate}
+                  onApply={(t, w) => { setTemplateMenuOpen(false); void applyTemplate(t, w); }}
+                  onDelete={(t) => void deleteTemplate(t)}
+                />
+              </div>
+            ) : null}
+          </div>
+          <button type="button" onClick={saveAction.run} disabled={saveAction.disabled} className={toolBtn} title={tr("命名后保存到我的模板")}>
+            {saveAction.label}
+          </button>
         </div>
-        <details className="relative md:hidden">
-          <summary className="flex min-h-9 md:min-h-7 cursor-pointer list-none items-center rounded-lg border border-fs-border px-3 text-sm md:text-xs" aria-label={tr("更多操作")}>⋯</summary>
-          <div className="absolute left-0 top-full z-40 mt-1 w-40 rounded-lg border border-fs-border bg-fs-bg py-1 shadow-lg">
+        {showCharts ? null : (
+          <div className="hidden min-w-0 flex-1 items-center gap-0.5 overflow-x-auto md:flex">
             {actions.map((a) => (
+              <button key={a.label} type="button" onClick={a.run} disabled={a.disabled} className={toolBtn}>
+                {a.label}
+              </button>
+            ))}
+          </div>
+        )}
+        <details className="relative md:hidden">
+          <summary className="flex h-9 cursor-pointer list-none items-center rounded-md border border-fs-border px-3 text-sm" aria-label={tr("更多操作")}>⋯</summary>
+          <div className="absolute left-0 top-full z-40 mt-1 w-44 rounded-lg border border-fs-border bg-fs-bg py-1 shadow-lg">
+            {mobileActions.map((a) => (
               <button
                 key={a.label}
                 type="button"
@@ -762,7 +815,7 @@ export function StockDataWorkspace() {
             ))}
           </div>
         </details>
-        <span className="ml-auto text-xs text-fs-muted">
+        {showCharts ? null : <span className="ml-auto shrink-0 whitespace-nowrap text-xs text-fs-muted">
           {tr("{stocks}/{maxStocks} 只 · {cols}/{maxCols} 列", {
             stocks: draft.stocks.length,
             maxStocks: MAX_SYMBOLS,
@@ -771,8 +824,7 @@ export function StockDataWorkspace() {
           })}
           {activeFilters.length ? <span className="ml-2">{tr("显示 {length} 行", { length: rows.length })}</span> : null}
           {loading && result ? <span className="ml-2">{tr("刷新中…")}</span> : null}
-        </span>
-        </>}
+        </span>}
       </div>
 
       {/* 手机：三个标签 */}
