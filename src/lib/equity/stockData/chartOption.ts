@@ -1,0 +1,121 @@
+import type { EChartsOption } from "echarts";
+import { identityTr, type Tr } from "@/i18n/text";
+import { DEFAULT_MACRO_CHART_DISPLAY_CONFIG, type MacroSeriesVisualConfigMap } from "@/lib/macroChart/shared";
+import { macroPayloadToChartOption } from "@/lib/macroChart/timeSeries";
+import type { StockChart } from "./chartConfig";
+import type { StockChartPoint, StockChartResult, StockChartSeries } from "./chartSeries";
+import { formatCellValue } from "./display";
+import { getIndicator, UNIT_LABELS } from "./indicatorRegistry";
+
+const COLORS = ["#2563c9", "#008271", "#b66113", "#7955b5", "#b0446e", "#377a4b", "#087c9e", "#725843"];
+const axisNumber = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
+
+export function stockChartColor(symbol: string | undefined, symbols: readonly string[], colors?: StockChart["colors"]): string {
+  if (symbol && colors && Object.hasOwn(colors, symbol)) return colors[symbol]!;
+  return COLORS[Math.max(0, symbols.indexOf(symbol ?? "")) % COLORS.length]!;
+}
+
+export function stockChartTitle(chart: StockChart, tr: Tr = identityTr): string {
+  const label = tr(getIndicator(chart.primary.indicatorId)?.label ?? chart.primary.indicatorId);
+  return chart.secondary ? label + " / " + tr(getIndicator(chart.secondary.indicatorId)?.label ?? chart.secondary.indicatorId) : label;
+}
+
+export function stockChartUnit(unit: StockChartSeries["unit"], tr: Tr = identityTr): string {
+  return unit === "index" ? tr("基期 = 100") : tr(UNIT_LABELS[unit]);
+}
+
+export function stockChartValue(point: StockChartPoint, unit: StockChartSeries["unit"], tr: Tr = identityTr): string {
+  return formatCellValue(unit === "index" ? "number" : unit, { v: point.value, s: point.status }, undefined, tr).text;
+}
+
+export function stockChartOption(data: StockChartResult, chart: StockChart, symbols: readonly string[], tr: Tr = identityTr, compact = true): EChartsOption {
+  const bothAxes = data.series.some(({ axis }) => axis === "right");
+  const names = data.series.map((series) => {
+    const metric = tr(getIndicator(series.indicatorId)?.label ?? series.indicatorId);
+    return series.symbol ? (bothAxes ? `${series.symbol} · ${metric}` : series.symbol) : metric;
+  });
+  const visual: MacroSeriesVisualConfigMap = Object.fromEntries(data.series.map((series) => [
+    series.key, {
+      axis: series.axis, chartType: series.axis === "right" ? "dashedLine" : chart.style,
+      color: stockChartColor(series.symbol, symbols, chart.colors), connectNulls: false, smooth: false, showSymbol: false,
+    },
+  ]));
+  const option = macroPayloadToChartOption({
+    categories: data.categories,
+    series: data.series.map((series, i) => ({
+      key: series.key, name: names[i]!, data: series.points.map(({ value }) => value),
+    })),
+  }, {
+    compact, seriesVisualMap: visual,
+    displayConfig: {
+      ...DEFAULT_MACRO_CHART_DISPLAY_CONFIG, showLegend: bothAxes,
+      showRegimeShading: false, showRecessionShading: false, lineSmooth: false,
+      lineWidth: 2, xLabelRotate: 0, legendPosition: "bottom",
+    },
+  });
+  // Keep values visible even if a financial or price series contains only isolated observations.
+  if (Array.isArray(option.series)) {
+    option.series = option.series.map((rendered, i) => {
+      const points = data.series[i]?.points;
+      if (rendered.type !== "line" || !points) return rendered;
+      const isolated = new Set(points.flatMap((point, p) =>
+        point.value != null && points[p - 1]?.value == null && points[p + 1]?.value == null ? [p] : []));
+      return isolated.size ? {
+        ...rendered, showSymbol: true, showAllSymbol: true,
+        symbolSize: (_value: unknown, params: { dataIndex: number }) => isolated.has(params.dataIndex) ? 6 : 0,
+      } : rendered;
+    });
+  }
+  option.grid = { top: bothAxes ? 34 : 23, left: 8, right: bothAxes ? 28 : 15, bottom: bothAxes ? 51 : 32, containLabel: true };
+  if (option.xAxis && !Array.isArray(option.xAxis)) {
+    option.xAxis = { ...option.xAxis, axisLabel: {
+      color: "#58667b", rotate: 0, hideOverlap: true,
+      showMinLabel: !bothAxes, fontSize: 10,
+      formatter: (label: string) => {
+        if (/^FY\d{4} Q/.test(label)) return label.slice(4);
+        if (label.startsWith("FY")) return label.slice(2);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(label)) return chart.frequency === "month" ? label.slice(2, 7) : label.slice(2);
+        return label;
+      },
+    } };
+  }
+  if (Array.isArray(option.yAxis)) {
+    option.yAxis = option.yAxis.map((axis, i) => {
+      const unit = data.series.find((series) => series.axis === (i === 0 ? "left" : "right"))?.unit ?? "number";
+      const leftBars = i === 0 && chart.style === "bar";
+      // A truncated bar baseline changes the apparent magnitude.
+      const clampMin = leftBars && typeof axis.min === "number" && axis.min > 0 ? { min: 0 } : {};
+      const clampMax = leftBars && typeof axis.max === "number" && axis.max < 0 ? { max: 0 } : {};
+      return {
+        ...axis, ...clampMin, ...clampMax, name: stockChartUnit(unit, tr), nameGap: 10,
+        nameTextStyle: { color: "#58667b", fontSize: 10 },
+        axisLabel: { color: "#58667b", fontSize: 10, formatter: (value: number) => unit === "pct" ? axisNumber.format(value * 100) + "%" : axisNumber.format(value) },
+        splitLine: { show: i === 0, lineStyle: { color: "#e4ebf4" } },
+      };
+    });
+  }
+  option.tooltip = {
+    trigger: "axis", renderMode: "richText", confine: true, backgroundColor: "#ffffff", borderColor: "#d7e2f0",
+    textStyle: { color: "#253653", fontSize: 11 },
+    axisPointer: { type: "line", lineStyle: { color: "#8ba5c9", type: "dashed" } },
+    formatter: (input) => {
+      const items = Array.isArray(input) ? input : [input];
+      const first = items[0];
+      if (!first) return "";
+      const i = first.dataIndex;
+      const details = data.series.map((series, s) => {
+        const point = series.points[i];
+        if (!point) return "";
+        const category = data.categories[i];
+        const period = chart.mode === "snapshot" && point.actualPeriod !== point.actualDate ? point.actualPeriod : "";
+        return [series.symbol ? names[s] : tr(getIndicator(series.indicatorId)?.label ?? series.indicatorId),
+          stockChartValue(point, series.unit, tr), period, point.actualDate !== category ? point.actualDate : ""].filter(Boolean).join(" · ");
+      }).filter(Boolean);
+      return [data.categories[i], ...details].join("\n");
+    },
+  };
+  if (chart.mode === "history" && data.categories.length > 36) {
+    option.dataZoom = [{ type: "inside", xAxisIndex: 0, filterMode: "none", zoomOnMouseWheel: "ctrl", moveOnMouseMove: true }];
+  }
+  return option;
+}

@@ -61,6 +61,7 @@ const RELEASED_PRO: FeatureRule = { status: "released", proOnly: true, preview: 
 const IN_DEVELOPMENT: FeatureRule = { status: "development", proOnly: false, preview: NO_PREVIEW };
 
 export const MARKET_ADVANCED_OVERLAYS_FEATURE_ID = "market-advanced-overlays";
+export const STOCK_DATA_CHARTS_FEATURE_ID = "equity-stock-data-charts";
 
 export const FEATURE_CATALOG: readonly FeatureDefinition[] = [
   {
@@ -126,6 +127,15 @@ export const FEATURE_CATALOG: readonly FeatureDefinition[] = [
     paths: ["/equity/data"],
     description: "多只美股 × 多个基本面指标的取数表（Pro 专属）",
     defaults: RELEASED_PRO,
+  },
+  {
+    id: STOCK_DATA_CHARTS_FEATURE_ID,
+    label: "股票数据自定义图表",
+    kind: "setting",
+    group: "美股",
+    paths: [],
+    description: "股票数据页内的自定义图表、模板及 AI 图表取数",
+    defaults: { ...IN_DEVELOPMENT, proOnly: true },
   },
   {
     id: "markets",

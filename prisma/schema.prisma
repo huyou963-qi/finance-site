@@ -488,7 +488,7 @@ model UserMacroChartPrefs {
   @@schema("public")
 }
 
-/// 「股票数据」页（/equity/data）的用户列模板：columns 与查询请求的列结构一致，symbols 可选
+/// 「股票数据」页（/equity/data）的用户模板，图表和股票配置可选。
 model UserStockDataTemplate {
   id        String   @id @default(cuid())
   userId    String   @map("user_id")
@@ -496,6 +496,7 @@ model UserStockDataTemplate {
   name      String   @db.VarChar(60)
   columns   Json
   symbols   Json?
+  charts    Json?
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 

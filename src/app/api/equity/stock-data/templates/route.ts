@@ -4,6 +4,7 @@ import { proErrorResponse, requireProUser } from "@/lib/auth/requirePro";
 import { requireSameOrigin, sameOriginErrorResponse } from "@/lib/http/sameOrigin";
 import { StockDataRequestError } from "@/lib/equity/stockData/request";
 import { parseTemplateInput } from "@/lib/equity/stockData/templates";
+import { canUseStockDataCharts } from "@/lib/equity/stockData/chartAccess";
 import { listStockDataTemplates, saveStockDataTemplate, TemplateStoreError } from "@/lib/equity/stockData/templateStore";
 import { logApiError } from "@/lib/observability/logger";
 
@@ -34,7 +35,11 @@ export async function GET(req: NextRequest) {
   const g = await guard(req, false);
   if ("res" in g) return g.res;
   try {
-    return NextResponse.json({ templates: await listStockDataTemplates(g.userId) }, { headers });
+    const templates = await listStockDataTemplates(g.userId);
+    const showCharts = templates.some((template) => template.charts) && await canUseStockDataCharts(req);
+    return NextResponse.json({
+      templates: showCharts ? templates : templates.map(({ charts: _charts, ...template }) => template),
+    }, { headers });
   } catch (e) {
     logApiError("stock-data:templates", req, "list templates failed", e);
     return NextResponse.json({ error: "无法读取模板，请稍后重试" }, { status: 500, headers });
@@ -53,8 +58,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: msg }, { status: 400, headers });
   }
   try {
+    if (input.charts && !await canUseStockDataCharts(req)) {
+      return NextResponse.json({ error: "股票图表暂未开放" }, { status: 403, headers });
+    }
     const { template, overwritten } = await saveStockDataTemplate(g.userId, input, "upsert");
-    return NextResponse.json({ template, overwritten }, { headers });
+    const { charts, ...tableTemplate } = template;
+    return NextResponse.json({ template: input.charts ? { ...tableTemplate, charts } : tableTemplate, overwritten }, { headers });
   } catch (e) {
     if (e instanceof TemplateStoreError) return NextResponse.json({ error: e.message }, { status: 400, headers });
     logApiError("stock-data:templates", req, "save template failed", e);

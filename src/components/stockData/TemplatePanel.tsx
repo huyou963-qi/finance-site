@@ -55,6 +55,7 @@ export function TemplatePanel({ system, mine, loadError, applying = false, onApp
           <span className="min-w-0 flex-1 truncate">{tr(t.name)}</span>
           <span className="shrink-0 text-xs text-fs-muted">
             {t.columns.length} {tr("列")}
+            {t.charts?.charts.length ? tr(" · {length} 张图", { length: t.charts.charts.length }) : ""}
             {t.symbols?.length ? tr(" · {length} 只", { length: t.symbols.length }) : t.defaultPool ? tr(" · {label}", { label: tr(t.defaultPool.label) }) : ""}
           </span>
         </button>
@@ -62,7 +63,7 @@ export function TemplatePanel({ system, mine, loadError, applying = false, onApp
           <div className="space-y-2 px-3 pb-3 text-xs">
             <p className="text-fs-muted">{summary.get(t.id)}</p>
             <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={applying} onClick={() => onApply(t, false)} className="min-h-9 md:min-h-7 rounded-lg bg-fs-accent px-3 text-white disabled:opacity-40">{applying ? tr("应用中…") : tr("应用列")}</button>
+              <button type="button" disabled={applying} onClick={() => onApply(t, false)} className="min-h-9 md:min-h-7 rounded-lg bg-fs-accent px-3 text-white disabled:opacity-40">{applying ? tr("应用中…") : t.charts?.charts.length ? tr("应用模板") : tr("应用列")}</button>
               {withStocks ? (
                 <button type="button" disabled={applying} onClick={() => onApply(t, true)} className="min-h-9 md:min-h-7 rounded-lg border border-fs-border px-3 disabled:opacity-40">{applying ? tr("应用中…") : withStocksLabel}</button>
               ) : null}

@@ -1,6 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { STOCK_DATA_CHARTS_FEATURE_ID } from "@/lib/access/featureCatalog";
+import { MAX_STOCK_CHART_SYMBOLS, stockChartBoardSchema, stockChartSchema } from "@/lib/equity/stockData/chartConfig";
+import { readStockChartQuery } from "@/lib/equity/stockData/chartSeries";
+import { queryStockChart } from "@/lib/equity/stockData/chartQuery";
 import { prisma } from "@/lib/prisma";
 import { absoluteUrl } from "@/lib/seo/siteUrl";
 import { searchMarketIndicators, type describeIndicator } from "@/lib/market/indicators";
@@ -112,6 +116,17 @@ const templateWrite = z.object({
   columns: z.array(templateColumn).min(1).max(MAX_COLUMNS),
   symbols: z.array(z.string().trim().min(1).max(24)).max(MAX_SYMBOLS).optional(),
   batchPeriods: templateBatchPeriods.optional(),
+}).strict();
+const templateWriteWithCharts = templateWrite.extend({
+  columns: z.array(templateColumn).max(MAX_COLUMNS),
+  charts: stockChartBoardSchema.optional(),
+});
+
+const stockDataChartInput = z.object({
+  symbols: z.array(z.string().min(1).max(24)).min(1).max(MAX_STOCK_CHART_SYMBOLS),
+  chart: stockChartSchema,
+  years: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(2),
+  previewImage: z.boolean().default(false),
 }).strict();
 
 function supportedStockIndicator(id: string) {
@@ -405,7 +420,24 @@ export function createResearchMcpServer(user: ResearchPrincipal) {
   register("list_my_stock_templates", "列出你自己保存的股票数据模板。", z.object({}).strict(), "equity-stock-data",
     () => ({ cost: 1, run: () => listMyTemplates(user.id) }), personalReadScope);
   register("get_my_stock_template", "读取自己的股票数据模板、股票列表和可用于取数的列参数。", z.object({ id: z.string().min(1).max(64) }).strict(), "equity-stock-data",
-    ({ id }) => ({ cost: 1, run: () => getMyTemplate(user.id, id) }), personalReadScope);
+    ({ id }) => ({ cost: 1, run: () => getMyTemplate(user.id, id, user.enabledFeatures.includes(STOCK_DATA_CHARTS_FEATURE_ID)) }), personalReadScope);
+  if (user.enabledFeatures.includes("equity-stock-data")) {
+    register("query_stock_chart", "按股票图表配置取数，支持财季、行情取样和横截面对比；previewImage 可返回 PNG 预览。", stockDataChartInput, STOCK_DATA_CHARTS_FEATURE_ID,
+      (input) => {
+        let request: ReturnType<typeof readStockChartQuery>;
+        try { request = readStockChartQuery(input); }
+        catch { throw new StockDataRequestError("请核对图表配置及股票范围"); }
+        return { cost: 4 + request.symbols.length * (request.chart.years ?? request.years),
+          run: async () => {
+            const data = await queryStockChart(request.symbols, request.chart, request.years);
+            const image = input.previewImage && data.categories.length
+              ? await import("@/lib/equity/stockData/chartImage").then(module => module.renderStockChartImage(data, request.chart, request.symbols))
+              : undefined;
+            return { ...data, websiteUrl: stockDataUrl(), image };
+          },
+        };
+      });
+  }
   register("preview_stock_template_periods", "预览对输入的股票数据模板列批量设置财季、取值截止日或统计区间后的列配置。不会取数或保存。", templatePreview, "equity-stock-data",
     ({ columns, batchPeriods }) => {
       const expanded = prepareTemplateColumns(columns, batchPeriods);
@@ -425,12 +457,18 @@ export function createResearchMcpServer(user: ResearchPrincipal) {
 
   register("add_to_my_watchlist", "仅在用户明确要求时，将最多 10 只站内美股加入其自选分组。已有标的保留原分组。", watchlistWrite, "markets",
     input => ({ cost: 2, run: () => addMyWatchlistStocks(user.id, input.symbols, input.groupId) }), personalWriteScope);
-  register("save_my_stock_template", "仅在用户明确要求时另存新的股票数据模板。可选批量设置报告期、截止日和统计区间。同名内容冲突时须换名。", templateWrite, "equity-stock-data",
+  const chartsEnabled = user.enabledFeatures.includes(STOCK_DATA_CHARTS_FEATURE_ID);
+  register("save_my_stock_template", chartsEnabled
+    ? "仅在用户明确要求时另存股票数据模板。支持批量期间和自定义图表，同名内容冲突时须换名。"
+    : "仅在用户明确要求时另存股票数据模板。支持批量期间，同名内容冲突时须换名。",
+  chartsEnabled ? templateWriteWithCharts : templateWrite, "equity-stock-data",
     input => {
       if (input.symbols?.length && parseSymbols(input.symbols).ignored.length) {
         throw new StockDataRequestError("股票代码格式不正确");
       }
-      const template = parseTemplateInput({ name: input.name, symbols: input.symbols, columns: prepareTemplateColumns(input.columns, input.batchPeriods) });
+      const columns = input.columns.length || input.batchPeriods ? prepareTemplateColumns(input.columns, input.batchPeriods) : [];
+      const charts = "charts" in input ? input.charts : undefined;
+      const template = parseTemplateInput({ name: input.name, symbols: input.symbols, columns, charts });
       return { cost: 2, run: async () => {
         const { created, template: saved } = await saveStockDataTemplate(user.id, template, "create-only");
         return { created, template: saved, websiteUrl: stockDataUrl() };

@@ -135,6 +135,14 @@ test("SDK discovery exposes separate personal scopes and enforces them before qu
     assert.deepEqual(tool.securitySchemes, [{ type: "oauth2", scopes }]);
     assert.equal(tool.annotations.readOnlyHint, !write);
   }
+  const templates = result.tools.find((tool: { name: string }) => tool.name === "save_my_stock_template");
+  assert.equal(Object.hasOwn(templates.inputSchema.properties, "charts"), false);
+  const chartTools = (await send("tools/list", undefined, {
+    ...paid, enabledFeatures: [...paid.enabledFeatures, "equity-stock-data-charts"],
+  })).result.tools;
+  const chartQuery = chartTools.find((tool: { name: string }) => tool.name === "query_stock_chart");
+  assert.deepEqual(chartQuery.securitySchemes, [{ type: "oauth2", scopes: [researchScope] }]);
+  assert.equal(Object.hasOwn(chartTools.find((tool: { name: string }) => tool.name === "save_my_stock_template").inputSchema.properties, "charts"), true);
   const restricted = await send("tools/list", undefined, { ...paid, enabledFeatures: [] });
   assert.deepEqual(restricted.result.tools.map((tool: { name: string }) => tool.name), ["get_usage"]);
   const oversized = await send("tools/call", {

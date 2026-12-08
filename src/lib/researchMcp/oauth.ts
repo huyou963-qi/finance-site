@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { getAccessUserByToken, getSessionToken, getUserAccessRecord } from "@/lib/auth";
 import { isPaidProActive } from "@/lib/billing/access";
-import { normalizeFeatureAccessPolicy, resolveFeatureAccess } from "@/lib/access/featureCatalog";
+import { normalizeFeatureAccessPolicy, resolveFeatureAccess, STOCK_DATA_CHARTS_FEATURE_ID } from "@/lib/access/featureCatalog";
 import { exchangeOAuthToken, hashCredential, OAuthError, registeredClient } from "@/lib/articles/articleOAuth";
 import { prisma } from "@/lib/prisma";
 import { absoluteUrl } from "@/lib/seo/siteUrl";
@@ -32,7 +32,7 @@ export const researchClient = (id: string, redirect?: string) =>
 
 type User = NonNullable<Awaited<ReturnType<typeof getUserAccessRecord>>>;
 const researchFeatures = [
-  "macro", "equity-stock-data", "markets", "equity-ownership", "equity-industries",
+  "macro", "equity-stock-data", STOCK_DATA_CHARTS_FEATURE_ID, "markets", "equity-ownership", "equity-industries",
   "articles", "weekly", "events", "quant-screener", "forecast-us-cpi", "forecast-us-nfp", "forecast-us-gdp",
   "quant-regime", "quant-backtest", "quant-factor-research", "quant-robustness",
 ] as const;

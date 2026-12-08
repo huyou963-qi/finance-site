@@ -111,3 +111,60 @@ test("batch periods update only eligible template columns and save the expanded 
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.getByText(/16\/50 列/)).toBeVisible();
 });
+
+test("stock charts share the stock pool, edit both axes and save with a template", async ({ page }, testInfo) => {
+  const mobile = testInfo.project.name === "mobile-chrome";
+  await loginAsSmokeUser(page);
+  await page.route("**/api/access/features", (route) => route.fulfill({
+    json: { features: ["equity-stock-data", "equity-stock-data-charts"], locked: [] },
+  }));
+  await page.route("**/api/equity/stock-data/charts", (route) => {
+    const { chart, symbols } = route.request().postDataJSON() as {
+      symbols: string[]; chart: { primary: { indicatorId: string }; secondary?: { indicatorId: string }; frequency: string };
+    };
+    const fiscal = chart.frequency === "quarter";
+    const series = [chart.primary, chart.secondary].flatMap((metric, index) => !metric ? [] : symbols.map((symbol) => ({
+      key: `${index}:${symbol}`, symbol, indicatorId: metric.indicatorId, axis: index ? "right" : "left",
+      unit: metric.indicatorId === "fs.grossMargin" ? "pct" : index ? "pct" : "number",
+      points: [{ value: index ? 0.4 : 100, status: "ok", actualDate: "2025-09-27" }, { value: index ? 0.45 : 120, status: "ok" }],
+    })));
+    return route.fulfill({ json: {
+      categories: fiscal ? ["FY2025 Q3", "FY2025 Q4"] : ["2025-11-30", "2025-12-31"], series, generatedAt: "2026-12-06T00:00:00.000Z",
+    } });
+  });
+  await page.route("**/api/equity/stock-data/templates", (route) => route.request().method() === "POST"
+    ? route.fulfill({ json: { overwritten: false, template: route.request().postDataJSON() } })
+    : route.continue());
+  await page.goto("/equity/data", { waitUntil: "domcontentloaded" });
+  await (mobile ? page.getByRole("tab", { name: "图表" }) : page.getByRole("button", { name: "图表", exact: true })).click();
+  const board = page.getByRole("region", { name: "股票图表工作区" });
+  await board.getByRole("button", { name: "应用半导体四图模板" }).click();
+  await expect(board.locator("canvas")).toHaveCount(4);
+  await board.getByRole("button", { name: "移除股票 AMD" }).click();
+  await expect(board.getByRole("button", { name: "移除股票 AMD" })).toHaveCount(0);
+  await board.getByRole("button", { name: /设置.*营业收入/ }).click();
+  const editor = board.getByRole("complementary", { name: "单图设置" }).filter({ visible: true });
+  const [dual] = await Promise.all([
+    page.waitForRequest((req) => req.url().endsWith("/stock-data/charts") && req.postDataJSON()?.chart.secondary?.indicatorId === "fs.grossMargin"),
+    editor.getByLabel("右轴指标").selectOption("fs.grossMargin"),
+  ]);
+  expect(dual.postDataJSON().symbols).toEqual(["NVDA", "AVGO"]);
+  await editor.getByLabel("图型").selectOption("area");
+  await editor.getByText("曲线配色", { exact: true }).click();
+  await editor.getByLabel("NVDA 的图表颜色").fill("#5353a0");
+  expect(await board.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+
+  await page.getByRole("button", { name: "保存模板", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "保存模板" });
+  await dialog.getByLabel("模板名称").fill("半导体四图验收");
+  const [saved] = await Promise.all([
+    page.waitForRequest((req) => req.url().endsWith("/stock-data/templates") && req.method() === "POST"),
+    dialog.getByRole("button", { name: "保存", exact: true }).click(),
+  ]);
+  const request = saved.postDataJSON();
+  expect(request.charts.symbols).toEqual(["NVDA", "AVGO"]);
+  expect(request.charts.charts[0]).toMatchObject({
+    frequency: "quarter", style: "area", primary: { indicatorId: "fs.revenue" }, secondary: { indicatorId: "fs.grossMargin" },
+    colors: { NVDA: "#5353a0" },
+  });
+});
