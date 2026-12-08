@@ -2,7 +2,7 @@ import type { EChartsOption } from "echarts";
 import { identityTr, type Tr } from "@/i18n/text";
 import { DEFAULT_MACRO_CHART_DISPLAY_CONFIG, type MacroSeriesVisualConfigMap } from "@/lib/macroChart/shared";
 import { macroPayloadToChartOption } from "@/lib/macroChart/timeSeries";
-import type { StockChart } from "./chartConfig";
+import type { StockChart, StockChartLegendPosition } from "./chartConfig";
 import type { StockChartPoint, StockChartResult, StockChartSeries } from "./chartSeries";
 import { formatCellValue } from "./display";
 import { getIndicator, UNIT_LABELS } from "./indicatorRegistry";
@@ -28,8 +28,22 @@ export function stockChartValue(point: StockChartPoint, unit: StockChartSeries["
   return formatCellValue(unit === "index" ? "number" : unit, { v: point.value, s: point.status }, undefined, tr).text;
 }
 
-export function stockChartOption(data: StockChartResult, chart: StockChart, symbols: readonly string[], tr: Tr = identityTr, compact = true): EChartsOption {
+export type StockChartDisplayOptions = {
+  showLegend?: boolean;
+  legendPosition?: StockChartLegendPosition;
+};
+
+export function stockChartOption(
+  data: StockChartResult,
+  chart: StockChart,
+  symbols: readonly string[],
+  tr: Tr = identityTr,
+  compact = true,
+  display?: StockChartDisplayOptions,
+): EChartsOption {
   const bothAxes = data.series.some(({ axis }) => axis === "right");
+  const showLegend = chart.showLegend ?? display?.showLegend ?? true;
+  const legendPosition: StockChartLegendPosition = chart.legendPosition ?? display?.legendPosition ?? "bottom";
   const names = data.series.map((series) => {
     const metric = tr(getIndicator(series.indicatorId)?.label ?? series.indicatorId);
     return series.symbol ? (bothAxes ? `${series.symbol} · ${metric}` : series.symbol) : metric;
@@ -48,9 +62,9 @@ export function stockChartOption(data: StockChartResult, chart: StockChart, symb
   }, {
     compact, seriesVisualMap: visual,
     displayConfig: {
-      ...DEFAULT_MACRO_CHART_DISPLAY_CONFIG, showLegend: bothAxes,
+      ...DEFAULT_MACRO_CHART_DISPLAY_CONFIG, showLegend,
       showRegimeShading: false, showRecessionShading: false, lineSmooth: false,
-      lineWidth: 2, xLabelRotate: 0, legendPosition: "bottom",
+      lineWidth: 2, xLabelRotate: 0, legendPosition,
     },
   });
   // Keep values visible even if a financial or price series contains only isolated observations.
@@ -66,11 +80,27 @@ export function stockChartOption(data: StockChartResult, chart: StockChart, symb
       } : rendered;
     });
   }
-  option.grid = { top: bothAxes ? 34 : 23, left: 8, right: bothAxes ? 28 : 15, bottom: bothAxes ? 51 : 32, containLabel: true };
+  if (showLegend && option.legend && !Array.isArray(option.legend)) {
+    option.legend = {
+      ...option.legend,
+      type: "scroll",
+      left: "center",
+      top: legendPosition === "top" ? 0 : undefined,
+      bottom: legendPosition === "bottom" ? 0 : undefined,
+      itemWidth: 12,
+      itemHeight: 7,
+      itemGap: 10,
+      padding: [2, 6],
+      textStyle: { color: "#454542", fontSize: 10 },
+    };
+  }
+  const topPad = showLegend && legendPosition === "top" ? 24 : 10;
+  const bottomPad = showLegend && legendPosition === "bottom" ? 24 : 6;
+  option.grid = { top: topPad, left: 6, right: 8, bottom: bottomPad, containLabel: true };
   if (option.xAxis && !Array.isArray(option.xAxis)) {
     option.xAxis = { ...option.xAxis, axisLabel: {
-      color: "#58667b", rotate: 0, hideOverlap: true,
-      showMinLabel: !bothAxes, fontSize: 10,
+      color: "#6b6b66", rotate: 0, hideOverlap: true,
+      showMinLabel: !bothAxes, fontSize: 9.5, margin: 5,
       formatter: (label: string) => {
         if (/^FY\d{4} Q/.test(label)) return label.slice(4);
         if (label.startsWith("FY")) return label.slice(2);
@@ -87,10 +117,9 @@ export function stockChartOption(data: StockChartResult, chart: StockChart, symb
       const clampMin = leftBars && typeof axis.min === "number" && axis.min > 0 ? { min: 0 } : {};
       const clampMax = leftBars && typeof axis.max === "number" && axis.max < 0 ? { max: 0 } : {};
       return {
-        ...axis, ...clampMin, ...clampMax, name: stockChartUnit(unit, tr), nameGap: 10,
-        nameTextStyle: { color: "#58667b", fontSize: 10 },
-        axisLabel: { color: "#58667b", fontSize: 10, formatter: (value: number) => unit === "pct" ? axisNumber.format(value * 100) + "%" : axisNumber.format(value) },
-        splitLine: { show: i === 0, lineStyle: { color: "#e4ebf4" } },
+        ...axis, ...clampMin, ...clampMax, name: undefined,
+        axisLabel: { color: "#6b6b66", fontSize: 9.5, margin: 5, formatter: (value: number) => unit === "pct" ? axisNumber.format(value * 100) + "%" : axisNumber.format(value) },
+        splitLine: { show: i === 0, lineStyle: { color: "#f0f0ed" } },
       };
     });
   }
