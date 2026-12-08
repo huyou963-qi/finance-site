@@ -63,9 +63,12 @@ export async function exchangeArticleToken(form: URLSearchParams) {
 export async function exchangeOAuthToken(form: URLSearchParams, policy: OAuthTokenPolicy) {
   const clientId = form.get("client_id") ?? "";
   policy.registeredClient(clientId);
-  if (form.get("resource") !== policy.resource()) throw new OAuthError("invalid_target", "resource 与 MCP 地址不匹配");
   const kind = form.get("grant_type");
   if (kind !== "authorization_code" && kind !== "refresh_token") throw new OAuthError("unsupported_grant_type", "不支持该授权方式");
+  const resource = form.get("resource");
+  if (kind === "authorization_code" ? resource !== policy.resource() : resource !== null && resource !== policy.resource()) {
+    throw new OAuthError("invalid_target", "resource 与 MCP 地址不匹配");
+  }
   const raw = form.get(kind === "authorization_code" ? "code" : "refresh_token") ?? "";
   const hash = hashCredential(raw);
   const saved = await prisma.weeklyOAuthCredential.findUnique({ where: { hash }, include: { grant: true } });

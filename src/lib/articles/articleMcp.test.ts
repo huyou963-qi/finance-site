@@ -106,8 +106,12 @@ test("OAuth token exchange rotates refresh tokens, rejects reuse, audience misma
     assert.equal(result.token_type, "Bearer");
     credential.kind = "refresh"; credential.consumedAt = null;
     form.set("grant_type", "refresh_token"); form.set("refresh_token", result.refresh_token);
+    form.delete("resource");
     const refreshed = await exchangeArticleToken(form);
     assert.notEqual(result.refresh_token, refreshed.refresh_token);
+    form.set("resource", "https://other.example/mcp");
+    await assert.rejects(exchangeArticleToken(form), /resource/);
+    form.set("resource", articleResource());
     await assert.rejects(exchangeArticleToken(form), /凭证重用/);
     assert.ok(grant.revokedAt);
     credential.kind = "access";
