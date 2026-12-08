@@ -768,6 +768,16 @@ export function MacroSection() {
     [resolveTemplateConfig, tx],
   );
 
+  const handleMainTabChange = useCallback(
+    (tab: MainTab) => {
+      setMainTab(tab);
+      if (tab === "charts") {
+        setSidebarCollapsed(true);
+      }
+    },
+    [setSidebarCollapsed],
+  );
+
   /** 应用模板 → 提取数据 → 跳转图表（与顶部「提取数据」一致，但用模板内指标） */
   const applyTemplateAndExtract = useCallback(
     (tpl: MacroChartTemplate) => {
@@ -786,7 +796,7 @@ export function MacroSection() {
         setRequestedMdsInstruments(null);
         setExtractedSet(new Set());
         setLoading(false);
-        setMainTab("charts");
+        handleMainTabChange("charts");
         return;
       }
 
@@ -801,7 +811,7 @@ export function MacroSection() {
           setRequestedQuery(null);
           setRequestedMdsInstruments(null);
           setExtractedSet(new Set());
-          setMainTab("charts");
+          handleMainTabChange("charts");
           return;
         }
         setError(
@@ -817,7 +827,7 @@ export function MacroSection() {
         setRequestedQuery(null);
         setRequestedMdsInstruments(null);
         setExtractedSet(new Set());
-        setMainTab("charts");
+        handleMainTabChange("charts");
         return;
       }
 
@@ -831,7 +841,7 @@ export function MacroSection() {
       setError(null);
       setRequestedMdsInstruments(null);
       setExtractedSet(extractedKeys);
-      setMainTab("charts");
+      handleMainTabChange("charts");
       // 旧模板的数据不能配新模板的分图渲染（否则各图全是「此图暂无序列」），
       // 直接进入加载态，等新数据到达。
       setPayload(null);
@@ -842,6 +852,7 @@ export function MacroSection() {
     [
       applyTemplate,
       catalogAllowlist,
+      handleMainTabChange,
       resolveTemplateConfig,
       setError,
       setExtractNonce,
@@ -1480,6 +1491,9 @@ export function MacroSection() {
         .filter(Boolean),
     );
     setExtractedSet(extractedKeys);
+    if (mainTab === "charts") {
+      setSidebarCollapsed(true);
+    }
     // 与上次相同 query 时仍触发重新拉取（否则上次失败后再点无任何反应）
     setRequestedQuery(seriesQuery);
     setExtractNonce((n) => n + 1);
@@ -1528,6 +1542,7 @@ export function MacroSection() {
 
   function locateIndicatorInSidebar(key: string) {
     if (key.startsWith("calc:")) return;
+    setSidebarCollapsed(false);
     setSidebarLocateKey(key);
   }
 
@@ -2686,7 +2701,7 @@ export function MacroSection() {
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-fs-border px-4 pb-1.5 pt-1 lg:px-6">
         <MacroMainToolbar
           mainTab={mainTab}
-          onMainTabChange={setMainTab}
+          onMainTabChange={handleMainTabChange}
           onExtractData={handleExtractData}
           extractDisabled={loading || selectedKeys.size === 0}
           onCreateTemplate={createNewTemplateDraft}
@@ -2803,18 +2818,17 @@ export function MacroSection() {
         className="flex min-h-0 min-w-0 flex-1 flex-col border-t border-fs-border lg:flex-row lg:items-stretch lg:border-t-0"
       >
         {sidebarCollapsed ? (
-          <button
-            type="button"
-            onClick={() => setSidebarCollapsed(false)}
-            className="group relative hidden w-3 shrink-0 items-stretch border-r border-fs-border bg-fs-elevated/90 transition hover:bg-fs-accent-soft/40 lg:flex"
-            title={tx("展开指标树")}
-            aria-label={tx("展开指标树")}
-          >
-            <span className="mx-auto block h-full w-px bg-fs-border transition-colors group-hover:bg-fs-accent" />
-            <span className="absolute left-1/2 top-1/2 z-10 flex h-7 w-3 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-sm border border-fs-border/70 bg-fs-elevated text-fs-muted shadow-sm transition group-hover:border-fs-accent group-hover:bg-fs-accent-soft group-hover:text-fs-text">
+          <>
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(false)}
+              className="flex shrink-0 items-center justify-center gap-1.5 border-b border-fs-border bg-fs-elevated/90 px-3 py-1.5 text-xs font-medium text-fs-secondary transition hover:bg-fs-accent-soft/40 hover:text-fs-text lg:hidden"
+              title={tx("展开指标树")}
+              aria-label={tx("展开指标树")}
+            >
               <svg
-                viewBox="0 0 10 14"
-                className="h-3 w-2.5"
+                viewBox="0 0 14 10"
+                className="h-2.5 w-3"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="1.6"
@@ -2822,10 +2836,34 @@ export function MacroSection() {
                 strokeLinejoin="round"
                 aria-hidden
               >
-                <path d="M3.5 2.5 7.5 7l-4 4.5" />
+                <path d="M2.5 3.5 7 7.5l4.5-4" />
               </svg>
-            </span>
-          </button>
+              <span>{tx("展开指标树")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(false)}
+              className="group relative hidden w-3 shrink-0 items-stretch border-r border-fs-border bg-fs-elevated/90 transition hover:bg-fs-accent-soft/40 lg:flex"
+              title={tx("展开指标树")}
+              aria-label={tx("展开指标树")}
+            >
+              <span className="mx-auto block h-full w-px bg-fs-border transition-colors group-hover:bg-fs-accent" />
+              <span className="absolute left-1/2 top-1/2 z-10 flex h-7 w-3 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-sm border border-fs-border/70 bg-fs-elevated text-fs-muted shadow-sm transition group-hover:border-fs-accent group-hover:bg-fs-accent-soft group-hover:text-fs-text">
+                <svg
+                  viewBox="0 0 10 14"
+                  className="h-3 w-2.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden
+                >
+                  <path d="M3.5 2.5 7.5 7l-4 4.5" />
+                </svg>
+              </span>
+            </button>
+          </>
         ) : (
           <>
             <aside
@@ -2850,6 +2888,27 @@ export function MacroSection() {
                 />
               </div>
             </aside>
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(true)}
+              className="flex shrink-0 items-center justify-center gap-1.5 border-y border-fs-border bg-fs-elevated/90 px-3 py-1 text-xs font-medium text-fs-secondary transition hover:bg-fs-accent-soft/40 hover:text-fs-text lg:hidden"
+              title={tx("折叠指标树")}
+              aria-label={tx("折叠指标树")}
+            >
+              <svg
+                viewBox="0 0 14 10"
+                className="h-2.5 w-3"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden
+              >
+                <path d="M2.5 6.5 7 2.5l4.5 4" />
+              </svg>
+              <span>{tx("折叠指标树")}</span>
+            </button>
             <div
               role="separator"
               aria-orientation="vertical"
