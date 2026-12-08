@@ -3,7 +3,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { OAuthError } from "@/lib/articles/articleOAuth";
 import { getSiteUrl } from "@/lib/seo/siteUrl";
 import { authenticateResearch, researchMetadata } from "@/lib/researchMcp/oauth";
-import { logApiError } from "@/lib/observability/logger";
+import { logApiError, requestContextFromNextRequest, runWithRequestContext } from "@/lib/observability/logger";
 import { createResearchMcpServer } from "@/lib/researchMcp/tools";
 
 export const runtime = "nodejs";
@@ -24,7 +24,10 @@ export async function POST(req: NextRequest) {
     });
     await server.connect(transport);
     after(() => server.close());
-    const response = await transport.handleRequest(req);
+    const response = await runWithRequestContext(
+      requestContextFromNextRequest(req, { userId: user.id, role: user.role }),
+      () => transport.handleRequest(req),
+    );
     response.headers.set("Cache-Control", "no-store");
     return response;
   } catch (error) {

@@ -37,7 +37,12 @@ const researchFeatures = [
   "quant-regime", "quant-backtest", "quant-factor-research", "quant-robustness",
 ] as const;
 export type ResearchFeature = typeof researchFeatures[number];
-export type ResearchPrincipal = User & { enabledFeatures: ResearchFeature[]; scopes: ResearchScope[] };
+export type ResearchPrincipal = User & {
+  enabledFeatures: ResearchFeature[];
+  scopes: ResearchScope[];
+  grantId?: string;
+  clientId?: string;
+};
 
 export function requireResearchEntitlement(user: User | null): User {
   if (!user) throw new OAuthError("invalid_token", "请登录网站并授权数据连接", 401);
@@ -88,5 +93,10 @@ export async function authenticateResearch(req: NextRequest): Promise<ResearchPr
   let scopes: ResearchScope[];
   try { scopes = parseResearchScopes(credential.grant.scope); }
   catch { throw new OAuthError("invalid_token", "授权权限无效，请重新连接", 401); }
-  return { ...await authorizeUser(await getUserAccessRecord(credential.grant.userId)), scopes };
+  return {
+    ...await authorizeUser(await getUserAccessRecord(credential.grant.userId)),
+    scopes,
+    grantId: credential.grantId,
+    clientId: credential.grant.clientId,
+  };
 }

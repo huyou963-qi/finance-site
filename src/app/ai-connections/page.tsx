@@ -45,8 +45,14 @@ export default async function AiConnections() {
       <McpGuide />
       <section className="space-y-2 rounded-lg border border-fs-border p-4 sm:p-6">
         <h2 className="text-lg font-semibold">{t("usageTitle")}</h2>
-        <p>{t("usage", { used: usage.used, limit: usage.limit })}</p>
-        <p className="text-sm text-fs-muted">{t("reset", { date: dateTime.format(usage.resetAt) })}</p>
+        {usage.exempt ? (
+          <p className="text-sm text-fs-muted">{t("adminExempt")}</p>
+        ) : (
+          <>
+            <p>{t("usage", { used: usage.used, limit: usage.limit })}</p>
+            <p className="text-sm text-fs-muted">{t("reset", { date: dateTime.format(usage.resetAt) })}</p>
+          </>
+        )}
         <p className="text-sm text-fs-muted">{t("usageHelp")}</p>
       </section>
     </> : <p>{released ? t("proRequired") : t("unavailable")} {released && <Link href="/pricing" className="text-fs-accent-text underline">{t("viewPlans")}</Link>}</p>}

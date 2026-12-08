@@ -36,6 +36,7 @@
     "usageTitle": "Monthly member allowance",
     "usageHelp": "Clients connected to the same account share one monthly quota. Checking your balance is free.",
     "usage": "Monthly member allowance: {used} of {limit} points used across AI, backtests, and robustness analyses.",
+    "adminExempt": "Administrator accounts are exempt from monthly AI point quotas and member business rate limits, subject only to server infrastructure protection and security auditing.",
     "reset": "Quota resets at {date} (UTC)",
     "proRequired": "An active Pro subscription is required.",
     "unavailable": "The AI data connection is currently unavailable.",

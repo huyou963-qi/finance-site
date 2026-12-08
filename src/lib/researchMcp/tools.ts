@@ -25,7 +25,8 @@ import {
   addMyWatchlistStocks, getMyMacroTemplates, getMyScreenerStrategies, getMyTemplate, getMyWatchlist, listMyTemplates, stockDataUrl, stockTemplateQueryColumns,
 } from "./personal";
 import { personalReadScope, personalWriteScope, researchScope, researchScopeChallenge, workspaceReadScope, type ResearchScope, type ResearchFeature, type ResearchPrincipal } from "./oauth";
-import { getResearchUsage, ResearchBudgetError, withResearchBudget } from "./usage";
+import { createLogger } from "@/lib/observability/logger";
+import { executeWithResearchBudget, getResearchUsage, ResearchBudgetError } from "./usage";
 import { fiscalAlignmentInput, prepareFiscalAlignment } from "./quarterAlignment";
 import {
   prepareStockChart, prepareStockEventPackChart, prepareStockEventReturns, prepareStockPeers,
@@ -188,25 +189,65 @@ function publicMacro(i: ReturnType<typeof describeIndicator>) {
   };
 }
 
+const mcpAuditLog = createLogger("research-mcp:audit");
+
+export type ResearchMcpAuditStatus = "ok" | "denied_scope" | "rejected_budget" | "invalid_input" | "error";
+
+export type ResearchMcpAuditRecord = {
+  userId: string;
+  role: string;
+  adminExempt: boolean;
+  grantId: string | null;
+  clientId: string | null;
+  toolName: string;
+  calledAt: string;
+  durationMs: number;
+  status: ResearchMcpAuditStatus;
+  errorCode: string | null;
+  budgetReason: string | null;
+  estimatedPoints: number;
+  chargedPoints: number;
+  responseBytes: number;
+};
+
+export type ResearchMcpServerOptions = {
+  onAudit?: (record: ResearchMcpAuditRecord) => void;
+};
+
 function result(payload: Record<string, unknown>, isError = false, image?: Buffer) {
   const text = JSON.stringify(payload);
+  const responseBytes = Buffer.byteLength(text, "utf8") + (image?.byteLength ?? 0);
   const chartLink = image && typeof payload.imageUrl === "string" && typeof payload.imageFilename === "string"
     ? [{ type: "resource_link" as const, uri: payload.imageUrl, name: payload.imageFilename, mimeType: "image/png", size: image.byteLength }]
     : [];
   const eventPackLink = typeof payload.eventPackDownloadUrl === "string" && typeof payload.eventPackFilename === "string"
     ? [{ type: "resource_link" as const, uri: payload.eventPackDownloadUrl, name: payload.eventPackFilename, mimeType: "application/json" }]
     : [];
-  return { isError, content: [
-    { type: "text" as const, text },
-    ...(image ? [{ type: "image" as const, data: image.toString("base64"), mimeType: "image/png" }] : []),
-    ...chartLink,
-    ...eventPackLink,
-  ], structuredContent: JSON.parse(text) };
+  return {
+    response: { isError, content: [
+      { type: "text" as const, text },
+      ...(image ? [{ type: "image" as const, data: image.toString("base64"), mimeType: "image/png" }] : []),
+      ...chartLink,
+      ...eventPackLink,
+    ], structuredContent: JSON.parse(text) },
+    responseBytes,
+  };
 }
 
-export function createResearchMcpServer(user: ResearchPrincipal) {
+export function createResearchMcpServer(user: ResearchPrincipal, options?: ResearchMcpServerOptions) {
   const server = new McpServer({ name: "gekkotech-research", version: "1.2.0" });
   const descriptors: Record<string, unknown>[] = [];
+
+  function emitAudit(record: ResearchMcpAuditRecord) {
+    options?.onAudit?.(record);
+    if (record.status === "ok") {
+      mcpAuditLog.info("tool call", record);
+    } else if (record.status === "error") {
+      mcpAuditLog.error("tool call", record);
+    } else {
+      mcpAuditLog.warn("tool call", record);
+    }
+  }
 
   function register<S extends z.ZodObject>(name: string, description: string, schema: S, feature: ResearchFeature | undefined,
     prepare: (input: z.output<S>) => { cost: number; run: () => Promise<Record<string, unknown> & { image?: Buffer }> },
@@ -219,31 +260,91 @@ export function createResearchMcpServer(user: ResearchPrincipal) {
     const meta = { securitySchemes };
     descriptors.push({ name, description, inputSchema: z.toJSONSchema(schema, { io: "input" }), annotations, securitySchemes, _meta: meta });
     server.registerTool(name, { description, inputSchema: schema as z.ZodObject, annotations, _meta: meta }, async (args: Record<string, unknown>) => {
+      const startedAtMs = Date.now();
+      const calledAt = new Date(startedAtMs).toISOString();
+      let adminExempt = user.role === "admin";
+      let estimatedPoints = 0;
+      let chargedPoints = 0;
+
+      const auditAndReturn = (
+        built: ReturnType<typeof result>,
+        status: ResearchMcpAuditStatus,
+        errorCode: string | null,
+        budgetReason: string | null = null,
+        extra?: Record<string, unknown>,
+      ) => {
+        emitAudit({
+          userId: user.id,
+          role: user.role,
+          adminExempt,
+          grantId: user.grantId ?? null,
+          clientId: user.clientId ?? null,
+          toolName: name,
+          calledAt,
+          durationMs: Math.max(0, Date.now() - startedAtMs),
+          status,
+          errorCode,
+          budgetReason,
+          estimatedPoints,
+          chargedPoints,
+          responseBytes: built.responseBytes,
+        });
+        return extra ? { ...built.response, ...extra } : built.response;
+      };
+
       if (!user.scopes.includes(scope)) {
-        return {
-          ...result({ success: false, error: { code: "insufficient_scope", message: "请在 AI 客户端连接设置中授权此权限" } }, true),
-          _meta: { "mcp/www_authenticate": [researchScopeChallenge(scope)] },
-        };
+        return auditAndReturn(
+          result({ success: false, error: { code: "insufficient_scope", message: "请在 AI 客户端连接设置中授权此权限" } }, true),
+          "denied_scope",
+          "insufficient_scope",
+          null,
+          { _meta: { "mcp/www_authenticate": [researchScopeChallenge(scope)] } },
+        );
       }
       try {
         const input = schema.parse(args);
         const job = prepare(input);
-        const { image, ...payload } = await withResearchBudget(user.id, job.cost, job.run);
-        return result(payload, false, image);
+        estimatedPoints = job.cost;
+        const execution = await executeWithResearchBudget(user.id, job.cost, job.run, {
+          onReserved(info) {
+            adminExempt = info.adminExempt;
+            chargedPoints = info.chargedPoints;
+          },
+        });
+        const { image, ...payload } = execution.value;
+        return auditAndReturn(result(payload, false, image), "ok", null);
       } catch (error) {
         if (error instanceof ResearchBudgetError) {
-          return result({ success: false, error: { code: error.code, message: error.message, ...error.details } }, true);
+          adminExempt = error.adminExempt;
+          return auditAndReturn(
+            result({ success: false, error: { code: error.code, message: error.message, ...error.details } }, true),
+            "rejected_budget",
+            error.code,
+            error.details.reason,
+          );
         }
         if (error instanceof MarketError || error instanceof WatchlistStoreError || error instanceof TemplateStoreError) {
-          return result({ success: false, error: { code: error.code, message: error.message } }, true);
+          return auditAndReturn(
+            result({ success: false, error: { code: error.code, message: error.message } }, true),
+            error.code === "INVALID_INPUT" || error.code === "RANGE_TOO_LARGE" ? "invalid_input" : "error",
+            error.code,
+          );
         }
         if (error instanceof StockDataRequestError || error instanceof z.ZodError) {
           const code = "INVALID_INPUT";
           const message = error instanceof z.ZodError ? "工具参数无效，请核对日期和查询范围" : error.message;
-          return result({ success: false, error: { code, message } }, true);
+          return auditAndReturn(
+            result({ success: false, error: { code, message } }, true),
+            "invalid_input",
+            code,
+          );
         }
         console.error("[research-mcp] tool failed", name, error);
-        return result({ success: false, error: { code: "INTERNAL_ERROR", message: "查询暂时不可用" } }, true);
+        return auditAndReturn(
+          result({ success: false, error: { code: "INTERNAL_ERROR", message: "查询暂时不可用" } }, true),
+          "error",
+          "INTERNAL_ERROR",
+        );
       }
     });
   }
