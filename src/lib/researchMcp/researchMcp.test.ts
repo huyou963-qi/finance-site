@@ -712,3 +712,78 @@ test("fiscal windows respect actual boundaries and leave sparse series empty", a
   assert.equal(fiscalWindowMean(weeks, "weekly", start, end).value, 6);
   assert.equal(fiscalWindowMean(weeks.slice(0, -1), "weekly", start, end).value, null);
 });
+
+test("OAuth metadata, CIMD, allowlisted DCR, and MCP origins support Claude and Antigravity", async t => {
+  const [{ researchClient, researchClientDisplayName, researchIssuer }] = await modules;
+  const { GET: getAuthMetadata } = await import("@/app/.well-known/oauth-authorization-server/api/mcp/oauth/route");
+  const { POST: postRegister } = await import("@/app/api/mcp/oauth/register/route");
+  const { POST: postMcp } = await import("@/app/api/mcp/route");
+  const previousClients = process.env.RESEARCH_MCP_OAUTH_CLIENTS;
+  process.env.RESEARCH_MCP_OAUTH_CLIENTS = JSON.stringify([
+    { clientId: "mama", name: "GekkoTech Pro (ChatGPT)", redirectUris: ["https://chatgpt.com/connector_platform_oauth_redirect"] },
+  ]);
+  t.after(() => {
+    if (previousClients === undefined) delete process.env.RESEARCH_MCP_OAUTH_CLIENTS;
+    else process.env.RESEARCH_MCP_OAUTH_CLIENTS = previousClients;
+  });
+
+  const meta = await (await getAuthMetadata()).json();
+  assert.equal(meta.client_id_metadata_document_supported, true);
+  assert.equal(meta.registration_endpoint, `${researchIssuer()}/register`);
+
+  assert.equal(
+    researchClient("https://claude.ai/oauth/mcp-oauth-client-metadata", "https://claude.ai/api/mcp/auth_callback").name,
+    "Claude",
+  );
+  assert.equal(
+    researchClient("https://antigravity.google/oauth/client-metadata.json", "https://antigravity.google/oauth-callback").name,
+    "Google Antigravity",
+  );
+  assert.equal(researchClient("mama", "https://chatgpt.com/connector_platform_oauth_redirect").name, "GekkoTech Pro (ChatGPT)");
+  assert.equal(researchClientDisplayName("https://claude.ai/oauth/mcp-oauth-client-metadata"), "Claude");
+  assert.equal(researchClientDisplayName("https://antigravity.google/oauth/client-metadata.json"), "Google Antigravity");
+
+  const registerUrl = `${researchIssuer()}/register`;
+  const register = (body: unknown) => postRegister(new NextRequest(registerUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }));
+
+  const claudeDcr = await register({
+    client_name: "Claude",
+    redirect_uris: ["https://claude.ai/api/mcp/auth_callback"],
+    grant_types: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+  });
+  assert.equal(claudeDcr.status, 201);
+  assert.equal((await claudeDcr.json()).client_id, "claude");
+
+  const agyRemoteDcr = await register({
+    client_name: "Google Antigravity Remote",
+    redirect_uris: ["https://antigravity.google.com/oauth/callback"],
+    token_endpoint_auth_method: "none",
+  });
+  assert.equal(agyRemoteDcr.status, 201);
+  assert.equal((await agyRemoteDcr.json()).client_id, "antigravity");
+
+  const untrusted = await register({ redirect_uris: ["https://evil.example/callback"] });
+  assert.equal(untrusted.status, 400);
+  assert.equal((await untrusted.json()).error, "invalid_redirect_uri");
+
+  const confidential = await register({
+    redirect_uris: ["https://claude.ai/api/mcp/auth_callback"],
+    token_endpoint_auth_method: "client_secret_basic",
+  });
+  assert.equal(confidential.status, 400);
+  assert.equal((await confidential.json()).error, "invalid_client_metadata");
+
+  const mcpUrl = `${new URL(researchIssuer()).origin}/api/mcp`;
+  const claudeOrigin = await postMcp(new NextRequest(mcpUrl, { method: "POST", headers: { origin: "https://claude.ai" } }));
+  assert.equal(claudeOrigin.status, 401);
+  const agyOrigin = await postMcp(new NextRequest(mcpUrl, { method: "POST", headers: { origin: "https://antigravity.google" } }));
+  assert.equal(agyOrigin.status, 401);
+  const badOrigin = await postMcp(new NextRequest(mcpUrl, { method: "POST", headers: { origin: "https://evil.example" } }));
+  assert.equal(badOrigin.status, 403);
+});

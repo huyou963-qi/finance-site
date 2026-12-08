@@ -14,7 +14,15 @@ const bodyLimit = 64 * 1024;
 export async function POST(req: NextRequest) {
   try {
     const origin = req.headers.get("origin");
-    const allowedOrigins = [new URL(getSiteUrl()).origin, "https://chatgpt.com", "https://chat.openai.com"];
+    const allowedOrigins = [
+      new URL(getSiteUrl()).origin,
+      "https://chatgpt.com",
+      "https://chat.openai.com",
+      "https://claude.ai",
+      "https://claude.com",
+      "https://antigravity.google",
+      "https://antigravity.google.com",
+    ];
     if (origin && !allowedOrigins.includes(origin)) return new NextResponse(null, { status: 403 });
     if (Number(req.headers.get("content-length") ?? 0) > bodyLimit) return new NextResponse(null, { status: 413 });
     const user = await authenticateResearch(req);

@@ -25,7 +25,7 @@
 
 限流和额度错误保留原有 `code`，增加 `reason`、`retryAfterSeconds` 和 `retryAt`。并发等待值为建议退避时间。额度拒绝返回剩余点数、请求所需点数及重置时间；单次请求超过月上限时，重试时间为空，需缩小查询。
 
-部署时执行现有 `npm run db:migrate`，并设置 `APP_BASE_URL` 及 `RESEARCH_MCP_OAUTH_CLIENTS`，后者填写客户端 ID 和平台实际提供的完整 HTTPS 回调地址。沿用已登记客户端的 OAuth 授权码流程，使用 PKCE S256。客户与管理员文章 OAuth 资源分开，凭证相互隔离。
+部署时执行现有 `npm run db:migrate`，并设置 `APP_BASE_URL` 及 `RESEARCH_MCP_OAUTH_CLIENTS`，后者用于追加自定义或平台专用的预登记客户端 ID 与 HTTPS 回调地址。Claude（`claude.ai` / `claude.com`）与 Google Antigravity（本地及 Remote Agents）已内置在可信公开客户端白名单中，并同时支持 CIMD（`client_id_metadata_document_supported: true`）与白名单受控的 RFC 7591 `/api/mcp/oauth/register`（不落库、不抓取任意外部元数据 URL）。沿用 OAuth 授权码流程，使用 PKCE S256。客户与管理员文章 OAuth 资源分开，凭证相互隔离。
 
 上线验收覆盖实际目标客户端的 OAuth 往返、宏观查询、股票取数、额度扣减、撤销与到期。先用管理员验收客户端与回调配置，再在获准发布后对有效 Pro 账号开启。
 

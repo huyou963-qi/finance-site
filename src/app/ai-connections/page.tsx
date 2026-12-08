@@ -6,7 +6,7 @@ import { getAccessUserByToken, SESSION_COOKIE_NAME } from "@/lib/auth";
 import { normalizeFeatureAccessPolicy } from "@/lib/access/featureCatalog";
 import { isPaidProActive } from "@/lib/billing/access";
 import { prisma } from "@/lib/prisma";
-import { personalReadScope, personalWriteScope, researchResource, researchScope, workspaceReadScope } from "@/lib/researchMcp/oauth";
+import { personalReadScope, personalWriteScope, researchClientDisplayName, researchResource, researchScope, workspaceReadScope } from "@/lib/researchMcp/oauth";
 import { getResearchUsage } from "@/lib/researchMcp/usage";
 import { McpGuide } from "./McpGuide";
 
@@ -61,7 +61,7 @@ export default async function AiConnections() {
       {grants.length === 0 && <p className="text-sm text-fs-muted">{t("noConnections")}</p>}
       {grants.map(grant => <div key={grant.id} className="flex flex-wrap items-center justify-between gap-3 rounded border border-fs-border p-4">
         <div className="min-w-0 break-words">
-          <p className="font-semibold">{grant.clientId}</p>
+          <p className="font-semibold">{researchClientDisplayName(grant.clientId)}</p>
           <p className="text-sm text-fs-muted">{grant.scope.split(" ").flatMap(scope =>
             Object.hasOwn(scopeLabel, scope) ? [scopeLabel[scope as keyof typeof scopeLabel]] : []
           ).join(" · ")}</p>
