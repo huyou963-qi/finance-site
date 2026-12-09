@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import type { SymbolSearchItem } from "@/lib/data/symbolSearchTypes";
 import { MARKET_INSTRUMENTS, marketInstrumentInputCodes } from "@/lib/data/marketInstruments";
 import { normalizeTickerSymbol } from "@/lib/data/tickerSymbolNormalize";
+import { CURATED_ETFS } from "./etfCatalog";
 import { loadNasdaqSymbolDirectory } from "./nasdaqSymbolDirectory";
 
 // SEC 公平访问策略会拒绝 contact 为 localhost / 明显伪造邮箱的 UA（返回 403），
@@ -66,31 +67,14 @@ async function loadSecTickers(): Promise<SecTicker[]> {
   }
 }
 
-/** ETF / 指数等 SEC 不收录的常用标的兜底 */
-const EXTRA_SYMBOLS: PoolItem[] = [
-  { symbol: "SPY", name: "SPDR S&P 500 ETF Trust", exchange: "NYSE Arca" },
-  { symbol: "QQQ", name: "Invesco QQQ Trust", exchange: "Nasdaq" },
-  { symbol: "DIA", name: "SPDR Dow Jones Industrial Average ETF", exchange: "NYSE Arca" },
-  { symbol: "IWM", name: "iShares Russell 2000 ETF", exchange: "NYSE Arca" },
-  {
-    symbol: "SOXX",
-    name: "iShares Semiconductor ETF",
-    exchange: "Nasdaq",
-    type: "ETF",
-    aliases: ["半导体", "半导体ETF", "芯片", "芯片ETF", "安硕半导体ETF"],
-  },
-  { symbol: "XLK", name: "Technology Select Sector SPDR Fund", exchange: "NYSE Arca" },
-  { symbol: "XLF", name: "Financial Select Sector SPDR Fund", exchange: "NYSE Arca" },
-  { symbol: "XLE", name: "Energy Select Sector SPDR Fund", exchange: "NYSE Arca" },
-  { symbol: "XLV", name: "Health Care Select Sector SPDR Fund", exchange: "NYSE Arca" },
-  { symbol: "XLI", name: "Industrial Select Sector SPDR Fund", exchange: "NYSE Arca" },
-  { symbol: "XLY", name: "Consumer Discretionary Select Sector SPDR", exchange: "NYSE Arca" },
-  { symbol: "XLP", name: "Consumer Staples Select Sector SPDR", exchange: "NYSE Arca" },
-  { symbol: "XLB", name: "Materials Select Sector SPDR Fund", exchange: "NYSE Arca" },
-  { symbol: "XLU", name: "Utilities Select Sector SPDR Fund", exchange: "NYSE Arca" },
-  { symbol: "XLC", name: "Communication Services Select Sector SPDR", exchange: "NYSE Arca" },
-  { symbol: "XLRE", name: "Real Estate Select Sector SPDR Fund", exchange: "NYSE Arca" },
-];
+/** ETF / 指数等 SEC 不收录的常用标的兜底（与 etfCatalog.ts 共享单一真相源） */
+const EXTRA_SYMBOLS: PoolItem[] = CURATED_ETFS.map((etf) => ({
+  symbol: etf.symbol,
+  name: etf.name,
+  exchange: etf.exchange,
+  type: "ETF",
+  aliases: [etf.nameZh, ...etf.aliases],
+}));
 
 /** 检索池条目：SEC/本地为纯股票；白名单带 type + 中英文别名 */
 type PoolItem = {

@@ -50,10 +50,13 @@ export async function loadFactorCrossSection(date: string, db: Prisma.Transactio
   const symbols = [...new Set(snaps.map((s) => s.symbol))];
   const securities = await db.equitySecurity.findMany({
     where: { symbol: { in: symbols } },
-    select: { symbol: true, name: true, gicsSector: true },
+    select: { symbol: true, name: true, gicsSector: true, gicsIndustry: true, gicsSubIndustry: true },
   });
   const metaBySymbol = new Map<string, SecurityMeta>(
-    securities.map((s) => [s.symbol, { name: s.name, sector: s.gicsSector }]),
+    securities.map((s) => [
+      s.symbol,
+      { name: s.name, sector: s.gicsSector, industry: s.gicsIndustry, subIndustry: s.gicsSubIndustry },
+    ]),
   );
   return {
     longRows: snaps.map((s) => ({

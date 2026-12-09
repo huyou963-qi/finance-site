@@ -47,7 +47,8 @@ import {
 import {
   compareIndustries, getStockDisclosures, getStockGuidance, getStockInsiderFilings, industryComparison,
   disclosureArchiveInput, getStockDisclosureArchive, insiderFilingInput, listScreenerFactors, prepareQuarterlyFinancials,
-  ownershipMonitorInput, prepareOwnershipMonitor, prepareScreener, quarterlyFinancialsInput, screenStocks, stockEvidence,
+  ownershipMonitorInput, prepareOwnershipMonitor, prepareScreener, prepareSearchSecurities, quarterlyFinancialsInput,
+  screenStocks, screenStocksAdmin, searchSecuritiesAdminInput, searchSecuritiesInput, stockEvidence,
 } from "./equity";
 import { contentFeatures, getResearchContent, searchResearchContent, type ResearchContent } from "./content";
 import { forecastFeatures, getForecastSummary } from "./forecasts";
@@ -434,15 +435,9 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
     } };
   });
 
-  register("search_securities", "从站内证券目录按美股代码或公司名称搜索。", search, "equity-stock-data",
-    input => ({ cost: 1, run: async () => {
-      const rows = await prisma.equitySecurity.findMany({
-        where: { OR: [{ symbol: { startsWith: input.query.toUpperCase() } }, { name: { contains: input.query, mode: "insensitive" } }] },
-        orderBy: { symbol: "asc" }, take: input.limit + 1,
-        select: { symbol: true, name: true, gicsSector: true, gicsIndustry: true },
-      });
-      return { truncated: rows.length > input.limit, securities: rows.slice(0, input.limit) };
-    } }));
+  register("search_securities", "从站内证券目录按代码、名称、GICS 板块/行业/子行业或资产类别搜索美股与精选宽基/板块/主题 ETF（如 SPY、QQQ、XL*、ITB、XHB、VNQ）。",
+    isAdminPrincipal ? searchSecuritiesAdminInput : searchSecuritiesInput, "equity-stock-data",
+    prepareSearchSecurities);
 
   register("search_stock_indicators", "查找股票数据指标 ID、单位和适用参数，例如营收、ROE、TTM 市盈率或 RSI。", search, "equity-stock-data",
     input => ({ cost: 1, run: async () => {
@@ -499,9 +494,10 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
   register("compare_industries", "比较最多三个美股板块 ETF 的成分财务汇总。返回现金流、利润、增速和样本覆盖率；可选当前成分或历史持仓。", industryComparison, "equity-industries",
     input => ({ cost: 4 + new Set(input.etfs).size * (input.membership === "historical" ? 14 : 8), run: () => compareIndustries(input) }));
 
-  register("list_screener_factors", "列出选股可用因子、板块和默认排序方向。", z.object({}).strict(), "quant-screener",
+  register("list_screener_factors", "列出选股可用因子、GICS 一级板块、二级行业、四级子行业目录与默认排序方向。", z.object({}).strict(), "quant-screener",
     () => ({ cost: 1, run: async () => listScreenerFactors() }));
-  register("screen_stocks", "在一个已入库的美股因子截面上筛选。最多 5 个条件、1 个排序因子和 30 条结果。", screenStocks, "quant-screener",
+  register("screen_stocks", "在一个已入库的美股因子截面上筛选，支持 GICS 板块、二级行业（gicsIndustries）与四级子行业（gicsSubIndustries）过滤。Pro 最多 5 个条件和 30 条结果。",
+    isAdminPrincipal ? screenStocksAdmin : screenStocks, "quant-screener",
     prepareScreener);
   register("get_macro_regime", "读取站内当前增长与通胀环境和市场定价摘要；提供起止日期时读取已保存的月度环境记录。", regimeInput, "quant-regime",
     prepareRegime);

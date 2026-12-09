@@ -166,8 +166,29 @@ export function getIndustryStyle(code: string): IndustryStyleTag | null {
   return STYLE_TAGS[code] ?? null;
 }
 
+const industryByNormName = new Map<string, GicsIndustry>(
+  GICS_INDUSTRIES.map((row) => [normKey(row.nameEn), row]),
+);
+
+/** 文本（忽略大小写与标点）→ 规范 GICS Industry 英文名；未匹配返回 null */
+export function resolveGicsIndustryName(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const hit = industryByNormName.get(normKey(trimmed));
+  return hit?.nameEn ?? null;
+}
+
+/** 文本（支持别名、忽略大小写与标点）→ 规范 GICS Sub-Industry 英文名；未匹配返回 null */
+export function resolveGicsSubIndustryName(raw: string): string | null {
+  return rollupFromSubIndustry(raw)?.subIndustry ?? null;
+}
+
 export function listIndustriesBySector(sector: GicsSector): readonly GicsIndustry[] {
   return GICS_INDUSTRIES.filter((row) => row.sector === sector);
+}
+
+export function listSubIndustriesBySector(sector: GicsSector): readonly GicsSubIndustry[] {
+  return GICS_SUB_INDUSTRIES.filter((row) => row.sector === sector);
 }
 
 export function getIndustryByCode(code: string): GicsIndustry | null {

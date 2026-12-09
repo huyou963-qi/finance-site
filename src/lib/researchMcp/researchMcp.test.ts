@@ -787,3 +787,107 @@ test("OAuth metadata, CIMD, allowlisted DCR, and MCP origins support Claude and 
   const badOrigin = await postMcp(new NextRequest(mcpUrl, { method: "POST", headers: { origin: "https://evil.example" } }));
   assert.equal(badOrigin.status, 403);
 });
+
+test("P1-2: search_securities and screen_stocks support GICS sub-industries, curated ETFs, and admin unrestricted mode", async t => {
+  allowResearchBudget(t);
+  const subUser: ResearchPrincipal = {
+    ...paid,
+    enabledFeatures: ["equity-stock-data", "quant-screener"],
+  };
+  const adminUser: ResearchPrincipal = {
+    ...subUser,
+    id: "admin-p12",
+    role: "admin",
+  };
+
+  const secRows = [
+    { symbol: "DHI", name: "D.R. Horton", gicsSector: "Consumer Discretionary", gicsIndustry: "Household Durables", gicsSubIndustry: "Homebuilding" },
+    { symbol: "LEN", name: "Lennar", gicsSector: "Consumer Discretionary", gicsIndustry: "Household Durables", gicsSubIndustry: "Homebuilding" },
+    { symbol: "LULU", name: "Lululemon Athletica", gicsSector: "Consumer Discretionary", gicsIndustry: "Textiles, Apparel & Luxury Goods", gicsSubIndustry: "Apparel, Accessories & Luxury Goods" },
+  ];
+  t.mock.method(prisma.equitySecurity, "findMany", async ({ where }: { where?: Record<string, unknown> }) => {
+    const subFilter = JSON.stringify(where ?? "").toLowerCase();
+    if (subFilter.includes("homebuilding")) return secRows.slice(0, 2);
+    if (subFilter.includes("itb") || subFilter.includes("xlre")) return [];
+    return secRows;
+  });
+
+  // 1. search_securities finds curated thematic & sector ETFs (ITB, XHB, XLRE)
+  const itbRes = await send("tools/call", { name: "search_securities", arguments: { query: "ITB" } }, subUser);
+  assert.equal(itbRes.result.isError, false, JSON.stringify(itbRes.result));
+  assert.equal(itbRes.result.structuredContent.securities[0].symbol, "ITB");
+  assert.equal(itbRes.result.structuredContent.securities[0].assetType, "ETF");
+  assert.equal(itbRes.result.structuredContent.securities[0].gicsSubIndustry, "Homebuilding");
+
+  // 2. search_securities browses Homebuilding sub-industry without query (returns both equities + ITB/XHB ETFs)
+  const hbRes = await send("tools/call", { name: "search_securities", arguments: { gicsSubIndustry: "homebuilding", limit: 10 } }, subUser);
+  assert.equal(hbRes.result.isError, false, JSON.stringify(hbRes.result));
+  const hbSymbols = hbRes.result.structuredContent.securities.map((s: { symbol: string }) => s.symbol);
+  assert.ok(hbSymbols.includes("DHI") && hbSymbols.includes("LEN"));
+  assert.ok(hbSymbols.includes("ITB") && hbSymbols.includes("XHB"));
+
+  // 3. search_securities lists curated ETFs only when assetType="etf"
+  const etfOnly = await send("tools/call", { name: "search_securities", arguments: { assetType: "etf", gicsSector: "Real Estate" } }, subUser);
+  assert.equal(etfOnly.result.isError, false);
+  assert.deepEqual(
+    etfOnly.result.structuredContent.securities.map((s: { symbol: string }) => s.symbol).sort(),
+    ["VNQ", "XLRE"],
+  );
+
+  // 4. list_screener_factors exposes industriesBySector and subIndustriesBySector
+  const factorsRes = await send("tools/call", { name: "list_screener_factors", arguments: {} }, subUser);
+  assert.equal(factorsRes.result.isError, false);
+  assert.ok(factorsRes.result.structuredContent.subIndustriesBySector["Consumer Discretionary"].includes("Homebuilding"));
+
+  // 5. screen_stocks filters by gicsSubIndustries and rejects unknown sub-industry
+  const badSub = await send("tools/call", {
+    name: "screen_stocks",
+    arguments: { gicsSubIndustries: ["NonExistentSubIndustry"], sortFactor: "roeTtm" },
+  }, subUser);
+  assert.equal(badSub.result.isError, true);
+  assert.equal(badSub.result.structuredContent.error.code, "INVALID_INPUT");
+
+  const factorDate = new Date("2026-11-30T00:00:00.000Z");
+  const screenerTx = {
+    $queryRaw: async (strings: TemplateStringsArray) => strings[0]?.includes("pg_try_advisory")
+      ? [{ locked: true }] : [{ now: new Date("2026-12-09") }],
+    $executeRaw: async () => 0,
+    researchMcpCall: { deleteMany: async () => ({}), count: async () => 0, groupBy: async () => [], create: async () => ({}) },
+    user: {
+      findUnique: async ({ where }: { where: { id: string } }) => where.id === adminUser.id
+        ? { role: "admin", status: "active", adminTotpSecret: "totp-ok", researchMcpMonthlyPoints: null }
+        : { role: "user", status: "active", adminTotpSecret: null, researchMcpMonthlyPoints: 1000 },
+      findMany: async () => [],
+    },
+    researchMcpUsage: { findUnique: async () => null, upsert: async () => ({}) },
+    factorSnapshot: {
+      findFirst: async () => ({ date: factorDate }),
+      findMany: async () => [
+        { symbol: "DHI", factorKey: "roeTtm", value: 0.22, zscore: 1.0, sectorZscore: 1.1 },
+        { symbol: "LEN", factorKey: "roeTtm", value: 0.18, zscore: 0.7, sectorZscore: 0.8 },
+        { symbol: "LULU", factorKey: "roeTtm", value: 0.41, zscore: 2.0, sectorZscore: 2.2 },
+      ],
+    },
+    equitySecurity: {
+      findMany: async () => secRows,
+    },
+    factorSectorSnapshot: { findMany: async () => [] },
+  };
+  t.mock.method(prisma, "$transaction", async (work: (tx: typeof screenerTx) => unknown) => work(screenerTx));
+
+  const screened = await send("tools/call", {
+    name: "screen_stocks",
+    arguments: { gicsSubIndustries: ["homebuilding"], sortFactor: "roeTtm", topN: 10 },
+  }, subUser);
+  assert.equal(screened.result.isError, false, JSON.stringify(screened.result));
+  assert.deepEqual(screened.result.structuredContent.rows.map((r: { symbol: string }) => r.symbol), ["DHI", "LEN"]);
+  assert.equal(screened.result.structuredContent.rows[0].subIndustry, "Homebuilding");
+
+  // 6. Verified MFA admin bypasses screen_stocks topN=30 cap; Pro still blocked at topN=31
+  const adminScreened = await send("tools/call", {
+    name: "screen_stocks",
+    arguments: { gicsSubIndustries: ["homebuilding"], sortFactor: "roeTtm", topN: 100 },
+  }, adminUser);
+  assert.equal(adminScreened.result.isError, false, JSON.stringify(adminScreened.result));
+  assert.deepEqual(adminScreened.result.structuredContent.rows.map((r: { symbol: string }) => r.symbol), ["DHI", "LEN"]);
+});

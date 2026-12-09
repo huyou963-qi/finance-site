@@ -5,6 +5,7 @@
 
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { getCuratedEtf } from "@/lib/equity/etfCatalog";
 import { getQuarterlyFundamentalsBatch, type QuarterSnapshotRow } from "@/lib/equity/equityFundamentalsStore";
 import { ensureDailyBars, getLatestRawDailyBarsDbOnly, getRawDailyBarWindowsDbOnly } from "@/lib/equity/equityPriceStore";
 import { loadNasdaqSymbolDirectory } from "@/lib/equity/nasdaqSymbolDirectory";
@@ -331,13 +332,14 @@ async function readStockData(
   for (const symbol of symbols) {
     const sec = secBy.get(symbol);
     const dir = dirBy.get(symbol);
+    const curatedEtf = getCuratedEtf(symbol);
     const quarters = fundamentals.get(symbol) ?? [];
     const bars = pick(market?.bars, symbol, (b) => b.length > 0) ?? [];
     const pitByDate = pick(market?.pit, symbol, (m) => [...m.values()].some((r) => r.quarters.length > 0)) ?? new Map();
     const hasPitQuarters = [...pitByDate.values()].some((r) => r.quarters.length > 0);
-    // 美股判定：在证券主表、上市目录、基本面库或行情库任一处出现（目录没加载到时不据此剔除）
-    if (!sec && !dir && !quarters.length && !bars.length && !hasPitQuarters && (directoryReady || dbOnly)) { ignored.push(symbol); continue; }
-    const isFund = dir?.type === "ETF" && !quarters.length && !hasPitQuarters;
+    // 美股判定：在证券主表、精选 ETF 目录、上市目录、基本面库或行情库任一处出现（目录没加载到时不据此剔除）
+    if (!sec && !dir && !curatedEtf && !quarters.length && !bars.length && !hasPitQuarters && (directoryReady || dbOnly)) { ignored.push(symbol); continue; }
+    const isFund = (dir?.type === "ETF" || Boolean(curatedEtf)) && !quarters.length && !hasPitQuarters;
     const insiderMonths = pick(market?.insider, symbol, (x) => x.length > 0) ?? [];
     const resolver = market
       ? createMarketResolver(
@@ -355,12 +357,12 @@ async function readStockData(
       symbol,
       isFund,
       security: {
-        name: sec?.name ?? dir?.name ?? null,
-        exchange: dir?.exchange ?? null,
-        gicsSector: sec?.gicsSector ?? null,
+        name: sec?.name ?? curatedEtf?.name ?? dir?.name ?? null,
+        exchange: dir?.exchange ?? curatedEtf?.exchange ?? null,
+        gicsSector: sec?.gicsSector ?? curatedEtf?.gicsSector ?? null,
         gicsIndustryGroup: sec?.gicsIndustryGroup ?? null,
-        gicsIndustry: sec?.gicsIndustry ?? null,
-        gicsSubIndustry: sec?.gicsSubIndustry ?? null,
+        gicsIndustry: sec?.gicsIndustry ?? curatedEtf?.gicsIndustry ?? null,
+        gicsSubIndustry: sec?.gicsSubIndustry ?? curatedEtf?.gicsSubIndustry ?? null,
         marketCap: sec?.marketCap ?? null,
         website: sec?.website ?? null,
       },

@@ -8,7 +8,14 @@ import { loadManagementGuidance } from "@/lib/equity/managementGuidanceStore";
 import { getIndicator } from "@/lib/equity/stockData/indicatorRegistry";
 import { normalizeUsTicker } from "@/lib/equity/stockData/request";
 import { quarterPositionFromDate, quarterStatementValues, resolveQuarterlyGrossMargin } from "@/lib/equity/stockData/resolve";
-import { GICS_SECTOR_DEFS, GICS_SECTORS } from "@/lib/equity/gicsCatalog";
+import { GICS_SECTOR_DEFS, GICS_SECTORS, normalizeGicsSector } from "@/lib/equity/gicsCatalog";
+import {
+  listIndustriesBySector,
+  listSubIndustriesBySector,
+  resolveGicsIndustryName,
+  resolveGicsSubIndustryName,
+} from "@/lib/equity/gicsIndustryCatalog";
+import { searchCuratedEtfs, type CuratedEtfCategory } from "@/lib/equity/etfCatalog";
 import { loadIndustryFinancials, industryFinancialResponse } from "@/lib/equity/industryFinancialsStore";
 import { FACTOR_DEFS, FACTOR_MAP } from "@/lib/quant/factorRegistry";
 import { runScreenerQuery } from "@/lib/quant/screenerData";
@@ -327,30 +334,241 @@ export async function compareIndustries(input: z.output<typeof industryCompariso
   };
 }
 
-export function listScreenerFactors() {
-  return { factors: FACTOR_DEFS.map(({ key, nameZh, nameEn, category, higherIsBetter }) => ({
-    key, name: nameZh, nameEn, category, higherIsBetter,
-  })), sectors: GICS_SECTORS };
-}
+export const SEARCH_SECURITIES_PRO_MAX_LIMIT = 30;
+export const SCREENER_PRO_MAX_SECTORS = 4;
+export const SCREENER_PRO_MAX_INDUSTRIES = 8;
+export const SCREENER_PRO_MAX_SUB_INDUSTRIES = 12;
+export const SCREENER_PRO_MAX_CONDITIONS = 5;
+export const SCREENER_PRO_MAX_TOP_N = 30;
 
-export const screenStocks = z.object({
-  date: day.optional().describe("未指定时使用站内最新选股截面；指定时取不晚于该日期的最近截面。"),
-  sectors: z.array(z.enum(GICS_SECTORS)).max(4).optional(),
-  minMarketCap: z.number().nonnegative().optional(),
-  conditions: z.array(z.object({
-    factorKey: z.string().max(64),
-    metric: z.enum(["value", "zscore", "sectorZscore", "percentile"]),
-    op: z.enum(["gte", "lte", "between"]),
-    bounds: z.object({ min: z.number().optional(), max: z.number().optional() }).strict(),
-  }).strict()).max(5).default([]),
-  sortFactor: z.string().max(64).describe("从 list_screener_factors 取得；按因子的既有优先方向排序。"),
-  topN: z.number().int().min(1).max(30).default(10),
+const searchSecuritiesBaseFields = {
+  query: z.string().trim().min(1).max(100).optional()
+    .describe("按代码、公司名或 ETF 名称/中英文别名搜索；若已指定 GICS 行业筛选或 assetType=etf 可省略。"),
+  gicsSector: z.string().trim().min(1).max(64).optional()
+    .describe("按 GICS 一级板块筛选（如 Consumer Discretionary、Real Estate）。"),
+  gicsIndustry: z.string().trim().min(1).max(128).optional()
+    .describe("按 GICS 二级行业筛选（如 Household Durables、Banks）。"),
+  gicsSubIndustry: z.string().trim().min(1).max(128).optional()
+    .describe("按 GICS 四级子行业筛选（如 Homebuilding、Semiconductors）。"),
+  assetType: z.enum(["all", "equity", "etf"]).default("all")
+    .describe("资产类别：all（默认，个股+精选 ETF）、equity（仅个股）、etf（仅宽基/板块/主题 ETF）。"),
+};
+
+export const searchSecuritiesInput = z.object({
+  ...searchSecuritiesBaseFields,
+  limit: z.number().int().min(1).max(SEARCH_SECURITIES_PRO_MAX_LIMIT).default(10),
 }).strict();
 
-export function prepareScreener(input: z.output<typeof screenStocks>) {
+export const searchSecuritiesAdminInput = z.object({
+  ...searchSecuritiesBaseFields,
+  limit: z.number().int().min(1).default(20),
+}).strict();
+
+export type SearchSecuritiesInput =
+  | z.output<typeof searchSecuritiesInput>
+  | z.output<typeof searchSecuritiesAdminInput>;
+
+export type SearchSecurityRow = {
+  symbol: string;
+  name: string;
+  assetType: "EQUITY" | "ETF";
+  gicsSector: string | null;
+  gicsIndustry: string | null;
+  gicsSubIndustry: string | null;
+  etfCategory?: CuratedEtfCategory;
+};
+
+export function prepareSearchSecurities(input: SearchSecuritiesInput) {
+  const hasFilter = Boolean(
+    input.query || input.gicsSector || input.gicsIndustry || input.gicsSubIndustry || input.assetType === "etf",
+  );
+  if (!hasFilter) {
+    throw new MarketError("INVALID_INPUT", "请提供 query、GICS 板块/行业/子行业筛选条件，或设置 assetType='etf'");
+  }
+  const resolvedSector = input.gicsSector
+    ? (normalizeGicsSector(input.gicsSector) ?? input.gicsSector.trim())
+    : undefined;
+  const resolvedIndustry = input.gicsIndustry
+    ? (resolveGicsIndustryName(input.gicsIndustry) ?? input.gicsIndustry.trim())
+    : undefined;
+  const resolvedSubIndustry = input.gicsSubIndustry
+    ? (resolveGicsSubIndustryName(input.gicsSubIndustry) ?? input.gicsSubIndustry.trim())
+    : undefined;
+
+  return {
+    cost: 1,
+    run: async ({ adminExempt = false }: { adminExempt?: boolean } = {}) => {
+      if (!adminExempt && input.limit > SEARCH_SECURITIES_PRO_MAX_LIMIT) {
+        throw new MarketError("INVALID_INPUT", `单次搜索最多返回 ${SEARCH_SECURITIES_PRO_MAX_LIMIT} 条结果`);
+      }
+      const effectiveLimit = adminExempt ? input.limit : Math.min(input.limit, SEARCH_SECURITIES_PRO_MAX_LIMIT);
+
+      const etfMatches: SearchSecurityRow[] = input.assetType === "equity"
+        ? []
+        : searchCuratedEtfs({
+            query: input.query,
+            gicsSector: resolvedSector,
+            gicsIndustry: resolvedIndustry,
+            gicsSubIndustry: resolvedSubIndustry,
+          }).map(etf => ({
+            symbol: etf.symbol,
+            name: etf.name,
+            assetType: "ETF" as const,
+            gicsSector: etf.gicsSector,
+            gicsIndustry: etf.gicsIndustry,
+            gicsSubIndustry: etf.gicsSubIndustry,
+            etfCategory: etf.category,
+          }));
+
+      let equityMatches: SearchSecurityRow[] = [];
+      let equityHasMore = false;
+      if (input.assetType !== "etf") {
+        const andClauses: Record<string, unknown>[] = [];
+        if (input.query) {
+          andClauses.push({
+            OR: [
+              { symbol: { startsWith: input.query.toUpperCase() } },
+              { name: { contains: input.query, mode: "insensitive" } },
+            ],
+          });
+        }
+        if (resolvedSector) andClauses.push({ gicsSector: { equals: resolvedSector, mode: "insensitive" } });
+        if (resolvedIndustry) andClauses.push({ gicsIndustry: { equals: resolvedIndustry, mode: "insensitive" } });
+        if (resolvedSubIndustry) andClauses.push({ gicsSubIndustry: { equals: resolvedSubIndustry, mode: "insensitive" } });
+
+        const rows = await prisma.equitySecurity.findMany({
+          where: andClauses.length === 1 ? andClauses[0] : { AND: andClauses },
+          orderBy: input.query
+            ? { symbol: "asc" }
+            : [{ marketCap: { sort: "desc", nulls: "last" } }, { symbol: "asc" }],
+          take: effectiveLimit + 1,
+          select: {
+            symbol: true,
+            name: true,
+            gicsSector: true,
+            gicsIndustry: true,
+            gicsSubIndustry: true,
+          },
+        });
+        equityHasMore = rows.length > effectiveLimit;
+        equityMatches = rows.slice(0, effectiveLimit).map(row => ({
+          symbol: row.symbol,
+          name: row.name,
+          assetType: "EQUITY" as const,
+          gicsSector: row.gicsSector,
+          gicsIndustry: row.gicsIndustry,
+          gicsSubIndustry: row.gicsSubIndustry,
+        }));
+      }
+
+      const qUpper = input.query?.trim().toUpperCase() ?? "";
+      const seen = new Set<string>();
+      const combined: SearchSecurityRow[] = [];
+      const pushUnique = (row: SearchSecurityRow) => {
+        const key = row.symbol.toUpperCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        combined.push(row);
+      };
+      // 精确代码命中置顶（例如搜 "ITB" / "SPY" / "XLRE" 或 "DHI"）
+      if (qUpper) {
+        for (const row of etfMatches) if (row.symbol.toUpperCase() === qUpper) pushUnique(row);
+        for (const row of equityMatches) if (row.symbol.toUpperCase() === qUpper) pushUnique(row);
+      }
+      // 按行业/子行业浏览时先列龙头个股再列对应主题 ETF；按关键词搜索时 ETF 与个股并列
+      if (input.query) {
+        for (const row of etfMatches) pushUnique(row);
+        for (const row of equityMatches) pushUnique(row);
+      } else {
+        for (const row of equityMatches) pushUnique(row);
+        for (const row of etfMatches) pushUnique(row);
+      }
+
+      const truncated = equityHasMore || combined.length > effectiveLimit;
+      return {
+        truncated,
+        securities: combined.slice(0, effectiveLimit),
+      };
+    },
+  };
+}
+
+export function listScreenerFactors() {
+  const industriesBySector = Object.fromEntries(
+    GICS_SECTORS.map(sector => [sector, listIndustriesBySector(sector).map(row => row.nameEn)]),
+  );
+  const subIndustriesBySector = Object.fromEntries(
+    GICS_SECTORS.map(sector => [sector, listSubIndustriesBySector(sector).map(row => row.subIndustry)]),
+  );
+  return {
+    factors: FACTOR_DEFS.map(({ key, nameZh, nameEn, category, higherIsBetter }) => ({
+      key, name: nameZh, nameEn, category, higherIsBetter,
+    })),
+    sectors: GICS_SECTORS,
+    industriesBySector,
+    subIndustriesBySector,
+  };
+}
+
+const screenerConditionSchema = z.object({
+  factorKey: z.string().max(64),
+  metric: z.enum(["value", "zscore", "sectorZscore", "percentile"]),
+  op: z.enum(["gte", "lte", "between"]),
+  bounds: z.object({ min: z.number().optional(), max: z.number().optional() }).strict(),
+}).strict();
+
+const screenStocksBaseFields = {
+  date: day.optional().describe("未指定时使用站内最新选股截面；指定时取不晚于该日期的最近截面。"),
+  minMarketCap: z.number().nonnegative().optional(),
+  sortFactor: z.string().max(64).describe("从 list_screener_factors 取得；按因子的既有优先方向排序。"),
+};
+
+export const screenStocks = z.object({
+  ...screenStocksBaseFields,
+  sectors: z.array(z.enum(GICS_SECTORS)).max(SCREENER_PRO_MAX_SECTORS).optional(),
+  gicsIndustries: z.array(z.string().trim().min(1).max(128)).max(SCREENER_PRO_MAX_INDUSTRIES).optional()
+    .describe("按 GICS 二级行业筛选（如 Household Durables、Banks），可用 list_screener_factors 查看全量目录。"),
+  gicsSubIndustries: z.array(z.string().trim().min(1).max(128)).max(SCREENER_PRO_MAX_SUB_INDUSTRIES).optional()
+    .describe("按 GICS 四级子行业筛选（如 Homebuilding、Semiconductors），可用 list_screener_factors 查看全量目录。"),
+  conditions: z.array(screenerConditionSchema).max(SCREENER_PRO_MAX_CONDITIONS).default([]),
+  topN: z.number().int().min(1).max(SCREENER_PRO_MAX_TOP_N).default(10),
+}).strict();
+
+export const screenStocksAdmin = z.object({
+  ...screenStocksBaseFields,
+  sectors: z.array(z.enum(GICS_SECTORS)).optional(),
+  gicsIndustries: z.array(z.string().trim().min(1).max(128)).optional()
+    .describe("按 GICS 二级行业筛选（管理员不限数量）。"),
+  gicsSubIndustries: z.array(z.string().trim().min(1).max(128)).optional()
+    .describe("按 GICS 四级子行业筛选（管理员不限数量）。"),
+  conditions: z.array(screenerConditionSchema).default([]),
+  topN: z.number().int().min(1).optional().describe("可选返回条数上限；管理员省略时返回全部命中标的。"),
+}).strict();
+
+export type ScreenStocksInput = z.output<typeof screenStocks> | z.output<typeof screenStocksAdmin>;
+
+export function prepareScreener(input: ScreenStocksInput) {
+  const canonicalIndustries = input.gicsIndustries?.map(raw => {
+    const resolved = resolveGicsIndustryName(raw);
+    if (!resolved) throw new MarketError("INVALID_INPUT", `未知 GICS Industry：${raw}，请先调用 list_screener_factors 查看`);
+    return resolved;
+  });
+  const canonicalSubIndustries = input.gicsSubIndustries?.map(raw => {
+    const resolved = resolveGicsSubIndustryName(raw);
+    if (!resolved) throw new MarketError("INVALID_INPUT", `未知 GICS Sub-Industry：${raw}，请先调用 list_screener_factors 查看`);
+    return resolved;
+  });
+
   const config: ScreenerConfig = {
-    date: input.date, universe: { sectors: input.sectors, minMarketCap: input.minMarketCap },
-    conditions: input.conditions, ranking: { mode: "single", sortFactor: input.sortFactor, topN: input.topN },
+    date: input.date,
+    universe: {
+      sectors: input.sectors,
+      gicsIndustries: canonicalIndustries,
+      gicsSubIndustries: canonicalSubIndustries,
+      minMarketCap: input.minMarketCap,
+    },
+    conditions: input.conditions,
+    ranking: { mode: "single", sortFactor: input.sortFactor, topN: input.topN ?? null },
   };
   if (!FACTOR_MAP.has(input.sortFactor)) throw new MarketError("INVALID_INPUT", "排序因子不存在，请先查看因子目录");
   try { validateScreenerConfig(config); } catch {
@@ -358,15 +576,40 @@ export function prepareScreener(input: z.output<typeof screenStocks>) {
   }
   return {
     cost: 8 + input.conditions.length,
-    run: async () => {
+    run: async ({ adminExempt = false }: { adminExempt?: boolean } = {}) => {
+      if (!adminExempt) {
+        if ((input.sectors?.length ?? 0) > SCREENER_PRO_MAX_SECTORS) {
+          throw new MarketError("INVALID_INPUT", `单次筛选板块数不能超过 ${SCREENER_PRO_MAX_SECTORS} 个`);
+        }
+        if ((canonicalIndustries?.length ?? 0) > SCREENER_PRO_MAX_INDUSTRIES) {
+          throw new MarketError("INVALID_INPUT", `单次筛选二级行业数不能超过 ${SCREENER_PRO_MAX_INDUSTRIES} 个`);
+        }
+        if ((canonicalSubIndustries?.length ?? 0) > SCREENER_PRO_MAX_SUB_INDUSTRIES) {
+          throw new MarketError("INVALID_INPUT", `单次筛选子行业数不能超过 ${SCREENER_PRO_MAX_SUB_INDUSTRIES} 个`);
+        }
+        if (input.conditions.length > SCREENER_PRO_MAX_CONDITIONS) {
+          throw new MarketError("INVALID_INPUT", `单次筛选条件数不能超过 ${SCREENER_PRO_MAX_CONDITIONS} 个`);
+        }
+        if (input.topN == null || input.topN > SCREENER_PRO_MAX_TOP_N) {
+          throw new MarketError("INVALID_INPUT", `单次筛选最多返回 ${SCREENER_PRO_MAX_TOP_N} 条结果`);
+        }
+      }
       const data = await prisma.$transaction(async tx => {
         await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-        await tx.$executeRaw`SET LOCAL statement_timeout = '8000'`;
-        return runScreenerQuery(config, tx, 100000);
-      }, { maxWait: 2000, timeout: 15000 });
-      return { date: data.date, rows: data.rows, stats: data.stats,
-        coverageNote: "使用该期站内因子截面。行业分类为当前口径，结果会报告缺失因子造成的剔除。",
-        websiteUrl: absoluteUrl("/quant/screener") };
+        if (adminExempt) {
+          await tx.$executeRaw`SET LOCAL statement_timeout = '30000'`;
+        } else {
+          await tx.$executeRaw`SET LOCAL statement_timeout = '8000'`;
+        }
+        return runScreenerQuery(config, tx, adminExempt ? undefined : 100000);
+      }, { maxWait: 2000, timeout: adminExempt ? 35_000 : 15_000 });
+      return {
+        date: data.date,
+        rows: data.rows,
+        stats: data.stats,
+        coverageNote: "使用该期站内因子截面。行业与子行业分类为当前 GICS 口径，结果会报告缺失因子造成的剔除。",
+        websiteUrl: absoluteUrl("/quant/screener"),
+      };
     },
   };
 }

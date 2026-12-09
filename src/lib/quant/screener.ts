@@ -36,6 +36,10 @@ export type ScreenerCondition = {
 export type ScreenerUniverse = {
   /** GICS sector 多选（现值口径）；缺省不过滤。选中时 sector 为 null 的行剔除 */
   sectors?: string[];
+  /** GICS industry 多选（现值口径，不区分大小写）；缺省不过滤。选中时 industry 为 null 的行剔除 */
+  gicsIndustries?: string[];
+  /** GICS sub-industry 多选（现值口径，不区分大小写）；缺省不过滤。选中时 subIndustry 为 null 的行剔除 */
+  gicsSubIndustries?: string[];
   /** 最小 PIT 市值（美元）；设置时 marketCap 为 null 的行剔除 */
   minMarketCap?: number | null;
 };
@@ -85,6 +89,10 @@ export type ScreenerInputRow = {
   name: string | null;
   /** EquitySecurity 现值 GICS sector（退市股可能为 null） */
   sector: string | null;
+  /** EquitySecurity 现值 GICS industry */
+  industry?: string | null;
+  /** EquitySecurity 现值 GICS sub-industry */
+  subIndustry?: string | null;
   factors: Record<string, FactorCell | undefined>;
 };
 
@@ -97,6 +105,8 @@ export type ScreenerResultRow = {
   symbol: string;
   name: string | null;
   sector: string | null;
+  industry?: string | null;
+  subIndustry?: string | null;
   /** exp(logMarketCap)；2021 前截面无基本面时为 null */
   marketCap: number | null;
   /** composite 模式 = 加权复合分；single/不排序 = null */
@@ -109,6 +119,8 @@ export type ScreenerStats = {
   /** 截面总行数（宇宙过滤前） */
   universeTotal: number;
   excludedBySector: number;
+  excludedByIndustry: number;
+  excludedBySubIndustry: number;
   excludedByMarketCap: number;
   /** 因条件/排序所需指标为 null 而剔除的行数（一行只计一次） */
   droppedNull: number;
@@ -205,6 +217,8 @@ export type FactorLongRow = {
 export type SecurityMeta = {
   name: string | null;
   sector: string | null;
+  industry?: string | null;
+  subIndustry?: string | null;
 };
 
 /** 长表 → 宽行；meta 缺失的 symbol 名称/行业置 null（退市且未回填的极端情形） */
@@ -221,6 +235,8 @@ export function pivotFactorRows(
         symbol: r.symbol,
         name: meta?.name ?? null,
         sector: meta?.sector ?? null,
+        industry: meta?.industry ?? null,
+        subIndustry: meta?.subIndustry ?? null,
         factors: {},
       };
       bySymbol.set(r.symbol, row);
@@ -254,6 +270,8 @@ export function runScreener(
   const stats: ScreenerStats = {
     universeTotal: rows.length,
     excludedBySector: 0,
+    excludedByIndustry: 0,
+    excludedBySubIndustry: 0,
     excludedByMarketCap: 0,
     droppedNull: 0,
     excludedByNull: {},
@@ -264,13 +282,27 @@ export function runScreener(
 
   // 1) 宇宙过滤
   const sectorSet = config.universe?.sectors?.length
-    ? new Set(config.universe.sectors)
+    ? new Set(config.universe.sectors.map((s) => s.trim().toLowerCase()))
+    : null;
+  const industrySet = config.universe?.gicsIndustries?.length
+    ? new Set(config.universe.gicsIndustries.map((s) => s.trim().toLowerCase()))
+    : null;
+  const subIndustrySet = config.universe?.gicsSubIndustries?.length
+    ? new Set(config.universe.gicsSubIndustries.map((s) => s.trim().toLowerCase()))
     : null;
   const minMarketCap = config.universe?.minMarketCap ?? null;
   const universeRows: { row: ScreenerInputRow; marketCap: number | null }[] = [];
   for (const row of rows) {
-    if (sectorSet && (row.sector == null || !sectorSet.has(row.sector))) {
+    if (sectorSet && (row.sector == null || !sectorSet.has(row.sector.trim().toLowerCase()))) {
       stats.excludedBySector++;
+      continue;
+    }
+    if (industrySet && (row.industry == null || !industrySet.has(row.industry.trim().toLowerCase()))) {
+      stats.excludedByIndustry++;
+      continue;
+    }
+    if (subIndustrySet && (row.subIndustry == null || !subIndustrySet.has(row.subIndustry.trim().toLowerCase()))) {
+      stats.excludedBySubIndustry++;
       continue;
     }
     const marketCap = marketCapOf(row);
@@ -407,6 +439,8 @@ export function runScreener(
       symbol: row.symbol,
       name: row.name,
       sector: row.sector,
+      industry: row.industry ?? null,
+      subIndustry: row.subIndustry ?? null,
       marketCap,
       score,
       factors,

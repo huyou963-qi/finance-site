@@ -303,3 +303,30 @@ describe("referencedFactorKeys / 输出裁剪", () => {
     assert.deepEqual(Object.keys(res.rows[0]!.factors).sort(), ["ret1m", "roeTtm"]);
   });
 });
+
+describe("P1-2: gicsIndustries & gicsSubIndustries 细分行业筛选", () => {
+  it("filters Homebuilding sub-industry without mixing Lululemon or cruise lines in Consumer Discretionary", () => {
+    const mixed = [
+      { ...row("DHI", { roeTtm: 0.22 }), sector: "Consumer Discretionary", industry: "Household Durables", subIndustry: "Homebuilding" },
+      { ...row("LEN", { roeTtm: 0.18 }), sector: "Consumer Discretionary", industry: "Household Durables", subIndustry: "Homebuilding" },
+      { ...row("LULU", { roeTtm: 0.41 }), sector: "Consumer Discretionary", industry: "Textiles, Apparel & Luxury Goods", subIndustry: "Apparel, Accessories & Luxury Goods" },
+      { ...row("CCL", { roeTtm: 0.15 }), sector: "Consumer Discretionary", industry: "Hotels, Restaurants & Leisure", subIndustry: "Hotels, Resorts & Cruise Lines" },
+      { ...row("WHR", { roeTtm: 0.12 }), sector: "Consumer Discretionary", industry: "Household Durables", subIndustry: "Household Appliances" },
+    ];
+    const bySub = runScreener(mixed, cfg({
+      universe: { gicsSubIndustries: ["homebuilding"] },
+      ranking: { mode: "single", sortFactor: "roeTtm" },
+    }));
+    assert.deepEqual(bySub.rows.map((r) => r.symbol), ["DHI", "LEN"]);
+    assert.equal(bySub.rows[0]!.industry, "Household Durables");
+    assert.equal(bySub.rows[0]!.subIndustry, "Homebuilding");
+    assert.equal(bySub.stats.excludedBySubIndustry, 3);
+
+    const byInd = runScreener(mixed, cfg({
+      universe: { gicsIndustries: ["Household Durables"] },
+      ranking: { mode: "single", sortFactor: "roeTtm" },
+    }));
+    assert.deepEqual(byInd.rows.map((r) => r.symbol), ["DHI", "LEN", "WHR"]);
+    assert.equal(byInd.stats.excludedByIndustry, 2);
+  });
+});

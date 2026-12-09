@@ -13,6 +13,7 @@
 import { prisma } from "../../src/lib/prisma";
 import { syncSymbolFromRemote } from "../../src/lib/equity/equityPriceStore";
 import { BENCHMARK_ETF, SECTOR_ETF_SYMBOLS } from "../../src/lib/equity/gicsCatalog";
+import { CURATED_ETF_SYMBOLS } from "../../src/lib/equity/etfCatalog";
 import { MACRO_ASSET_SYMBOLS } from "../../src/lib/equity/macroAssetClasses";
 import { SP500_INDEX_CODE } from "../../src/lib/equity/equitySecurities";
 import { easternParts, equitySession } from "../../src/lib/equity/disclosureTiming";
@@ -90,9 +91,10 @@ async function resolveDailySymbols(limit: number): Promise<string[]> {
     ordered.push(key);
   };
 
-  // ① 核心基准、11 只 Sector ETF 与大类资产代理（始终优先同步）
+  // ① 核心基准、11 只 Sector ETF、精选行业主题 ETF 与大类资产代理（始终优先同步）
   add(BENCHMARK_ETF);
   for (const s of SECTOR_ETF_SYMBOLS) add(s);
+  for (const s of CURATED_ETF_SYMBOLS) add(s);
   for (const s of MACRO_ASSET_SYMBOLS) add(s);
   // ② 最新 S&P 500 全部成分股
   for (const r of sp500Rows) add(r.symbol);
@@ -148,6 +150,7 @@ async function main() {
       ...new Set([
         ...rows.map((r) => r.symbol),
         ...SECTOR_ETF_SYMBOLS,
+        ...CURATED_ETF_SYMBOLS,
         BENCHMARK_ETF,
         // 历史阶段卡的大类资产行同样走 equity_daily_bar，随价格同步一起保鲜
         ...MACRO_ASSET_SYMBOLS,
