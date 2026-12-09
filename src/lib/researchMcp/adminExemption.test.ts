@@ -243,7 +243,7 @@ test("admin bypasses points quota and member rate/concurrency limits, emits audi
   assert.equal(adminBurst.result.structuredContent.error.reason, "infra_burst_protection");
   assert.equal(audits.at(-1)!.budgetReason, "infra_burst_protection");
 
-  // Exemption never bypasses OAuth scopes or per-query data limits
+  // Exemption never bypasses OAuth scopes
   recentCount = 0;
   const deniedScope = await callMcp("tools/call", { name: "get_my_watchlist", arguments: {} }, adminPrincipal, audits);
   assert.equal(deniedScope.result.isError, true);
@@ -251,12 +251,28 @@ test("admin bypasses points quota and member rate/concurrency limits, emits audi
   assert.equal(audits.at(-1)!.status, "denied_scope");
   assert.equal(audits.at(-1)!.errorCode, "insufficient_scope");
 
-  const tooWideRange = await callMcp("tools/call", {
+  // Verified MFA admin is NOT capped by the 80-year Pro range limit (can run 100+ year macro queries)
+  const centuryRange = await callMcp("tools/call", {
     name: "query_macro_data",
-    arguments: { indicatorIds: [sampleIndicator.id], startDate: "1980-01-01", endDate: "2026-12-08" },
+    arguments: { indicatorIds: [sampleIndicator.id], startDate: "1920-01-01", endDate: "2026-12-08" },
   }, adminPrincipal, audits);
-  assert.equal(tooWideRange.result.isError, true);
-  assert.match(JSON.stringify(tooWideRange.result), /30年|INVALID_INPUT/);
+  assert.equal(centuryRange.result.isError, false, JSON.stringify(centuryRange.result));
+  assert.equal(centuryRange.result.structuredContent.effectiveMaxPoints, null);
+  assert.equal(centuryRange.result.structuredContent.maxTotalPoints, null);
+
+  // Regular Pro member IS capped at 80 years (75y succeeds, >80y rejected)
+  const member75y = await callMcp("tools/call", {
+    name: "query_macro_data",
+    arguments: { indicatorIds: [sampleIndicator.id], startDate: "1951-01-01", endDate: "2026-12-08" },
+  }, memberPrincipal, audits);
+  assert.equal(member75y.result.isError, false, JSON.stringify(member75y.result));
+
+  const memberTooWide = await callMcp("tools/call", {
+    name: "query_macro_data",
+    arguments: { indicatorIds: [sampleIndicator.id], startDate: "1940-01-01", endDate: "2026-12-08" },
+  }, memberPrincipal, audits);
+  assert.equal(memberTooWide.result.isError, true);
+  assert.match(JSON.stringify(memberTooWide.result), /80年|INVALID_INPUT/);
 });
 
 test("non-admin cannot spoof admin role via client params, headers, connection name Primary, or forged principal", async t => {
@@ -370,11 +386,22 @@ test("non-admin cannot spoof admin role via client params, headers, connection n
   }, forgedPrincipal);
   assert.equal(staffBlocked.result.isError, true);
   assert.equal(staffBlocked.result.structuredContent.error.code, "RATE_LIMITED");
+
+  // 5. Forged in-memory admin (or admin without MFA) cannot bypass Pro 80-year / 8-indicator data limits even when under rate limit
+  t.mock.method(prisma.researchMcpCall, "updateMany", async () => ({ count: 1 }));
+  tx.researchMcpCall.count = async () => 0;
+  tx.user.findUnique = async () => ({ role: "admin", status: "active", adminTotpSecret: null, researchMcpMonthlyPoints: 1000 });
+  const noMfaTooWide = await callMcp("tools/call", {
+    name: "query_macro_data",
+    arguments: { indicatorIds: [sampleIndicator.id], startDate: "1920-01-01", endDate: "2026-12-08" },
+  }, forgedPrincipal);
+  assert.equal(noMfaTooWide.result.isError, true);
+  assert.equal(noMfaTooWide.result.structuredContent.error.code, "INVALID_INPUT");
 });
 
-test("admin paginates complete multi-indicator daily macro data since 2003 (>20 pages, >1000 points) while regular member is constrained", async t => {
-  // Build 8 daily indicators spanning 2003-01-02 .. 2026-12-07 (~6,244 weekdays)
-  const indicatorIds = Array.from({ length: 8 }, (_, idx) => `10000000-0000-4000-8000-00000000000${idx + 1}`);
+test("admin has zero macro query/calc caps (10 indicators, >6000 daily points, rolling window >260) while Pro member is constrained", async t => {
+  // Build 10 daily indicators (>8 Pro limit) spanning 2003-01-02 .. 2026-12-07 (~6,244 weekdays)
+  const indicatorIds = Array.from({ length: 10 }, (_, idx) => `10000000-0000-4000-8000-0000000000${String(idx + 1).padStart(2, "0")}`);
   const instruments = indicatorIds.map((id, idx) => ({
     ...sampleIndicator,
     id,
@@ -411,7 +438,7 @@ test("admin paginates complete multi-indicator daily macro data since 2003 (>20 
     $queryRaw: async (strings: TemplateStringsArray) => {
       if (strings[0]?.includes("pg_try_advisory")) return [{ locked: true }];
       if (strings[0]?.includes("pg_advisory_xact_lock")) return [];
-      clockMs += 100; // 100ms between consecutive calls -> all 25+ calls fall inside the same 60s window!
+      clockMs += 100;
       return [{ now: new Date(clockMs) }];
     },
     $executeRaw: async () => 0,
@@ -469,24 +496,18 @@ test("admin paginates complete multi-indicator daily macro data since 2003 (>20 
     macroObservation: {
       findMany: async ({ where, take }: {
         where: { instrumentId: string; obsDate: { gte?: Date; lte?: Date; gt?: Date } };
-        take: number;
+        take?: number;
       }) => {
         const all = seriesByInstrument.get(where.instrumentId) ?? [];
-        return all
-          .filter(row =>
-            (!where.obsDate.gte || row.obsDate >= where.obsDate.gte)
-            && (!where.obsDate.lte || row.obsDate <= where.obsDate.lte)
-            && (!where.obsDate.gt || row.obsDate > where.obsDate.gt))
-          .slice(0, take);
+        const filtered = all.filter(row =>
+          (!where.obsDate.gte || row.obsDate >= where.obsDate.gte)
+          && (!where.obsDate.lte || row.obsDate <= where.obsDate.lte)
+          && (!where.obsDate.gt || row.obsDate > where.obsDate.gt));
+        return take != null ? filtered.slice(0, take) : filtered;
       },
     },
     macroObservationVintage: {
-      findMany: async ({ where }: { where: { obsDate: { gte: Date; lte: Date } } }) => {
-        // Confirm live pagination bounds vintage scans strictly to the current page window (<= 250 days, not 24 years!)
-        const spanDays = (where.obsDate.lte.getTime() - where.obsDate.gte.getTime()) / 86_400_000;
-        assert.ok(spanDays <= 400, `expected page-bounded vintage scan, got span of ${spanDays} days`);
-        return [];
-      },
+      findMany: async () => [],
     },
   };
 
@@ -499,58 +520,80 @@ test("admin paginates complete multi-indicator daily macro data since 2003 (>20 
   t.mock.method(prisma.instrument, "findFirst", async ({ where }: { where: { OR: Record<string, unknown>[] } }) =>
     instruments.find(row => where.OR.some(c => c.id === row.id || c.code === row.code || c.fredSeriesId === row.fredSeriesId)) ?? null);
 
-  // Admin extracts ALL 8 daily indicators from 2003-01-01 to 2026-12-08 across 25+ consecutive pages
+  // 1. Admin pulls ALL 10 daily indicators (>6000 dates) in a SINGLE untruncated call when maxPoints is omitted!
   const audits: ResearchMcpAuditRecord[] = [];
-  const collectedDates: string[] = [];
-  let cursor: string | undefined;
-  let pages = 0;
+  const fullPull = await callMcp("tools/call", {
+    name: "query_macro_data",
+    arguments: {
+      indicatorIds,
+      startDate: "2003-01-01",
+      endDate: "2026-12-08",
+      frequency: "daily",
+    },
+  }, adminPrincipal, audits);
+  assert.equal(fullPull.result.isError, false, JSON.stringify(fullPull.result));
+  assert.equal(fullPull.result.structuredContent.series.length, 10);
+  assert.equal(fullPull.result.structuredContent.truncated, false);
+  assert.equal(fullPull.result.structuredContent.nextCursor, null);
+  assert.equal(fullPull.result.structuredContent.effectiveMaxPoints, null);
+  assert.equal(fullPull.result.structuredContent.maxTotalPoints, null);
+  assert.equal(fullPull.result.structuredContent.series[0].points.length, weekdays.length);
+  assert.equal(usageByUser.get(adminPrincipal.id) ?? 0, 0);
 
-  while (true) {
-    const res = await callMcp("tools/call", {
-      name: "query_macro_data",
-      arguments: {
-        indicatorIds,
-        startDate: "2003-01-01",
-        endDate: "2026-12-08",
-        frequency: "daily",
-        maxPoints: 1000,
-        ...(cursor ? { cursor } : {}),
-      },
-    }, adminPrincipal, audits);
-    assert.equal(res.result.isError, false, `page ${pages + 1} failed: ${JSON.stringify(res.result.structuredContent)}`);
-    const data = res.result.structuredContent;
-    assert.equal(data.series.length, 8);
-    assert.equal(data.effectiveMaxPoints, 250); // 2000 / 8 = 250 per-query cap retained!
-    for (const point of data.series[0].points) {
-      collectedDates.push(point.date);
-    }
-    pages += 1;
-    if (!data.truncated) {
-      assert.equal(data.nextCursor, null);
-      break;
-    }
-    assert.ok(typeof data.nextCursor === "string");
-    cursor = data.nextCursor;
-    assert.ok(pages < 40, "pagination should terminate cleanly");
-  }
+  // 2. Admin can also paginate with explicit maxPoints (honored verbatim without 2000/N division)
+  const pagedAdmin = await callMcp("tools/call", {
+    name: "query_macro_data",
+    arguments: {
+      indicatorIds: indicatorIds.slice(0, 8),
+      startDate: "2003-01-01",
+      endDate: "2026-12-08",
+      frequency: "daily",
+      maxPoints: 1500,
+    },
+  }, adminPrincipal, audits);
+  assert.equal(pagedAdmin.result.isError, false);
+  assert.equal(pagedAdmin.result.structuredContent.effectiveMaxPoints, 1500);
+  assert.equal(pagedAdmin.result.structuredContent.series[0].points.length, 1500);
+  assert.equal(pagedAdmin.result.structuredContent.truncated, true);
 
-  assert.ok(pages > 20, `expected >20 pages (exceeding 20/min member limit), got ${pages}`);
-  assert.equal(collectedDates.length, weekdays.length);
-  assert.equal(collectedDates[0], "2003-01-02");
-  assert.equal(collectedDates.at(-1), "2026-12-07");
-  assert.equal(new Set(collectedDates).size, weekdays.length);
-  assert.equal(usageByUser.get(adminPrincipal.id) ?? 0, 0, "admin must have 0 points deducted");
-  assert.equal(audits.length, pages);
-  assert.ok(audits.every(a => a.status === "ok" && a.adminExempt && a.chargedPoints === 0 && a.estimatedPoints === 49));
+  // 3. Admin calculate_macro_series bypasses 1000/5000 point cap AND 260 rolling window cap
+  const adminRolling = await callMcp("tools/call", {
+    name: "calculate_macro_series",
+    arguments: {
+      operation: "rolling_mean",
+      leftIndicatorId: indicatorIds[0],
+      startDate: "2003-01-01",
+      endDate: "2026-12-08",
+      window: 500,
+    },
+  }, adminPrincipal, audits);
+  assert.equal(adminRolling.result.isError, false, JSON.stringify(adminRolling.result));
+  assert.equal(adminRolling.result.structuredContent.points.length, weekdays.length);
+  assert.equal(adminRolling.result.structuredContent.validSamples, weekdays.length - 499);
+  assert.equal(usageByUser.get(adminPrincipal.id) ?? 0, 0);
 
-  // Regular Pro member attempting the exact same continuous extraction is constrained by member rules
+  // 4. Regular Pro member is still constrained: >8 indicators rejected, window >260 rejected, 2000/8=250 cap & rate/quota enforced
+  const member10Ids = await callMcp("tools/call", {
+    name: "query_macro_data",
+    arguments: { indicatorIds, startDate: "2026-01-01", endDate: "2026-12-08" },
+  }, memberPrincipal);
+  assert.equal(member10Ids.result.isError, true);
+
+  const memberBigWindow = await callMcp("tools/call", {
+    name: "calculate_macro_series",
+    arguments: { operation: "rolling_mean", leftIndicatorId: indicatorIds[0], startDate: "2024-01-01", endDate: "2026-12-08", window: 500 },
+  }, memberPrincipal);
+  assert.equal(memberBigWindow.result.isError, true);
+
+  const member8Ids = indicatorIds.slice(0, 8);
   let memberCursor: string | undefined;
   let memberErrorCode: string | null = null;
-  for (let i = 0; i < pages; i += 1) {
+  let memberFirstEffectiveMax: number | null = null;
+  for (let i = 0; i < 30; i += 1) {
     const res = await callMcp("tools/call", {
       name: "query_macro_data",
       arguments: {
-        indicatorIds,
+        indicatorIds: member8Ids,
         startDate: "2003-01-01",
         endDate: "2026-12-08",
         frequency: "daily",
@@ -562,9 +605,11 @@ test("admin paginates complete multi-indicator daily macro data since 2003 (>20 
       memberErrorCode = res.result.structuredContent.error.code;
       break;
     }
+    if (memberFirstEffectiveMax == null) memberFirstEffectiveMax = res.result.structuredContent.effectiveMaxPoints;
     memberCursor = res.result.structuredContent.nextCursor ?? undefined;
     if (!memberCursor) break;
   }
+  assert.equal(memberFirstEffectiveMax, 250); // Pro keeps 2000 / 8 = 250 cap
   assert.ok(
     memberErrorCode === "RATE_LIMITED" || memberErrorCode === "QUOTA_EXCEEDED",
     `expected regular member to hit RATE_LIMITED or QUOTA_EXCEEDED, got ${memberErrorCode}`,

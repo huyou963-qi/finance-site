@@ -10,7 +10,7 @@ import { buildMacroSeriesCalcSuffix, decorateMacroSeriesDisplayName, effectiveMa
 import { absoluteUrl } from "@/lib/seo/siteUrl";
 import { queryMarketData } from "./data";
 import { describeIndicator, housingIndicatorBasis, indicatorCoverage, resolveIndicator } from "./indicators";
-import { getChartSchema, MarketError, searchChartsSchema } from "./schema";
+import { getChartSchema, MACRO_PRO_MAX_YEARS, MarketError, searchChartsSchema } from "./schema";
 
 function isTemplate(value: unknown): value is MacroChartTemplate {
   return Boolean(value && typeof value === "object" && "selectedKeys" in value && "slotAssignment" in value && "id" in value);
@@ -83,15 +83,25 @@ function needsPreviousYear(cfg?: MacroSeriesCalcConfig) {
   return cfg?.steps?.length ? cfg.steps.some(step => step.type === "transform" && step.op === "yoy") : cfg?.op === "yoy";
 }
 
-export async function renderChartData(chart: ChartDefinition, startDate: string, endDate: string, dataCutoff?: string, options?: { includeYearOverYearLookback?: boolean }) {
+export async function renderChartData(
+  chart: ChartDefinition,
+  startDate: string,
+  endDate: string,
+  dataCutoff?: string,
+  options?: { includeYearOverYearLookback?: boolean; unrestricted?: boolean },
+) {
+  const unrestricted = Boolean(options?.unrestricted);
   if (!chart.supportsEmbed) throw new MarketError("UNSUPPORTED_CHART", "该系统图表使用尚未支持的高级图型或计算，不能静默简化；请选其他图表");
-  if (chart.indicators.length > 8) throw new MarketError("RANGE_TOO_LARGE", "该图表原始指标超过8条，暂不支持文章嵌入");
+  if (!unrestricted && chart.indicators.length > 8) throw new MarketError("RANGE_TOO_LARGE", "该图表原始指标超过8条，暂不支持文章嵌入");
   const keys = new Set([...chart.keys.filter(k => !k.startsWith("calc:")), ...(chart.template.derivedCalcs ?? []).filter(d => chart.keys.includes(`calc:${d.id}`)).flatMap(d => [d.leftKey, d.rightKey])]);
   const configs = chart.template.seriesCalcConfigMap;
   const useLookback = options?.includeYearOverYearLookback && [...keys].some(key => needsPreviousYear(configs?.[key]));
   const fetchStart = useLookback ? new Date(Date.parse(startDate) - 397 * 86_400_000).toISOString().slice(0, 10) : startDate;
-  const result = await queryMarketData({ indicatorIds: chart.indicators.map(i => i.indicatorId), startDate: fetchStart, endDate, dataCutoff, maxPoints: 1000 }, { alignDates: false });
-  if (result.truncated) throw new MarketError("RANGE_TOO_LARGE", `图表数据超过本次查询的 ${result.effectiveMaxPoints} 个日期上限，请缩短时间范围`);
+  const result = await queryMarketData(
+    { indicatorIds: chart.indicators.map(i => i.indicatorId), startDate: fetchStart, endDate, dataCutoff, ...(unrestricted ? {} : { maxPoints: 1000 }) },
+    { alignDates: false, unrestricted, ...(useLookback && !unrestricted ? { maxYearsOverride: MACRO_PRO_MAX_YEARS + 2 } : {}) },
+  );
+  if (!unrestricted && result.truncated) throw new MarketError("RANGE_TOO_LARGE", `图表数据超过本次查询的 ${result.effectiveMaxPoints} 个日期上限，请缩短时间范围`);
   const byKey = new Map(result.series.map(s => [s.indicator.catalogKey, s]));
   const working = new Map<string, { key: string; name: string; categories: string[]; data: (number | null)[]; unit: string | null }>();
   for (const key of keys) {

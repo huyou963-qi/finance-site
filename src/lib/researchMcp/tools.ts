@@ -11,7 +11,19 @@ import { searchMarketIndicators, type describeIndicator } from "@/lib/market/ind
 import { calculateMarketSeries } from "@/lib/market/calculate";
 import { queryMarketData } from "@/lib/market/data";
 import { getChart, renderChartData, searchCharts } from "@/lib/market/charts";
-import { calculateMarketSchema, day, getChartSchema, MarketError, queryMarketSchema, searchChartsSchema, searchIndicatorsSchema } from "@/lib/market/schema";
+import {
+  calculateMarketAdminSchema,
+  calculateMarketSchema,
+  day,
+  getChartSchema,
+  MACRO_PRO_MAX_YEARS,
+  MarketError,
+  queryMarketAdminSchema,
+  queryMarketSchema,
+  searchChartsSchema,
+  searchIndicatorsAdminSchema,
+  searchIndicatorsSchema,
+} from "@/lib/market/schema";
 import { applyBatchPeriods, batchColumnCount, batchPeriodTargets, expandBatchPeriod, type BatchPeriod } from "@/lib/equity/stockData/batchPeriods";
 import { INDICATORS, getIndicator } from "@/lib/equity/stockData/indicatorRegistry";
 import { filterIndicators } from "@/lib/equity/stockData/indicatorSearch";
@@ -237,6 +249,7 @@ function result(payload: Record<string, unknown>, isError = false, image?: Buffe
 export function createResearchMcpServer(user: ResearchPrincipal, options?: ResearchMcpServerOptions) {
   const server = new McpServer({ name: "gekkotech-research", version: "1.2.0" });
   const descriptors: Record<string, unknown>[] = [];
+  const isAdminPrincipal = user.role === "admin";
 
   function emitAudit(record: ResearchMcpAuditRecord) {
     options?.onAudit?.(record);
@@ -250,7 +263,7 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
   }
 
   function register<S extends z.ZodObject>(name: string, description: string, schema: S, feature: ResearchFeature | undefined,
-    prepare: (input: z.output<S>) => { cost: number; run: () => Promise<Record<string, unknown> & { image?: Buffer }> },
+    prepare: (input: z.output<S>) => { cost: number; run: (ctx: { adminExempt: boolean; chargedPoints: number }) => Promise<Record<string, unknown> & { image?: Buffer }> },
     scope: ResearchScope = researchScope) {
     if (feature && !user.enabledFeatures.includes(feature)) return;
     const write = scope === personalWriteScope;
@@ -326,7 +339,7 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
         if (error instanceof MarketError || error instanceof WatchlistStoreError || error instanceof TemplateStoreError) {
           return auditAndReturn(
             result({ success: false, error: { code: error.code, message: error.message } }, true),
-            error.code === "INVALID_INPUT" || error.code === "RANGE_TOO_LARGE" ? "invalid_input" : "error",
+            error.code === "INVALID_INPUT" || error.code === "RANGE_TOO_LARGE" || error.code === "INVALID_RESAMPLE" ? "invalid_input" : "error",
             error.code,
           );
         }
@@ -352,28 +365,32 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
   register("get_usage", "查看当前账号的会员月度额度、重置时间和 AI 调用限制。", z.object({}).strict(), undefined,
     () => ({ cost: 0, run: () => getResearchUsage(user.id) }));
 
-  register("search_market_indicators", "搜索宏观指标。返回查询所需的指标 ID、频率、单位和覆盖范围。", searchIndicatorsSchema, "macro",
-    input => ({ cost: 1, run: async () => {
-      const data = await searchMarketIndicators({ ...input, limit: Math.min(input.limit, 10) });
+  register("search_market_indicators", "搜索宏观指标。返回查询所需的指标 ID、频率、单位和覆盖范围。",
+    isAdminPrincipal ? searchIndicatorsAdminSchema : searchIndicatorsSchema, "macro",
+    input => ({ cost: 1, run: async ({ adminExempt }) => {
+      const limit = adminExempt ? input.limit : Math.min(input.limit, 10);
+      const data = await searchMarketIndicators({ ...input, limit }, { unrestricted: adminExempt });
       return { truncated: data.truncated, scopeNote: data.scopeNote, indicators: data.indicators.map(i => ({
           ...publicMacro(i), availableFrom: i.availableFrom, availableTo: i.availableTo, observations: i.observations,
       })) };
     } }));
 
-  register("query_macro_data", "按指标 ID 查询原生频率的宏观时间序列。可指定历史可见截止时间；按 nextCursor 翻页。", queryMarketSchema, "macro",
+  register("query_macro_data", "按指标 ID 查询宏观时间序列（默认原生频率，可显式传 resample 降频聚合）。可指定历史可见截止时间；按 nextCursor 翻页。",
+    isAdminPrincipal ? queryMarketAdminSchema : queryMarketSchema, "macro",
     input => ({
       cost: 1 + input.indicatorIds.length * (1 + Math.ceil((Date.parse(input.endDate) - Date.parse(input.startDate)) / (5 * 365 * 86_400_000)) + Number(Boolean(input.dataCutoff))),
-      run: async () => {
-        const data = await queryMarketData(input);
+      run: async ({ adminExempt }) => {
+        const data = await queryMarketData(input, { unrestricted: adminExempt });
         return { ...data, series: data.series.map(s => ({ ...s, indicator: publicMacro(s.indicator) })) };
       },
     }));
 
-  register("calculate_macro_series", "计算价差、比值、变化、均值、同比环比、分位数和相关性。同比自动补读上年基期，仅返回请求区间；核对单位与口径。", calculateMarketSchema, "macro",
+  register("calculate_macro_series", "计算价差、比值、变化、均值、同比环比、分位数和相关性。默认原生同日对齐，跨频计算可显式传入 resample 降频；同比自动补读上年基期，仅返回请求区间；核对单位与口径。",
+    isAdminPrincipal ? calculateMarketAdminSchema : calculateMarketSchema, "macro",
     input => ({
       cost: 4 + Number(Boolean(input.rightIndicatorId)) + Math.ceil(Math.max(0, Date.parse(input.endDate) - Date.parse(input.startDate)) / (5 * 365 * 86_400_000)),
-      run: async () => {
-        const data = await calculateMarketSeries(input);
+      run: async ({ adminExempt }) => {
+        const data = await calculateMarketSeries(input, { unrestricted: adminExempt });
         return { ...data, inputs: data.inputs.map(i => ({ ...publicMacro(i), revisionFingerprint: i.revisionFingerprint })) };
       },
     }));
@@ -391,12 +408,21 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
     startDate: day, endDate: day, dataCutoff: z.string().datetime({ offset: true }).optional(),
   }), "macro", input => {
     const days = (Date.parse(input.endDate) - Date.parse(input.startDate)) / 86_400_000;
-    if (days < 0 || days > 30 * 366 || (input.dataCutoff && Date.parse(input.dataCutoff) > Date.now())) {
-      throw new MarketError("INVALID_INPUT", "图表日期区间须按升序且不超过 30 年，可见截止时间不能在未来");
+    if (days < 0 || (input.dataCutoff && Date.parse(input.dataCutoff) > Date.now())) {
+      throw new MarketError("INVALID_INPUT", "图表日期区间须按升序，可见截止时间不能在未来");
     }
-    return { cost: 5 + Math.ceil(days / 366) + Number(Boolean(input.dataCutoff)), run: async () => {
+    if (!isAdminPrincipal && days > MACRO_PRO_MAX_YEARS * 366) {
+      throw new MarketError("INVALID_INPUT", `图表日期区间须按升序且不超过 ${MACRO_PRO_MAX_YEARS} 年，可见截止时间不能在未来`);
+    }
+    return { cost: 5 + Math.ceil(days / 366) + Number(Boolean(input.dataCutoff)), run: async ({ adminExempt }) => {
+      if (!adminExempt && days > MACRO_PRO_MAX_YEARS * 366) {
+        throw new MarketError("INVALID_INPUT", `图表日期区间须按升序且不超过 ${MACRO_PRO_MAX_YEARS} 年，可见截止时间不能在未来`);
+      }
       const chart = await getChart({ chartId: input.chartId });
-      const data = await renderChartData(chart, input.startDate, input.endDate, input.dataCutoff, { includeYearOverYearLookback: true });
+      const data = await renderChartData(chart, input.startDate, input.endDate, input.dataCutoff, {
+        includeYearOverYearLookback: true,
+        unrestricted: adminExempt,
+      });
       return {
         chartId: data.chartId, title: data.title, dates: data.categories, series: data.series.map(({ name, unit, data }) => ({ name, unit, values: data })),
         sources: data.sources.map(publicMacro), revisionFingerprints: data.revisionFingerprints,

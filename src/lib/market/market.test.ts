@@ -295,3 +295,222 @@ test("delivery route protects drafts, renders published snapshots, denies macro 
     assert.equal((await failure.json()).code, "DATA_UNAVAILABLE");
   } finally { console.error = original; invalidateFeatureAccessCache(); }
 });
+
+test("P1-1: Pro 80-year window, explicit cross-frequency resample (30Y mortgage vs 10Y Treasury), and upsampling guard", async t => {
+  fixture(t);
+  const [, data, calc] = await market;
+
+  // Pro schemas allow up to 80 years and reject > 80 years
+  assert.equal(queryMarketSchema.safeParse({ indicatorIds: [wti.id], startDate: "1951-01-01", endDate: "2026-12-01" }).success, true);
+  assert.equal(queryMarketSchema.safeParse({ indicatorIds: [wti.id], startDate: "1940-01-01", endDate: "2026-12-01" }).success, false);
+  assert.equal(calculateMarketSchema.safeParse({ operation: "quantile", leftIndicatorId: wti.id, startDate: "1951-01-01", endDate: "2026-12-01" }).success, true);
+  assert.equal(calculateMarketSchema.safeParse({ operation: "quantile", leftIndicatorId: wti.id, startDate: "1940-01-01", endDate: "2026-12-01" }).success, false);
+
+  const mortgage30y = {
+    ...wti,
+    id: "11111111-1111-4111-8111-111111111111",
+    code: "sched_fred_MORTGAGE30US",
+    fredSeriesId: "MORTGAGE30US",
+    name: "美国30年期固定房贷利率",
+    freqLabel: "周",
+    unit: "%",
+  } as unknown as Instrument;
+  const dgs10 = {
+    ...wti,
+    id: "22222222-2222-4222-8222-222222222222",
+    code: "sched_fred_DGS10",
+    fredSeriesId: "DGS10",
+    name: "美国10年期国债收益率",
+    freqLabel: "日",
+    unit: "%",
+  } as unknown as Instrument;
+  const cpiMonthly = {
+    ...wti,
+    id: "33333333-3333-4333-8333-333333333333",
+    code: "sched_fred_CPIAUCSL",
+    fredSeriesId: "CPIAUCSL",
+    name: "美国CPI",
+    freqLabel: "月",
+    unit: "index",
+  } as unknown as Instrument;
+
+  t.mock.method(prisma.instrument, "findFirst", async ({ where }: { where: { OR: Record<string, unknown>[] } }) =>
+    [mortgage30y, dgs10, cpiMonthly].find(row => where.OR.some(c => c.id === row.id || c.code === row.code || c.fredSeriesId === row.fredSeriesId)) ?? null);
+
+  // Thursday weekly mortgage prints vs Mon-Fri daily Treasury prints across 2 weeks in Oct 2026
+  const mortgageObs = [
+    { obsDate: new Date("2026-10-15"), value: 6.5 }, // Thu -> ISO week Fri 2026-10-16
+    { obsDate: new Date("2026-10-22"), value: 6.7 }, // Thu -> ISO week Fri 2026-10-23
+  ];
+  const dgs10Obs = [
+    { obsDate: new Date("2026-10-14"), value: 4.1 },
+    { obsDate: new Date("2026-10-16"), value: 4.2 }, // Fri -> week 2026-10-16 (last=4.2, mean=4.15)
+    { obsDate: new Date("2026-10-20"), value: 4.3 },
+    { obsDate: new Date("2026-10-23"), value: 4.4 }, // Fri -> week 2026-10-23 (last=4.4, mean=4.35)
+  ];
+  t.mock.method(prisma.macroObservation, "findMany", async ({ where, take }: {
+    where: { instrumentId: string; obsDate: { gte?: Date; lte?: Date; gt?: Date } };
+    take?: number;
+  }) => {
+    const src = where.instrumentId === mortgage30y.id ? mortgageObs : where.instrumentId === dgs10.id ? dgs10Obs : [];
+    const filtered = src.filter(p =>
+      (!where.obsDate.gte || p.obsDate >= where.obsDate.gte)
+      && (!where.obsDate.lte || p.obsDate <= where.obsDate.lte)
+      && (!where.obsDate.gt || p.obsDate > where.obsDate.gt));
+    return take != null ? filtered.slice(0, take) : filtered;
+  });
+
+  // 1. Silent cross-frequency mixing is still strictly rejected
+  await assert.rejects(
+    calc.calculateMarketSeries({
+      operation: "spread",
+      leftIndicatorId: mortgage30y.id,
+      rightIndicatorId: dgs10.id,
+      startDate: "2026-10-01",
+      endDate: "2026-10-31",
+    }),
+    /FREQUENCY_MISMATCH|禁止静默混用/,
+  );
+
+  // 2. Explicit weekly_last aligns Thursday mortgage + Friday Treasury onto ISO week Friday
+  const weeklySpread = await calc.calculateMarketSeries({
+    operation: "spread",
+    leftIndicatorId: mortgage30y.id,
+    rightIndicatorId: dgs10.id,
+    startDate: "2026-10-01",
+    endDate: "2026-10-31",
+    resample: "weekly_last",
+  });
+  assert.equal(weeklySpread.alignment, "resampled:weekly_last");
+  assert.equal(weeklySpread.effectiveFrequency, "weekly");
+  assert.equal(weeklySpread.points.length, 2);
+  assert.equal(weeklySpread.points[0]!.date, "2026-10-16");
+  assert.ok(Math.abs(weeklySpread.points[0]!.value! - 2.3) < 1e-9);
+  assert.equal(weeklySpread.points[1]!.date, "2026-10-23");
+  assert.ok(Math.abs(weeklySpread.points[1]!.value! - 2.3) < 1e-9);
+
+  // 3. Explicit monthly_mean aggregates both to YYYY-MM-01 and exposes obsCount & transformation metadata
+  const monthlyQuery = await data.queryMarketData({
+    indicatorIds: [mortgage30y.id, dgs10.id],
+    startDate: "2026-10-01",
+    endDate: "2026-10-31",
+    resample: "monthly_mean",
+  });
+  assert.equal(monthlyQuery.series[0]!.transformations.resampled, true);
+  assert.equal(monthlyQuery.series[0]!.points[0]!.date, "2026-10-01");
+  assert.ok(Math.abs(monthlyQuery.series[0]!.points[0]!.value! - 6.6) < 1e-9);
+  assert.equal(monthlyQuery.series[0]!.points[0]!.obsCount, 2);
+  assert.ok(Math.abs(monthlyQuery.series[1]!.points[0]!.value! - 4.25) < 1e-9);
+  assert.equal(monthlyQuery.series[1]!.points[0]!.obsCount, 4);
+
+  // 4. Cursor pagination on weekly resampled data does not split or duplicate buckets
+  const p1 = await data.queryMarketData({
+    indicatorIds: [dgs10.id],
+    startDate: "2026-10-01",
+    endDate: "2026-10-31",
+    resample: "weekly_mean",
+    maxPoints: 1,
+  });
+  assert.equal(p1.truncated, true);
+  assert.equal(p1.nextCursor, "2026-10-16");
+  assert.ok(Math.abs(p1.series[0]!.points[0]!.value! - 4.15) < 1e-9);
+  const p2 = await data.queryMarketData({
+    indicatorIds: [dgs10.id],
+    startDate: "2026-10-01",
+    endDate: "2026-10-31",
+    resample: "weekly_mean",
+    maxPoints: 1,
+    cursor: p1.nextCursor!,
+  });
+  assert.equal(p2.truncated, false);
+  assert.equal(p2.series[0]!.points[0]!.date, "2026-10-23");
+  assert.ok(Math.abs(p2.series[0]!.points[0]!.value! - 4.35) < 1e-9);
+
+  // 5. Upsampling monthly -> weekly is strictly rejected
+  await assert.rejects(
+    data.queryMarketData({
+      indicatorIds: [cpiMonthly.id],
+      startDate: "2026-01-01",
+      endDate: "2026-10-31",
+      resample: "weekly_last",
+    }),
+    /禁止升频/,
+  );
+});
+
+test("P1-1: resample-before-limit and 5000-point Pro scalar cap break the 1000-point deadlock", async t => {
+  fixture(t);
+  const [, , calc] = await market;
+
+  // Build 10 years of weekdays (~2,600 daily points: > 1000 series cap, <= 5000 scalar cap)
+  const weekdays: { obsDate: Date; value: number }[] = [];
+  for (let ms = Date.UTC(2016, 0, 4); ms <= Date.UTC(2025, 11, 31); ms += 86_400_000) {
+    const d = new Date(ms);
+    const dow = d.getUTCDay();
+    if (dow !== 0 && dow !== 6) weekdays.push({ obsDate: d, value: 100 + weekdays.length * 0.1 });
+  }
+  assert.ok(weekdays.length > 2000 && weekdays.length < 5000);
+
+  t.mock.method(prisma.macroObservation, "findMany", async ({ where, take }: {
+    where: { obsDate: { gte?: Date; lte?: Date; gt?: Date } };
+    take?: number;
+  }) => {
+    const filtered = weekdays.filter(p =>
+      (!where.obsDate.gte || p.obsDate >= where.obsDate.gte)
+      && (!where.obsDate.lte || p.obsDate <= where.obsDate.lte)
+      && (!where.obsDate.gt || p.obsDate > where.obsDate.gt));
+    return take != null ? filtered.slice(0, take) : filtered;
+  });
+
+  // 1. Native series op (>1000 daily points) still rejects for Pro with helpful resample hint
+  await assert.rejects(
+    calc.calculateMarketSeries({
+      operation: "change",
+      leftIndicatorId: wti.id,
+      startDate: "2016-01-01",
+      endDate: "2025-12-31",
+    }),
+    /超过1000个日期/,
+  );
+
+  // 2. Explicit monthly_mean downsamples ~2,600 daily rows to 120 monthly buckets BEFORE 1000-point check
+  const monthlyMom = await calc.calculateMarketSeries({
+    operation: "mom",
+    leftIndicatorId: wti.id,
+    startDate: "2016-01-01",
+    endDate: "2025-12-31",
+    resample: "monthly_mean",
+  });
+  assert.equal(monthlyMom.points.length, 120);
+  assert.equal(monthlyMom.effectiveFrequency, "monthly");
+  assert.equal(monthlyMom.unit, "%");
+  assert.equal(monthlyMom.validSamples, 119);
+
+  // 3. Native scalar op (quantile) succeeds up to 5000 points for Pro and omits giant sampleDates array
+  const q50 = await calc.calculateMarketSeries({
+    operation: "quantile",
+    leftIndicatorId: wti.id,
+    startDate: "2016-01-01",
+    endDate: "2025-12-31",
+    quantile: 0.5,
+  });
+  assert.equal(q50.validSamples, weekdays.length);
+  assert.equal(q50.sampleRange?.from, "2016-01-04");
+  assert.equal(q50.sampleRange?.to, "2025-12-31");
+  assert.equal("sampleDates" in q50, false);
+  assert.equal("sampleDatesOmitted" in q50 && q50.sampleDatesOmitted, true);
+
+  // 4. Quarterly YoY lookback fetches full 3-month prior-year quarter
+  const qYoy = await calc.calculateMarketSeries({
+    operation: "yoy",
+    leftIndicatorId: wti.id,
+    startDate: "2020-04-01",
+    endDate: "2020-06-30",
+    resample: "quarterly_mean",
+  });
+  assert.equal(qYoy.points.length, 1);
+  assert.equal(qYoy.points[0]!.date, "2020-04-01");
+  assert.ok(qYoy.points[0]!.value != null && qYoy.points[0]!.value > 0);
+  assert.equal(qYoy.lookback?.startDate, "2019-04-01");
+  assert.equal(qYoy.lookback?.endDate, "2019-06-30");
+});

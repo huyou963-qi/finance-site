@@ -1,7 +1,7 @@
 import type { Instrument, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { inferInstrumentCountryCode } from "@/lib/data/instrumentCountry";
-import { MarketError, searchIndicatorsSchema } from "./schema";
+import { MarketError, searchIndicatorsAdminSchema, searchIndicatorsSchema } from "./schema";
 
 // Verified identities supplement (never replace) the database's own metadata.
 export const ENERGY_IDENTITIES: Record<string, { aliases: string[]; instrumentType: string; location: string; unit: string; currency: string; provider: string }> = {
@@ -118,8 +118,8 @@ export async function indicatorCoverage(id: string) {
   const r = await prisma.macroObservation.aggregate({ where: { instrumentId: id }, _min: { obsDate: true }, _max: { obsDate: true }, _count: true });
   return { availableFrom: r._min.obsDate?.toISOString().slice(0, 10) ?? null, availableTo: r._max.obsDate?.toISOString().slice(0, 10) ?? null, observations: r._count };
 }
-export async function searchMarketIndicators(raw: unknown) {
-  const p = searchIndicatorsSchema.parse(raw);
+export async function searchMarketIndicators(raw: unknown, options?: { unrestricted?: boolean }) {
+  const p = options?.unrestricted ? searchIndicatorsAdminSchema.parse(raw) : searchIndicatorsSchema.parse(raw);
   const query = normalizeSearch(p.query).replace(/^u\.s\.(?=\s|\p{Script=Han}|$)/u, "us");
   const country = COUNTRY_PREFIXES.find(([, prefix]) => prefix.test(query));
   const subject = normalizeSearch(country ? query.replace(country[1], "") : query);

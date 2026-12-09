@@ -288,13 +288,17 @@ async function reserve(userId: string, cost: number): Promise<ResearchBudgetRese
 export async function executeWithResearchBudget<T>(
   userId: string,
   cost: number,
-  run: () => Promise<T>,
+  run: (reservation: Omit<ResearchBudgetReservation, "id">) => Promise<T>,
   options?: { onReserved?: (reservation: Omit<ResearchBudgetReservation, "id">) => void },
 ): Promise<{ value: T; adminExempt: boolean; chargedPoints: number }> {
   const reservation = await reserve(userId, cost);
-  options?.onReserved?.({ adminExempt: reservation.adminExempt, chargedPoints: reservation.chargedPoints });
+  const info: Omit<ResearchBudgetReservation, "id"> = {
+    adminExempt: reservation.adminExempt,
+    chargedPoints: reservation.chargedPoints,
+  };
+  options?.onReserved?.(info);
   try {
-    const value = await run();
+    const value = await run(info);
     return { value, adminExempt: reservation.adminExempt, chargedPoints: reservation.chargedPoints };
   } finally {
     await prisma.researchMcpCall.updateMany({ where: { id: reservation.id }, data: { leaseUntil: new Date(0) } })
