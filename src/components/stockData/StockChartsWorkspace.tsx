@@ -3,8 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { EChartsType } from "echarts";
 import ReactEChartsCore from "echarts-for-react/lib/core";
-import { VerticalTabLabel } from "@/components/macro/VerticalTabLabel";
+import { ChartCardFrame } from "@/components/chart/ChartCardFrame";
+import {
+  CollapsibleChartSidePanel,
+  type SidePanelTabItem,
+} from "@/components/chart/CollapsibleChartSidePanel";
 import { useTr } from "@/i18n/TextProvider";
+import { chartGridClass } from "@/lib/chart/chartGridLayout";
 import { macroEcharts } from "@/lib/chart/macroEcharts";
 import { randomUUID } from "@/lib/randomId";
 import {
@@ -151,84 +156,62 @@ function StockChartCard({
   const granularity =
     chart.mode === "snapshot" ? tr("同期比较") : tr(STOCK_CHART_FREQUENCY_LABELS[chart.frequency]);
   const axisLabel = chart.secondary && unit && result?.series.find(({ axis }) => axis === "right")?.unit;
+  const subtitle = `${granularity}${unit ? " · " + stockChartUnit(unit, tr) : ""}${axisLabel ? " / " + stockChartUnit(axisLabel, tr) : ""}`;
   const noBaseline =
     !!chart.rebase && !!result && !result.baseDate && result.series.some(({ indicatorId }) => indicatorId === "px.close");
 
   return (
-    <article
-      onClick={onSelect}
-      className={`flex h-[245px] min-w-0 cursor-pointer flex-col overflow-hidden rounded-md border bg-fs-bg transition-colors md:h-full md:min-h-0 ${
-        selected ? "border-fs-accent ring-1 ring-fs-accent/20" : "border-fs-border hover:border-fs-accent/45"
-      }`}
+    <ChartCardFrame
+      title={title}
+      subtitle={subtitle}
+      badge={tr("图 {n}", { n: index + 1 })}
+      badgeAriaLabel={tr("设置 {title}", { title })}
+      selected={selected}
+      onSelect={onSelect}
+      className="h-[245px] md:h-full md:min-h-0"
+      footer={
+        noBaseline ? (
+          <p className="shrink-0 px-2.5 pb-1 text-[10px] text-fs-muted">
+            {tr("所选股票没有共同基期，股价按原值显示。")}
+          </p>
+        ) : null
+      }
     >
-      <header className="flex shrink-0 items-center justify-between gap-2 px-2.5 pb-0.5 pt-1.5">
-        <div className="flex min-w-0 items-baseline gap-1.5 truncate">
-          <h3 className="truncate text-xs font-semibold tracking-tight text-fs-text">{title}</h3>
-          <span className="truncate text-[10px] text-fs-muted">
-            {granularity}
-            {unit ? " · " + stockChartUnit(unit, tr) : ""}
-            {axisLabel ? " / " + stockChartUnit(axisLabel, tr) : ""}
-          </span>
+      {option && hasValues ? (
+        <div className="h-full min-h-0 w-full" role="img" aria-label={title + " · " + symbols.join("、")}>
+          <ReactEChartsCore
+            echarts={macroEcharts}
+            option={option}
+            style={{ width: "100%", height: "100%" }}
+            notMerge
+            onChartReady={handleChartReady}
+          />
         </div>
-        <button
-          type="button"
-          aria-label={tr("设置 {title}", { title })}
-          aria-pressed={selected}
-          onClick={(e) => {
-            e.stopPropagation();
-            onSelect();
-          }}
-          className={`shrink-0 rounded border px-1.5 py-0 text-[10px] leading-4 transition ${
-            selected
-              ? "border-fs-accent/40 bg-fs-accent-soft font-medium text-fs-accent-text"
-              : "border-fs-border bg-fs-bg text-fs-muted hover:text-fs-text"
-          }`}
-        >
-          {tr("图 {n}", { n: index + 1 })}
-        </button>
-      </header>
-      <div className="min-h-0 flex-1 overflow-hidden px-1 pb-1">
-        {option && hasValues ? (
-          <div className="h-full min-h-0 w-full" role="img" aria-label={title + " · " + symbols.join("、")}>
-            <ReactEChartsCore
-              echarts={macroEcharts}
-              option={option}
-              style={{ width: "100%", height: "100%" }}
-              notMerge
-              onChartReady={handleChartReady}
-            />
-          </div>
-        ) : (
-          <div className="flex h-full min-h-0 flex-col items-center justify-center gap-2 px-3 text-center text-xs text-fs-muted">
-            {!symbols.length
-              ? tr("请选择要画图的股票")
-              : current?.error
-                ? tr(current.error)
-                : result
-                  ? tr("所选范围内没有可绘制的数据")
-                  : tr("正在读取图表数据…")}
-            {current?.error ? (
-              <button
-                type="button"
-                className="min-h-8 rounded-md border border-fs-border bg-fs-bg px-2.5 text-xs text-fs-text hover:bg-fs-elevated"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSnapshot(null);
-                  setAttempt((n) => n + 1);
-                }}
-              >
-                {tr("重试")}
-              </button>
-            ) : null}
-          </div>
-        )}
-      </div>
-      {noBaseline ? (
-        <p className="shrink-0 px-2.5 pb-1 text-[10px] text-fs-muted">
-          {tr("所选股票没有共同基期，股价按原值显示。")}
-        </p>
-      ) : null}
-    </article>
+      ) : (
+        <div className="flex h-full min-h-0 flex-col items-center justify-center gap-2 px-3 text-center text-xs text-fs-muted">
+          {!symbols.length
+            ? tr("请选择要画图的股票")
+            : current?.error
+              ? tr(current.error)
+              : result
+                ? tr("所选范围内没有可绘制的数据")
+                : tr("正在读取图表数据…")}
+          {current?.error ? (
+            <button
+              type="button"
+              className="min-h-8 rounded-md border border-fs-border bg-fs-bg px-2.5 text-xs text-fs-text hover:bg-fs-elevated"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSnapshot(null);
+                setAttempt((n) => n + 1);
+              }}
+            >
+              {tr("重试")}
+            </button>
+          ) : null}
+        </div>
+      )}
+    </ChartCardFrame>
   );
 }
 
@@ -336,21 +319,51 @@ export default function StockChartsWorkspace({
     setSideOpen(true);
   };
 
-  // Explicit equal-height rows on desktop so every row shares exact 1fr height.
-  const gridClass =
-    effectiveLayout === 1
-      ? "grid-cols-1 md:grid-rows-1"
-      : effectiveLayout === 2
-        ? "grid-cols-1 md:grid-cols-2 md:grid-rows-1"
-        : effectiveLayout === 4
-          ? "grid-cols-1 md:grid-cols-2 md:grid-rows-2"
-          : "grid-cols-1 md:grid-cols-2 md:grid-rows-3 xl:grid-cols-3 xl:grid-rows-2";
-
-  const sideTabs: { id: StockChartSideTab; label: string }[] = [
-    { id: "settings", label: tr("图形设置") },
-    { id: "indicators", label: tr("指标") },
-    { id: "stocks", label: tr("股票") },
+  const sideTabs: SidePanelTabItem<StockChartSideTab>[] = [
+    {
+      id: "settings",
+      label: tr("图形设置"),
+      railText: "图形设置" /* i18n-ignore: VerticalTabLabel 内部翻译 */,
+      railTitle: tr("展开图形设置"),
+    },
+    {
+      id: "indicators",
+      label: tr("指标"),
+      railText: "指标" /* i18n-ignore: VerticalTabLabel 内部翻译 */,
+      railTitle: tr("展开指标"),
+    },
+    {
+      id: "stocks",
+      label: tr("股票"),
+      railText: "股票" /* i18n-ignore: VerticalTabLabel 内部翻译 */,
+      railTitle: tr("展开股票"),
+    },
   ];
+
+  const settingsSubHeader =
+    sideTab === "settings" ? (
+      <div className="flex min-w-0 gap-0.5 rounded-md border border-fs-border/90 bg-fs-elevated p-0.5">
+        {(
+          [
+            { id: "global" as const, label: tr("全图设置") },
+            { id: "single" as const, label: tr("单图设置") },
+          ] as const
+        ).map(({ id, label }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setPropsSubTab(id)}
+            className={`flex-1 rounded px-2 py-0.5 text-[11px] font-medium transition ${
+              propsSubTab === id
+                ? "bg-fs-accent-soft text-fs-accent-text ring-1 ring-fs-accent/25"
+                : "text-fs-muted hover:text-fs-text"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    ) : null;
 
   const sidePanelContent = (
     <StockChartSidePanel
@@ -382,7 +395,6 @@ export default function StockChartsWorkspace({
       aria-label={tr("股票图表工作区")}
       className="flex min-h-0 flex-1 flex-col bg-fs-bg text-fs-text md:overflow-hidden"
     >
-      {/* 主体：左侧等高画布 + 右侧可拖拽/可折叠分栏 */}
       <div className="flex min-h-0 flex-1 flex-row items-stretch md:overflow-hidden">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-fs-bg/40 p-1.5 sm:p-2 md:overflow-hidden">
           {board.charts.length === 0 ? (
@@ -397,7 +409,7 @@ export default function StockChartsWorkspace({
               </button>
             </div>
           ) : (
-            <div className={`grid min-h-0 flex-1 gap-1.5 md:auto-rows-fr md:overflow-hidden ${gridClass}`}>
+            <div className={`${chartGridClass(effectiveLayout)} md:overflow-hidden`}>
               {board.charts.map((chart, index) => (
                 <StockChartCard
                   key={chart.id}
@@ -416,144 +428,24 @@ export default function StockChartsWorkspace({
           )}
         </div>
 
-        {/* 桌面端：右侧可拖拽调宽 + 居中折叠/展开箭头（与导航栏/指标树风格一致） */}
-        {sideOpen ? (
-          <>
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              className="group relative hidden w-3 shrink-0 items-stretch border-x border-fs-border bg-fs-elevated/90 md:flex"
-            >
-              <div
-                title={tr("拖拽调节宽度")}
-                onMouseDown={startResize}
-                className="absolute inset-0 cursor-col-resize hover:bg-fs-accent-soft/60"
-              >
-                <span className="mx-auto block h-full w-px bg-fs-border transition-colors group-hover:bg-fs-accent" />
-              </div>
-              <button
-                type="button"
-                onClick={() => setSideOpen(false)}
-                onMouseDown={(e) => e.stopPropagation()}
-                className="absolute left-1/2 top-1/2 z-10 flex h-7 w-3 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-sm border border-fs-border/70 bg-fs-elevated text-fs-muted shadow-sm transition hover:border-fs-accent hover:bg-fs-accent-soft hover:text-fs-text"
-                title={tr("折叠图表配置")}
-                aria-label={tr("折叠图表配置")}
-              >
-                <svg
-                  viewBox="0 0 10 14"
-                  className="h-3 w-2.5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M3.5 2.5 7.5 7l-4 4.5" />
-                </svg>
-              </button>
-            </div>
-            <aside
-              aria-label={tr("图表配置面板")}
-              className="hidden min-h-0 shrink-0 flex-col overflow-hidden bg-fs-bg md:flex"
-              style={{ width: sideWidthPx }}
-            >
-              <div className="flex shrink-0 flex-col gap-1.5 border-b border-fs-border px-2 py-1.5">
-                <div className="flex min-w-0 gap-0.5 rounded-md border border-fs-border/90 bg-fs-elevated p-0.5">
-                  {sideTabs.map(({ id, label }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setSideTab(id)}
-                      className={`flex-1 rounded px-2 py-0.5 text-[11px] font-medium transition ${
-                        sideTab === id
-                          ? "bg-fs-accent-soft text-fs-accent-text ring-1 ring-fs-accent/25"
-                          : "text-fs-muted hover:text-fs-text"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                {sideTab === "settings" ? (
-                  <div className="flex min-w-0 gap-0.5 rounded-md border border-fs-border/90 bg-fs-elevated p-0.5">
-                    {(
-                      [
-                        { id: "global" as const, label: tr("全图设置") },
-                        { id: "single" as const, label: tr("单图设置") },
-                      ] as const
-                    ).map(({ id, label }) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setPropsSubTab(id)}
-                        className={`flex-1 rounded px-2 py-0.5 text-[11px] font-medium transition ${
-                          propsSubTab === id
-                            ? "bg-fs-accent-soft text-fs-accent-text ring-1 ring-fs-accent/25"
-                            : "text-fs-muted hover:text-fs-text"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-              <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2.5">{sidePanelContent}</div>
-            </aside>
-          </>
-        ) : (
-          <div className="hidden shrink-0 items-stretch md:flex">
-            <div className="relative flex w-3 shrink-0 items-stretch border-l border-fs-border bg-fs-elevated/90">
-              <button
-                type="button"
-                onClick={() => setSideOpen(true)}
-                className="absolute left-1/2 top-1/2 z-10 flex h-7 w-3 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-sm border border-fs-border/70 bg-fs-elevated text-fs-muted shadow-sm transition hover:border-fs-accent hover:bg-fs-accent-soft hover:text-fs-text"
-                title={tr("展开图表配置")}
-                aria-label={tr("展开图表配置")}
-              >
-                <svg
-                  viewBox="0 0 10 14"
-                  className="h-3 w-2.5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M6.5 2.5 2.5 7l4 4.5" />
-                </svg>
-              </button>
-            </div>
-            <div className="flex w-10 shrink-0 flex-col border-l border-fs-border bg-fs-bg/90">
-              <button
-                type="button"
-                onClick={() => openSideTab("settings")}
-                className="flex flex-1 flex-col items-center justify-center gap-0.5 py-3 text-[11px] leading-tight text-fs-muted transition hover:bg-fs-elevated hover:text-fs-text"
-                title={tr("展开图形设置")}
-              >
-                <VerticalTabLabel text={"图形设置" /* i18n-ignore: 组件内自行翻译 */} />
-              </button>
-              <button
-                type="button"
-                onClick={() => openSideTab("indicators")}
-                className="flex flex-1 flex-col items-center justify-center gap-0.5 border-t border-fs-border py-3 text-[11px] leading-tight text-fs-muted transition hover:bg-fs-elevated hover:text-fs-text"
-                title={tr("展开指标")}
-              >
-                <VerticalTabLabel text={"指标" /* i18n-ignore: 组件内自行翻译 */} />
-              </button>
-              <button
-                type="button"
-                onClick={() => openSideTab("stocks")}
-                className="flex flex-1 flex-col items-center justify-center gap-0.5 border-t border-fs-border py-3 text-[11px] leading-tight text-fs-muted transition hover:bg-fs-elevated hover:text-fs-text"
-                title={tr("展开股票")}
-              >
-                <VerticalTabLabel text={"股票" /* i18n-ignore: 组件内自行翻译 */} />
-              </button>
-            </div>
-          </div>
-        )}
+        <CollapsibleChartSidePanel
+          open={sideOpen}
+          asideStyle={{ width: sideWidthPx }}
+          onStartResize={startResize}
+          onCollapse={() => setSideOpen(false)}
+          onExpand={() => setSideOpen(true)}
+          ariaLabel={tr("图表配置面板")}
+          resizeTitle={tr("拖拽调节宽度")}
+          collapseTitle={tr("折叠图表配置")}
+          expandTitle={tr("展开图表配置")}
+          tabs={sideTabs}
+          activeTab={sideTab}
+          onTabChange={setSideTab}
+          onOpenTab={openSideTab}
+          subHeader={settingsSubHeader}
+        >
+          {sidePanelContent}
+        </CollapsibleChartSidePanel>
       </div>
 
       {/* 移动端：底部抽屉（与桌面端右侧栏完全同构） */}
@@ -597,29 +489,7 @@ export default function StockChartsWorkspace({
                   {tr("完成")}
                 </button>
               </div>
-              {sideTab === "settings" ? (
-                <div className="flex gap-0.5 rounded-md border border-fs-border bg-fs-elevated p-0.5">
-                  {(
-                    [
-                      { id: "global" as const, label: tr("全图设置") },
-                      { id: "single" as const, label: tr("单图设置") },
-                    ] as const
-                  ).map(({ id, label }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setPropsSubTab(id)}
-                      className={`min-h-7 flex-1 rounded px-2 text-xs font-medium transition ${
-                        propsSubTab === id
-                          ? "bg-fs-accent-soft text-fs-accent-text ring-1 ring-fs-accent/25"
-                          : "text-fs-muted"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
+              {settingsSubHeader}
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">{sidePanelContent}</div>
           </div>

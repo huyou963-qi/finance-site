@@ -3,8 +3,10 @@
 import type { EChartsType } from "echarts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MacroPayload } from "@/lib/data/types";
+import { ChartCardFrame } from "@/components/chart/ChartCardFrame";
 import { MacroChartPanel } from "@/components/MacroChartPanel";
 import { MacroTimeRangeNavigator } from "@/components/MacroTimeRangeNavigator";
+import { chartGridClass } from "@/lib/chart/chartGridLayout";
 import { partitionMacroSeries, type MacroSlotAssignment } from "@/lib/macroPartition";
 import type { MacroChartSlice } from "@/lib/macroChartOption";
 import {
@@ -747,6 +749,9 @@ export function MacroMultiChartGrid({
   if (gridLayout === 1) {
     const only = visibleSlots[0];
     const mode = slotModeFor(only);
+    const slice = sliceForSlot(only);
+    const cardTitle = slice?.title ?? slice?.series[0]?.name;
+    const panelSlice = slice ? { ...slice, title: undefined } : null;
     const hideNavigator = !payload.categories.length || (mode !== "usFiscal" && isSelfFetchingSlotMode(mode));
     // 手机端会传入固定图高，并在外层页面负责滚动。此时不能继续让单图容器
     // flex-grow / h-full，否则它会占满标签页剩余高度，把时间导航条推到屏幕底部。
@@ -757,13 +762,14 @@ export function MacroMultiChartGrid({
           fixedHeightLayout ? "flex-none" : "flex-1"
         }`}
       >
-        <div
-          className={`flex min-h-0 w-full flex-col ${
-            fixedHeightLayout ? "flex-none" : "flex-1"
-          }`}
+        <ChartCardFrame
+          title={cardTitle}
+          badge={tr("图 {n}", { n: only + 1 })}
+          className={fixedHeightLayout ? "flex-none" : "flex-1"}
+          bodyClassName="flex flex-col"
         >
           <MacroChartPanel
-            slice={sliceForSlot(only)}
+            slice={panelSlice}
             compact={false}
             seriesVisualMap={seriesVisualMap}
             displayConfig={displayConfig}
@@ -810,21 +816,16 @@ export function MacroMultiChartGrid({
                   }
             }
           />
-        </div>
+        </ChartCardFrame>
         {hideNavigator ? null : navigator}
       </div>
     );
   }
 
-  const gridClass = stacked
-    ? "flex w-full flex-col gap-3"
-    : gridLayout === 2
-      ? `grid min-h-0 w-full flex-1 grid-rows-2 gap-2`
-      : gridLayout === 3
-        ? `grid min-h-0 w-full flex-1 grid-rows-3 gap-2`
-        : gridLayout === 4
-          ? `grid min-h-0 w-full flex-1 grid-cols-2 grid-rows-2 gap-2`
-          : `grid min-h-0 w-full flex-1 grid-cols-2 grid-rows-3 gap-2`;
+  const gridClass = chartGridClass(gridLayout, {
+    stacked,
+    gapClass: stacked ? "gap-2.5" : "gap-1.5",
+  });
 
   return (
     <div
@@ -837,19 +838,19 @@ export function MacroMultiChartGrid({
       <div className={stacked ? gridClass : `${gridClass} min-h-0 min-w-0 flex-1 overflow-hidden`}>
         {visibleSlots.map((i) => {
           const slice = sliceForSlot(i);
+          const cardTitle = slice?.title ?? slice?.series[0]?.name;
+          const panelSlice = slice ? { ...slice, title: undefined } : null;
           const mode = slotModeFor(i);
           const isAlt = isAltSlotMode(i);
           return (
-            <div
+            <ChartCardFrame
               key={`${gridLayout}-slot-${i}`}
-              className={
-                stacked
-                  ? "h-[300px] min-w-0 shrink-0 overflow-hidden"
-                  : "min-h-0 min-w-0 overflow-hidden"
-              }
+              title={cardTitle}
+              badge={tr("图 {n}", { n: i + 1 })}
+              className={stacked ? "h-[300px] shrink-0" : "h-full min-h-0"}
             >
               <MacroChartPanel
-                slice={slice}
+                slice={panelSlice}
                 compact={compact}
                 seriesVisualMap={seriesVisualMap}
                 displayConfig={displayConfig}
@@ -886,7 +887,7 @@ export function MacroMultiChartGrid({
                     : undefined
                 }
               />
-            </div>
+            </ChartCardFrame>
           );
         })}
       </div>

@@ -2,10 +2,13 @@
 
 import type { MouseEvent as ReactMouseEvent, RefObject } from "react";
 import {
+  CollapsibleChartSidePanel,
+  type SidePanelTabItem,
+} from "@/components/chart/CollapsibleChartSidePanel";
+import {
   MacroChartSidePanelBody,
   type MacroChartSidePanelBodyProps,
 } from "@/components/macro/MacroChartSidePanelBody";
-import { VerticalTabLabel } from "@/components/macro/VerticalTabLabel";
 import { MacroMultiChartGrid } from "@/components/MacroMultiChartGrid";
 import type { MacroChartPropsTab } from "@/components/MacroChartIndicatorAssignment";
 import type { ChartSidePanelTab } from "@/hooks/useMacroLayoutChrome";
@@ -185,10 +188,25 @@ export function MacroDesktopChartsPane({
   const tx = useTr();
   const tr = useTr();
 
-  const chartSidePanelTabs: { id: ChartSidePanelTab; label: string }[] = [
-    { id: "settings", label: tx("图形设置") },
-    { id: "events", label: tx("事件记录") },
-    { id: "intro", label: tx("模板介绍") },
+  const chartSidePanelTabs: SidePanelTabItem<ChartSidePanelTab>[] = [
+    {
+      id: "settings",
+      label: tx("图形设置"),
+      railText: "图形设置" /* i18n-ignore: VerticalTabLabel 内部翻译 */,
+      railTitle: tx("展开图形设置"),
+    },
+    {
+      id: "events",
+      label: tx("事件记录"),
+      railText: "事件" /* i18n-ignore: VerticalTabLabel 内部翻译 */,
+      railTitle: tx("展开事件记录"),
+    },
+    {
+      id: "intro",
+      label: tx("模板介绍"),
+      railText: "模板介绍" /* i18n-ignore: VerticalTabLabel 内部翻译 */,
+      railTitle: tx("展开模板介绍"),
+    },
   ];
 
   if (loading) {
@@ -273,120 +291,64 @@ export function MacroDesktopChartsPane({
             />
           </div>
 
-          {chartSettingsOpen ? (
-            <>
-              <div
-                role="separator"
-                aria-orientation="vertical"
-                title={tx("拖拽调节宽度")}
-                onMouseDown={onStartSettingsResize}
-                className="group w-1.5 shrink-0 cursor-col-resize border-x border-fs-border bg-fs-elevated/90 hover:bg-fs-accent-soft"
-              >
-                <span className="mx-auto block h-full w-px bg-fs-border group-hover:bg-fs-accent" />
-              </div>
-              <aside
-                className="max-w-[65%] flex min-h-0 shrink-0 flex-col overflow-hidden border-l border-fs-border bg-fs-bg/85"
-                style={
-                  chartSettingsWidthPx !== null
-                    ? { width: chartSettingsWidthPx, flex: "0 0 auto" }
-                    : { flex: "0 0 33%", minWidth: CHART_SETTINGS_MIN_PX }
-                }
-              >
-                <div className="flex shrink-0 flex-col gap-2 border-b border-fs-border px-2 py-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 flex-1 gap-0.5 rounded-md border border-fs-border/90 bg-fs-elevated p-0.5">
-                      {chartSidePanelTabs.map(({ id, label }) => (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => onChartSidePanelTabChange(id)}
-                          className={`flex-1 rounded px-2 py-0.5 text-[11px] font-medium transition ${
-                            chartSidePanelTab === id
-                              ? "bg-fs-accent-soft text-fs-accent-text ring-1 ring-fs-accent/25"
-                              : "text-fs-muted hover:bg-fs-elevated hover:text-fs-text"
-                          }`}
-                        >
-                          {tr(label)}
-                        </button>
-                      ))}
-                    </div>
+          <CollapsibleChartSidePanel
+            open={chartSettingsOpen}
+            asideStyle={
+              chartSettingsWidthPx !== null
+                ? { width: chartSettingsWidthPx, flex: "0 0 auto" }
+                : { flex: "0 0 33%", minWidth: CHART_SETTINGS_MIN_PX }
+            }
+            asideClassName="max-w-[65%] bg-fs-bg/85"
+            desktopVisibility="flex"
+            onStartResize={onStartSettingsResize}
+            onCollapse={onCloseSettings}
+            onExpand={() => onOpenSettingsTab(chartSidePanelTab)}
+            ariaLabel={tx("图表配置面板")}
+            resizeTitle={tx("拖拽调节宽度")}
+            collapseTitle={tx("折叠图表配置")}
+            expandTitle={tx("展开图表配置")}
+            tabs={chartSidePanelTabs}
+            activeTab={chartSidePanelTab}
+            onTabChange={onChartSidePanelTabChange}
+            onOpenTab={onOpenSettingsTab}
+            subHeader={
+              chartSidePanelTab === "settings" ? (
+                <div className="flex min-w-0 gap-0.5 rounded-md border border-fs-border/90 bg-fs-elevated p-0.5">
+                  {(
+                    [
+                      { id: "global" as const, label: tx("全图设置") },
+                      { id: "single" as const, label: tx("单图设置") },
+                      { id: "axis" as const, label: tx("轴设置") },
+                    ] as const
+                  ).map(({ id, label }) => (
                     <button
+                      key={id}
                       type="button"
-                      onClick={onCloseSettings}
-                      className="shrink-0 rounded border border-fs-border px-2 py-0.5 text-[11px] text-fs-muted hover:border-fs-border hover:text-fs-text"
+                      onClick={() => onChartPropsTabChange(id)}
+                      className={`flex-1 rounded px-2 py-0.5 text-[11px] font-medium transition ${
+                        chartPropsTab === id
+                          ? "bg-fs-accent-soft text-fs-accent-text ring-1 ring-fs-accent/25"
+                          : "text-fs-muted hover:bg-fs-elevated hover:text-fs-text"
+                      }`}
                     >
-                      {tx("收起")}
+                      {tr(label)}
                     </button>
-                  </div>
-                  {chartSidePanelTab === "settings" ? (
-                    <div className="flex min-w-0 gap-0.5 rounded-md border border-fs-border/90 bg-fs-elevated p-0.5">
-                      {(
-                        [
-                          { id: "global" as const, label: tx("全图设置") },
-                          { id: "single" as const, label: tx("单图设置") },
-                          { id: "axis" as const, label: tx("轴设置") },
-                        ] as const
-                      ).map(({ id, label }) => (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => onChartPropsTabChange(id)}
-                          className={`flex-1 rounded px-2 py-0.5 text-[11px] font-medium transition ${
-                            chartPropsTab === id
-                              ? "bg-fs-accent-soft text-fs-accent-text ring-1 ring-fs-accent/25"
-                              : "text-fs-muted hover:bg-fs-elevated hover:text-fs-text"
-                          }`}
-                        >
-                          {tr(label)}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
+                  ))}
                 </div>
-                <div
-                  className={`min-h-0 flex-1 text-xs text-fs-muted ${
-                    chartSidePanelTab === "events" ||
-                    chartSidePanelTab === "intro"
-                      ? "flex flex-col overflow-hidden px-2 py-2"
-                      : "overflow-y-auto px-2 py-2"
-                  }`}
-                >
-                  <MacroChartSidePanelBody
-                    chartSidePanelTab={chartSidePanelTab}
-                    chartPropsTab={chartPropsTab}
-                    {...sidePanel}
-                  />
-                </div>
-              </aside>
-            </>
-          ) : (
-            <div className="flex w-10 shrink-0 flex-col border-l border-fs-border bg-fs-bg/90">
-              <button
-                type="button"
-                onClick={() => onOpenSettingsTab("settings")}
-                className="flex flex-1 flex-col items-center justify-center gap-0.5 py-3 text-[11px] leading-tight text-fs-muted transition hover:bg-fs-elevated hover:text-fs-text"
-                title={tx("展开图形设置")}
-              >
-                <VerticalTabLabel text={"图形设置" /* i18n-ignore: 组件内自行翻译 */} />
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenSettingsTab("events")}
-                className="flex flex-1 flex-col items-center justify-center gap-0.5 border-t border-fs-border py-3 text-[11px] leading-tight text-fs-muted transition hover:bg-fs-elevated hover:text-fs-text"
-                title={tx("展开事件记录")}
-              >
-                <VerticalTabLabel text={"事件" /* i18n-ignore: 组件内自行翻译 */} />
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenSettingsTab("intro")}
-                className="flex flex-1 flex-col items-center justify-center gap-0.5 border-t border-fs-border py-2 text-[11px] leading-tight text-fs-muted transition hover:bg-fs-elevated hover:text-fs-text"
-                title={tx("展开模板介绍")}
-              >
-                <VerticalTabLabel text={"模板介绍" /* i18n-ignore: 组件内自行翻译 */} />
-              </button>
-            </div>
-          )}
+              ) : null
+            }
+            bodyClassName={`min-h-0 flex-1 text-xs text-fs-muted ${
+              chartSidePanelTab === "events" || chartSidePanelTab === "intro"
+                ? "flex flex-col overflow-hidden px-2 py-2"
+                : "overflow-y-auto px-2 py-2"
+            }`}
+          >
+            <MacroChartSidePanelBody
+              chartSidePanelTab={chartSidePanelTab}
+              chartPropsTab={chartPropsTab}
+              {...sidePanel}
+            />
+          </CollapsibleChartSidePanel>
         </div>
       </div>
     </section>
