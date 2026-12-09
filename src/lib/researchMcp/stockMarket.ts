@@ -2,7 +2,7 @@ import { z } from "zod";
 import { absoluteUrl } from "@/lib/seo/siteUrl";
 import { aggregateDailyBars } from "@/lib/data/providers/yahooKlineProvider";
 import { easternParts, equitySession } from "@/lib/equity/disclosureTiming";
-import { getAdjustedDailyBars, getDailyCloseRowsDbOnly } from "@/lib/equity/equityPriceStore";
+import { ensureDailyBars, getAdjustedDailyBars, getDailyCloseRowsDbOnly } from "@/lib/equity/equityPriceStore";
 import { BENCHMARK_ETF } from "@/lib/equity/gicsCatalog";
 import { loadStockContext, type StockContext } from "@/lib/equity/stockDetail";
 import { loadStockEvents, type StockEvent } from "@/lib/equity/stockEvents";
@@ -74,10 +74,50 @@ function performance(book: CloseBook, symbol: string, dates: string[]) {
   return closes.get(dates.at(-1)!)! / closes.get(dates[0]!)! - 1;
 }
 
+function latestCloseDate(book: CloseBook, symbol: string): string | null {
+  const closes = book.get(symbol);
+  if (!closes?.size) return null;
+  return [...closes.keys()].sort().at(-1) ?? null;
+}
+
+export function resolvePeerReturnDates(
+  spyDates: readonly string[],
+  stockCloses: ReadonlyMap<string, number> | undefined,
+  startDate: string,
+): {
+  baselineDate: string | null;
+  firstTradingDate: string | null;
+  lastTradingDate: string | null;
+  spyLastTradingDate: string | null;
+  dates: string[];
+  stalePriceNote: string | null;
+} {
+  const sortedSpy = [...spyDates].sort();
+  const baselineDate = sortedSpy.filter((date) => date < startDate).at(-1) ?? null;
+  const within = sortedSpy.filter((date) => date >= startDate);
+  const firstTradingDate = within[0] ?? null;
+  const spyLastTradingDate = within.at(-1) ?? null;
+  // 取目标股与 SPY 的共同最晚交易日，避免标的滞后于 SPY 时整组收益全为 null
+  const commonEnd = stockCloses
+    ? within.filter((date) => stockCloses.has(date)).at(-1) ?? null
+    : null;
+  const lastTradingDate = commonEnd ?? spyLastTradingDate;
+  const dates = baselineDate && lastTradingDate ? [baselineDate, lastTradingDate] : [];
+  const stalePriceNote =
+    commonEnd && spyLastTradingDate && commonEnd < spyLastTradingDate
+      ? `标的最新有效日线为 ${commonEnd}（早于 SPY 最新日线 ${spyLastTradingDate}），收益区间已对齐至共同交易日 ${commonEnd}。`
+      : null;
+  return { baselineDate, firstTradingDate, lastTradingDate, spyLastTradingDate, dates, stalePriceNote };
+}
+
 function compareWindow(book: CloseBook, symbol: string, peers: string[], dates: string[]) {
   const stockReturn = performance(book, symbol, dates);
   const spyReturn = performance(book, BENCHMARK_ETF, dates);
-  const peerReturns = peers.map(ticker => ({ symbol: ticker, return: performance(book, ticker, dates) }));
+  const peerReturns = peers.map(ticker => {
+    const ret = performance(book, ticker, dates);
+    const latest = ret == null ? latestCloseDate(book, ticker) : null;
+    return latest ? { symbol: ticker, return: ret, latestPriceDate: latest } : { symbol: ticker, return: ret };
+  });
   const covered = peerReturns.flatMap(row => row.return == null ? [] : [row.return]);
   const peerReturn = covered.length ? covered.reduce((sum, value) => sum + value, 0) / covered.length : null;
   return {
@@ -114,23 +154,32 @@ export function prepareStockPeers(input: z.output<typeof stockPeersInput>) {
     const { peers, eligibleCount, classification } = selectPeers(stock, input.peerLimit);
     const { startDate, endDate } = input;
     const cutoff = completedSessionCutoff();
+    // 方案 A：尾部日期接近最近交易日时，允许对滞后标的做一次短超时（2.5s）增量回补
+    if (process.env.NODE_ENV !== "test" && endDate >= shift(cutoff, -7)) {
+      await ensureDailyBars([stock.symbol, BENCHMARK_ETF, ...peers], {
+        concurrency: 4,
+        budgetMs: 2_500,
+      }).catch(() => ({ missing: [] as string[] }));
+    }
     const [details, book] = await Promise.all([
       loadStockPeers(stock, { symbols: [stock.symbol, ...peers], dbOnly: true }),
       readCloses([stock.symbol, BENCHMARK_ETF, ...peers], shift(startDate, -14), endDate < cutoff ? endDate : cutoff),
     ]);
-    const calendar = [...(book.get(BENCHMARK_ETF)?.keys() ?? [])];
-    const baseline = calendar.filter(date => date < startDate).at(-1);
-    const within = calendar.filter(date => date >= startDate);
-    const dates = baseline && within.length ? [baseline, within.at(-1)!] : [];
-    const comparison = compareWindow(book, stock.symbol, peers, dates);
+    const window = resolvePeerReturnDates(
+      [...(book.get(BENCHMARK_ETF)?.keys() ?? [])],
+      book.get(stock.symbol),
+      startDate,
+    );
+    const comparison = compareWindow(book, stock.symbol, peers, window.dates);
     return {
       symbol: stock.symbol, industry: details.industry,
       eligiblePeerCount: eligibleCount, peerClassification: classification,
-      fundamentals: details.peers, startDate, endDate, baselineDate: dates[0] ?? null,
-      firstTradingDate: within[0] ?? null, lastTradingDate: dates.at(-1) ?? null,
+      fundamentals: details.peers, startDate, endDate, baselineDate: window.baselineDate,
+      firstTradingDate: window.firstTradingDate, lastTradingDate: window.lastTradingDate,
+      ...(window.stalePriceNote ? { stalePriceNote: window.stalePriceNote } : {}),
       ...comparison,
       returnBasis: "forward_adjusted_close",
-      coverageNote: "SPY 有效日线给出共同区间，收益从起始日前最后一个交易日收盘算到区间末收盘。同行使用当前站内分类，优先选子行业，按市值排序且排除目标股；基准为有两端行情的样本等权收益。估值及报表为最新可得值，具体财期见 latestPeriod。",
+      coverageNote: "收益优先对齐到目标股与 SPY 的共同最晚交易日，从起始日前最后一个交易日收盘算到共同终点收盘。同行使用当前站内分类，优先选子行业，按市值排序且排除目标股；基准为有两端行情的样本等权收益。估值及报表为最新可得值，具体财期见 latestPeriod。",
       websiteUrl: stockUrl(stock.symbol),
     };
   } };

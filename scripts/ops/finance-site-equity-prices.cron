@@ -1,0 +1,8 @@
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+CRON_TZ=Asia/Shanghai
+FINANCE_SITE_PATH=/opt/finance-site
+
+# 每个美股交易日盘后增量同步：SPY + 11 Sector ETF + 大类资产 + 最新 S&P500 全成分 + 库内活跃中大盘股。
+# 北京时间周二至周六 06:30（美东周一至周五 17:30/18:30，盘后 1.5-2.5 小时），已更新标的自动跳过。
+30 6 * * 2-6 root cd "$FINANCE_SITE_PATH" && mkdir -p logs .data && flock -n /tmp/finance-equity-prices.lock nice -n 10 timeout --signal=TERM --kill-after=30s 2h env NODE_OPTIONS=--max-old-space-size=1024 npm run equity:sync-prices:daily >> logs/equity-prices.log 2>&1

@@ -530,6 +530,52 @@ export async function getLatestClosesDbOnly(symbols: string[]): Promise<Map<stri
   return new Map(rows.map((r) => [r.symbol, Number(r.close)]));
 }
 
+/**
+ * 只读库的每标的最新一根原始日线（不触发远端回补，支持传入事务 client）。
+ * 供 asOf="latest" 在标的滞后超过固定回看窗时回退至库内最近有效交易日，同时获取基准最新交易日。
+ */
+export async function getLatestRawDailyBarsDbOnly(
+  symbols: readonly string[],
+  db: Prisma.TransactionClient = prisma,
+): Promise<Map<string, RawDailyBar>> {
+  const unique = [...new Set(symbols.map(normalizeSymbol).filter(Boolean))];
+  if (unique.length === 0) return new Map();
+  const rows = await db.$queryRaw<
+    {
+      symbol: string;
+      date: Date;
+      open: number | null;
+      high: number | null;
+      low: number | null;
+      close: number;
+      adj_close: number | null;
+      volume: number | null;
+    }[]
+  >`
+    SELECT DISTINCT ON (symbol) symbol, date, open, high, low, close, adj_close, volume
+    FROM mds.equity_daily_bar
+    WHERE symbol = ANY(${unique}) AND close > 0
+    ORDER BY symbol, date DESC
+  `;
+  return new Map(
+    rows.map((r) => {
+      const close = Number(r.close);
+      return [
+        r.symbol,
+        rowToRaw({
+          date: r.date,
+          open: r.open == null ? close : Number(r.open),
+          high: r.high == null ? close : Number(r.high),
+          low: r.low == null ? close : Number(r.low),
+          close,
+          adjClose: r.adj_close == null ? close : Number(r.adj_close),
+          volume: r.volume == null ? null : Number(r.volume),
+        }),
+      ];
+    }),
+  );
+}
+
 export type AdjustedCloseInWindow = { date: Date; adjClose: number };
 export type DailyCloseDbRow = {
   symbol: string;

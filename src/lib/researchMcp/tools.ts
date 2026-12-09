@@ -431,7 +431,7 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
     input => {
       const { symbols, columns, cost } = prepareStockQuery(input);
       return { cost, run: async () => {
-        const data = await queryStockData(symbols, columns, [], { dbOnly: true });
+        const data = await queryStockData(symbols, columns, [], { dbOnly: true, refreshStaleBars: true });
         return {
           rows: data.rows, generatedAt: data.generatedAt, unavailableSymbols: data.ignored,
           columns: columns.map(({ key, indicatorId, params }) => {

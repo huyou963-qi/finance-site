@@ -27,6 +27,10 @@ const DAY_SEC = 86_400;
 const DAY_MS = 86_400_000;
 /** 截止日前这么多天内没有成交，视为无行情（停牌、退市），与因子快照一致 */
 export const PRICE_STALE_DAYS = 7;
+/** asOf="latest" 相对基准（SPY）最新交易日落后超过这么多自然日（约 >2 个交易日）时标记 stale */
+export const LATEST_BENCHMARK_STALE_DAYS = 3;
+/** pitByDate 中存放「按每标的最新有效收盘日」装配的 PIT 行键名，避免与显式指定 today 日期冲突 */
+export const LATEST_PIT_KEY = "__latest__";
 /** 趋势类因子需要的回看：252 个交易日以上 */
 export const TREND_LOOKBACK_DAYS = 400;
 /** 区间涨跌要取区间开始前一个交易日，多读几天跨过长假 */
@@ -127,7 +131,12 @@ export type MarketInput = {
   insiderMonths?: readonly InsiderMonthAgg[];
 };
 
-export type MarketContext = { today: string; benchmark: Map<number, number> | null };
+export type MarketContext = {
+  today: string;
+  benchmark: Map<number, number> | null;
+  /** 基准（SPY）库内最新交易日 YYYY-MM-DD，用于判断 asOf="latest" 时个股是否滞后 */
+  benchmarkLatestDate?: string | null;
+};
 
 const ok = (v: number, p: string, d?: string): Cell => (Number.isFinite(v) ? { v, s: "ok", p, ...(d ? { d } : {}) } : { v: null, s: "noValue", p });
 
@@ -146,31 +155,61 @@ export function createMarketResolver(input: MarketInput, ctx: MarketContext) {
     return i >= 0 && isoToSec(date) - bars[i]!.time <= PRICE_STALE_DAYS * DAY_SEC ? i : -1;
   };
 
+  const isLatestAsOf = (a: AsOfSpec | undefined) => !a || a.kind === "latest";
+
+  const isStaleLatestDate = (barDate: string): boolean => {
+    if (ctx.benchmarkLatestDate) {
+      return (isoToSec(ctx.benchmarkLatestDate) - isoToSec(barDate)) / DAY_SEC > LATEST_BENCHMARK_STALE_DAYS;
+    }
+    return (isoToSec(ctx.today) - isoToSec(barDate)) / DAY_SEC > PRICE_STALE_DAYS;
+  };
+
+  const resolveBarIndex = (a: AsOfSpec | undefined): { index: number; asOf: string; stale: boolean } => {
+    const asOf = resolveAsOfDate(a, ctx.today);
+    if (isLatestAsOf(a)) {
+      const i = lastIndexAtOrBefore(bars, isoToSec(asOf));
+      if (i < 0) return { index: -1, asOf, stale: false };
+      return { index: i, asOf, stale: isStaleLatestDate(secToIso(bars[i]!.time)) };
+    }
+    return { index: freshIndex(asOf), asOf, stale: false };
+  };
+
+  const withStale = (cell: Cell, stale: boolean): Cell => (stale && cell.s === "ok" ? { ...cell, stale: true } : cell);
+
   const nominal = (i: number) => adjustDailyBars([bars[i]!], input.splits, "none")[0]!.close;
   const priceAt = (i: number, adjust: ColumnParams["adjust"]) => (adjust === "none" ? nominal(i) : bars[i]!.adjClose);
 
   function trend(key: TrendFactorKey, params: ColumnParams): Cell {
-    const asOf = resolveAsOfDate(params.asOf, ctx.today);
-    if (!trendMemo.has(asOf)) {
+    const { index: i, asOf, stale } = resolveBarIndex(params.asOf);
+    if (i < 0) return { v: null, s: "noPrice", p: asOf };
+    const effectiveAsOf = isLatestAsOf(params.asOf) ? secToIso(bars[i]!.time) : asOf;
+    if (!trendMemo.has(effectiveAsOf)) {
       series ??= toTechSeries(bars);
-      trendMemo.set(asOf, series.times.length ? computeTechnicalFactors(series, isoToSec(asOf), ctx.benchmark) : null);
+      trendMemo.set(
+        effectiveAsOf,
+        series.times.length ? computeTechnicalFactors(series, isoToSec(effectiveAsOf), ctx.benchmark) : null,
+      );
     }
-    const res = trendMemo.get(asOf);
-    if (!res) return { v: null, s: "noPrice", p: asOf };
+    const res = trendMemo.get(effectiveAsOf);
+    if (!res) return { v: null, s: "noPrice", p: effectiveAsOf };
     const v = res.values[key];
-    const i = freshIndex(asOf);
-    return v == null ? { v: null, s: "noValue", p: asOf } : ok(v, i >= 0 ? secToIso(bars[i]!.time) : asOf);
+    return v == null ? { v: null, s: "noValue", p: effectiveAsOf } : withStale(ok(v, secToIso(bars[i]!.time)), stale);
   }
 
   function priceCell(field: PriceField, params: ColumnParams): Cell {
     if (field === "close") {
-      const asOf = resolveAsOfDate(params.asOf, ctx.today);
-      const i = freshIndex(asOf);
+      const { index: i, asOf, stale } = resolveBarIndex(params.asOf);
       if (i < 0) return { v: null, s: "noPrice", p: asOf };
-      return ok(priceAt(i, params.adjust), secToIso(bars[i]!.time));
+      return withStale(ok(priceAt(i, params.adjust), secToIso(bars[i]!.time)), stale);
     }
+    const isPresetRange = !params.range || params.range.kind === "preset";
     const { from, to } = resolveRangeDates(params.range, ctx.today);
-    const end = freshIndex(to);
+    let end = freshIndex(to);
+    let stale = false;
+    if (end < 0 && isPresetRange) {
+      end = lastIndexAtOrBefore(bars, isoToSec(to));
+      if (end >= 0) stale = isStaleLatestDate(secToIso(bars[end]!.time));
+    }
     if (end < 0) return { v: null, s: "noPrice", p: `${from} 至 ${to}` };
     const fromSec = isoToSec(from);
     const first = bars.findIndex((b) => b.time >= fromSec);
@@ -181,7 +220,7 @@ export function createMarketResolver(input: MarketInput, ctx: MarketContext) {
       // 区间开始前一交易日的收盘为基准；区间内才上市的，以上市首日收盘为基准
       const base = first > 0 ? first - 1 : first;
       const v = priceAt(end, params.adjust) / priceAt(base, params.adjust) - 1;
-      return ok(v, base === first ? `${label}（上市以来）` : label);
+      return withStale(ok(v, base === first ? `${label}（上市以来）` : label), stale);
     }
 
     let amount = 0;
@@ -193,9 +232,9 @@ export function createMarketResolver(input: MarketInput, ctx: MarketContext) {
       amount += bars[k]!.close * vol;
       volume += vol;
     }
-    if (field === "rangeAmount") return ok(amount, label);
+    if (field === "rangeAmount") return withStale(ok(amount, label), stale);
 
-    const pit = input.pitByDate.get(to);
+    const pit = (isPresetRange ? input.pitByDate.get(LATEST_PIT_KEY) : undefined) ?? input.pitByDate.get(to);
     if (input.isFund) return { v: null, s: "notApplicable" };
     if (!pit?.quarters.length) return { v: null, s: "uncovered" };
     if (pit.sharesAnomaly) {
@@ -203,34 +242,39 @@ export function createMarketResolver(input: MarketInput, ctx: MarketContext) {
     }
     // 股本已归一到最新拆股刻度，与库内成交量同口径
     const shares = pit.sharesCurrent;
-    return shares && shares > 0 ? ok(volume / shares, label) : { v: null, s: "noValue", p: label };
+    return shares && shares > 0 ? withStale(ok(volume / shares, label), stale) : { v: null, s: "noValue", p: label };
   }
 
   function valuation(field: ValuationField, params: ColumnParams): Cell {
     if (input.isFund) return { v: null, s: "notApplicable" };
+    const latestMode = isLatestAsOf(params.asOf);
     const asOf = resolveAsOfDate(params.asOf, ctx.today);
-    const pit = input.pitByDate.get(asOf);
+    const pitKey = latestMode && input.pitByDate.has(LATEST_PIT_KEY) ? LATEST_PIT_KEY : asOf;
+    const pit = input.pitByDate.get(pitKey);
     if (!pit?.quarters.length) return { v: null, s: "uncovered" };
     const label = pit.closeDate ?? asOf;
     if (pit.close == null) return { v: null, s: "noPrice", p: asOf };
     if (pit.sharesAnomaly) {
       return { v: null, s: "dataAnomaly", p: label, anomaly: formatSharesAnomalySummary(pit.sharesAnomaly) };
     }
+    const stale = latestMode && pit.closeDate != null ? isStaleLatestDate(pit.closeDate) : false;
     const basisMeta = pit.sharesBasis ? { sharesBasis: pit.sharesBasis } : {};
     if (field === "marketCap") {
       return pit.marketCap != null
-        ? { ...ok(pit.marketCap, label), ...basisMeta }
+        ? withStale({ ...ok(pit.marketCap, label), ...basisMeta }, stale)
         : { v: null, s: "noValue", p: label };
     }
 
-    if (!fundMemo.has(asOf)) fundMemo.set(asOf, computeFundamentalFactors(pit, asOf));
-    const f = fundMemo.get(asOf)!;
+    const memoKey = pitKey;
+    const calcAsOf = latestMode && pit.closeDate ? pit.closeDate : asOf;
+    if (!fundMemo.has(memoKey)) fundMemo.set(memoKey, computeFundamentalFactors(pit, calcAsOf));
+    const f = fundMemo.get(memoKey)!;
     const inverse = (key: string): Cell => {
       const y = f[key];
-      return y == null || y === 0 ? { v: null, s: "noValue", p: label } : { ...ok(1 / y, label), ...basisMeta };
+      return y == null || y === 0 ? { v: null, s: "noValue", p: label } : withStale({ ...ok(1 / y, label), ...basisMeta }, stale);
     };
     const direct = (key: string): Cell =>
-      f[key] == null ? { v: null, s: "noValue", p: label } : { ...ok(f[key]!, label), ...basisMeta };
+      f[key] == null ? { v: null, s: "noValue", p: label } : withStale({ ...ok(f[key]!, label), ...basisMeta }, stale);
     switch (field) {
       case "pe": return inverse("earningsYield");
       case "pb": return inverse("bookYield");
@@ -241,8 +285,7 @@ export function createMarketResolver(input: MarketInput, ctx: MarketContext) {
   }
 
   function technical(field: TechnicalField, params: ColumnParams): Cell {
-    const asOf = resolveAsOfDate(params.asOf, ctx.today);
-    const end = freshIndex(asOf);
+    const { index: end, asOf, stale } = resolveBarIndex(params.asOf);
     if (end < 0) return { v: null, s: "noPrice", p: asOf };
     const slice = bars.slice(0, end + 1);
     const px = params.adjust === "none"
@@ -251,7 +294,7 @@ export function createMarketResolver(input: MarketInput, ctx: MarketContext) {
     const point = computeTechnicalPoint(px);
     const label = secToIso(bars[end]!.time);
     const v = point[field];
-    return v == null ? { v: null, s: "noValue", p: label } : ok(v, label);
+    return v == null ? { v: null, s: "noValue", p: label } : withStale(ok(v, label), stale);
   }
 
   function insider(field: InsiderField, params: ColumnParams): Cell {

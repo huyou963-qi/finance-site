@@ -7,12 +7,14 @@ import { buildColumns, columnCountAfterEdit, editColumns, expandMultiPeriod, exp
 import { buildSheetData, columnHeader, exportValue, formatCellValue } from "./display";
 import { getIndicator, normalizeParams, publicIndicator } from "./indicatorRegistry";
 import {
+  LATEST_PIT_KEY,
   createMarketResolver,
   mergeWindows,
   resolveRangeDates,
   shiftMonths,
   toTechSeries,
 } from "./marketResolve";
+import { resolvePeerReturnDates } from "@/lib/researchMcp/stockMarket";
 import { planMarketData } from "./query";
 import { parseColumns, StockDataRequestError } from "./request";
 import { resolveRow } from "./resolve";
@@ -214,4 +216,94 @@ test("template input requires a name and validates columns; stored columns drop 
   const t = parseTemplateInput({ name: "我的", columns: [{ key: "a", indicatorId: "val.pe", params: {} }], symbols: ["aapl", "BRK.B"] });
   assert.deepEqual(t.symbols, ["AAPL", "BRK-B"]);
   assert.deepEqual(readStoredColumns([{ key: "a", indicatorId: "gone.metric", params: {} }, { key: "b", indicatorId: "val.pe", params: {} }]).map((c) => c.key), ["b"]);
+});
+
+// ---------- P0-2: asOf="latest" 回退与滞后标注 + 同业共同交易日 ----------
+
+test("asOf=latest falls back to symbol latest bar with stale flag, while explicit date keeps 7-day cutoff", () => {
+  const b = bars(400); // iso(0) .. iso(399)
+  const latestBarIso = iso(399);
+  const spyLatest = iso(410); // 标的比 SPY 滞后 11 天
+  const today = iso(411);
+  const latestPit = {
+    symbol: "DHI",
+    quarters: [{}],
+    latestQuarter: {},
+    close: 499,
+    closeDate: latestBarIso,
+    sharesCurrent: 1_000_000,
+    sharesBasis: "outstanding",
+    sharesAnomaly: null,
+    marketCap: 499_000_000,
+  } as unknown as PitEquityRow;
+
+  const m = createMarketResolver(
+    { bars: b, splits: [], pitByDate: new Map([[LATEST_PIT_KEY, latestPit]]), isFund: false },
+    { today, benchmark: null, benchmarkLatestDate: spyLatest },
+  );
+
+  // latest 模式：回退到标的最近有效收盘日，不返回 noPrice，并标 stale=true
+  const closeLatest = m.priceCell("close", { asOf: { kind: "latest" }, adjust: "forward" });
+  assert.equal(closeLatest.s, "ok");
+  assert.equal(closeLatest.p, latestBarIso);
+  assert.equal(closeLatest.stale, true);
+
+  const mcapLatest = m.valuation("marketCap", { asOf: { kind: "latest" } });
+  assert.equal(mcapLatest.s, "ok");
+  assert.equal(mcapLatest.p, latestBarIso);
+  assert.equal(mcapLatest.stale, true);
+  assert.equal(mcapLatest.v, 499_000_000);
+
+  const trendLatest = m.trend("ret1m", { asOf: { kind: "latest" } });
+  assert.equal(trendLatest.s, "ok");
+  assert.equal(trendLatest.p, latestBarIso);
+  assert.equal(trendLatest.stale, true);
+
+  const techLatest = m.technical("sma20", { asOf: { kind: "latest" } });
+  assert.equal(techLatest.s, "ok");
+  assert.equal(techLatest.p, latestBarIso);
+  assert.equal(techLatest.stale, true);
+
+  // 显式指定日期：仍严格保留 7 天新鲜度拦截
+  const closeExplicit = m.priceCell("close", { asOf: { kind: "date", date: today } });
+  assert.equal(closeExplicit.s, "noPrice");
+
+  // 若标的与 SPY 同步（不滞后）：不标 stale
+  const freshResolver = createMarketResolver(
+    { bars: b, splits: [], pitByDate: new Map([[LATEST_PIT_KEY, latestPit]]), isFund: false },
+    { today: latestBarIso, benchmark: null, benchmarkLatestDate: latestBarIso },
+  );
+  const freshClose = freshResolver.priceCell("close", { asOf: { kind: "latest" } });
+  assert.equal(freshClose.s, "ok");
+  assert.equal(freshClose.stale, undefined);
+});
+
+test("planMarketData tracks latest PIT and latest bars separately from explicit pitDates", () => {
+  const plan = planMarketData([
+    { key: "a", indicatorId: "val.marketCap", params: { asOf: { kind: "latest" } } },
+    { key: "b", indicatorId: "val.pe", params: { asOf: { kind: "date", date: "2026-11-24" } } },
+  ], "2026-12-09");
+  assert.ok(plan);
+  assert.equal(plan.needsLatestPit, true);
+  assert.equal(plan.needsLatestBars, true);
+  assert.deepEqual(plan.pitDates, ["2026-11-24"]);
+});
+
+test("resolvePeerReturnDates aligns to common trading end date when stock lags SPY", () => {
+  const spyDates = ["2025-12-31", "2026-01-02", "2026-12-01", "2026-12-08"];
+  const staleStock = new Map([
+    ["2025-12-31", 100],
+    ["2026-01-02", 101],
+    ["2026-12-01", 115],
+  ]);
+  const aligned = resolvePeerReturnDates(spyDates, staleStock, "2026-01-01");
+  assert.equal(aligned.baselineDate, "2025-12-31");
+  assert.equal(aligned.lastTradingDate, "2026-12-01");
+  assert.deepEqual(aligned.dates, ["2025-12-31", "2026-12-01"]);
+  assert.ok(aligned.stalePriceNote?.includes("2026-12-01"));
+
+  const freshStock = new Map([...staleStock, ["2026-12-08", 120]]);
+  const fresh = resolvePeerReturnDates(spyDates, freshStock, "2026-01-01");
+  assert.equal(fresh.lastTradingDate, "2026-12-08");
+  assert.equal(fresh.stalePriceNote, null);
 });

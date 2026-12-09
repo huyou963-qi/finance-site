@@ -107,6 +107,8 @@ export type Cell = {
   sharesBasis?: ValuationSharesBasis | null;
   /** s=dataAnomaly 时的简要异常说明 */
   anomaly?: string;
+  /** asOf="latest" 回退到较早收盘日且落后于市场最近交易日时标 true */
+  stale?: boolean;
 };
 
 export type StockDataRow = { symbol: string; name: string; cells: Record<string, Cell> };

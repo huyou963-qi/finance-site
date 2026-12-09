@@ -6,7 +6,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getQuarterlyFundamentalsBatch, type QuarterSnapshotRow } from "@/lib/equity/equityFundamentalsStore";
-import { ensureDailyBars, getRawDailyBarWindowsDbOnly } from "@/lib/equity/equityPriceStore";
+import { ensureDailyBars, getLatestRawDailyBarsDbOnly, getRawDailyBarWindowsDbOnly } from "@/lib/equity/equityPriceStore";
 import { loadNasdaqSymbolDirectory } from "@/lib/equity/nasdaqSymbolDirectory";
 import { createBoundedCache, estimateJsonBytes } from "@/lib/observability/boundedCache";
 import type { RawDailyBar, SplitEvent } from "@/lib/equity/priceAdjustment";
@@ -15,6 +15,7 @@ import { loadInsiderMonths } from "@/lib/quant/insiderFactorsData";
 import { buildPitRows, type PitEquityRow } from "@/lib/quant/pitCrossSection";
 import { getIndicator, normalizeParams } from "./indicatorRegistry";
 import {
+  LATEST_PIT_KEY,
   barWindowFor,
   benchmarkReturns,
   createMarketResolver,
@@ -28,6 +29,8 @@ import type { ColumnSpec, StockDataResponse } from "./types";
 
 /** 股票数据页取数时远端回补日线的软预算（毫秒） */
 const ENSURE_BARS_BUDGET_MS = 8_000;
+/** MCP 查到滞后冷门标的时按需增量回补尾部的短预算（毫秒） */
+const MCP_REFRESH_BARS_BUDGET_MS = 2_500;
 const ENSURE_BARS_CONCURRENCY = 4;
 
 /** Beta 的基准：标普 500 指数基金，与月度因子快照一致 */
@@ -40,8 +43,12 @@ const MIN_MARKET_CAP = 1e6;
 
 type MarketPlan = {
   windows: { from: string; to: string }[];
-  /** 需要截止日可见基本面（估值、换手率）的日期 */
+  /** 需要截止日可见基本面（估值、换手率）的显式日期 */
   pitDates: string[];
+  /** 是否需要按「每标的最新有效收盘日」装配 PIT 行（asOf="latest" / 预设区间换手率） */
+  needsLatestPit: boolean;
+  /** 是否需要读取每标的最新单根日线与基准最新交易日（防 asOf="latest" 滞后超过回看窗） */
+  needsLatestBars: boolean;
   needsBenchmark: boolean;
   /** 是否需要读日线（含技术指标） */
   needsBars: boolean;
@@ -54,6 +61,8 @@ export function planMarketData(columns: readonly ColumnSpec[], today: string): M
   const windows: { from: string; to: string }[] = [];
   const pitDates = new Set<string>();
   const insiderDates = new Set<string>();
+  let needsLatestPit = false;
+  let needsLatestBars = false;
   let needsBenchmark = false;
   let needsBars = false;
   for (const col of columns) {
@@ -67,22 +76,48 @@ export function planMarketData(columns: readonly ColumnSpec[], today: string): M
     }
     if (src.kind !== "price" && src.kind !== "trend" && src.kind !== "valuation" && src.kind !== "technical") continue;
     const params = normalizeParams(def, col.params);
-    if (src.kind === "valuation") { pitDates.add(resolveAsOfDate(params.asOf, today)); needsBars = true; continue; }
-    if (src.kind === "trend") { needsBenchmark = true; needsBars = true; windows.push(barWindowFor("trend", params, today)); continue; }
-    if (src.kind === "technical") { needsBars = true; windows.push(barWindowFor("technical", params, today)); continue; }
+    const isLatest = !params.asOf || params.asOf.kind === "latest";
+    if (src.kind === "valuation") {
+      if (isLatest) { needsLatestPit = true; needsLatestBars = true; }
+      else pitDates.add(resolveAsOfDate(params.asOf, today));
+      needsBars = true;
+      continue;
+    }
+    if (src.kind === "trend") {
+      needsBenchmark = true;
+      needsBars = true;
+      if (isLatest) needsLatestBars = true;
+      windows.push(barWindowFor("trend", params, today));
+      continue;
+    }
+    if (src.kind === "technical") {
+      needsBars = true;
+      if (isLatest) needsLatestBars = true;
+      windows.push(barWindowFor("technical", params, today));
+      continue;
+    }
     needsBars = true;
-    if (src.field === "close") windows.push(barWindowFor("close", params, today));
-    else {
+    if (src.field === "close") {
+      if (isLatest) needsLatestBars = true;
+      windows.push(barWindowFor("close", params, today));
+    } else {
+      const isPresetRange = !params.range || params.range.kind === "preset";
+      if (isPresetRange) needsLatestBars = true;
       windows.push(barWindowFor("range", params, today));
-      if (src.field === "rangeTurnover") pitDates.add(resolveRangeDates(params.range, today).to);
+      if (src.field === "rangeTurnover") {
+        if (isPresetRange) needsLatestPit = true;
+        else pitDates.add(resolveRangeDates(params.range, today).to);
+      }
     }
   }
-  if (!windows.length && !pitDates.size && !insiderDates.size) return null;
+  if (!windows.length && !pitDates.size && !needsLatestPit && !insiderDates.size) return null;
   return {
     windows: mergeWindows(windows),
     pitDates: [...pitDates],
+    needsLatestPit,
+    needsLatestBars,
     needsBenchmark,
-    needsBars: needsBars || windows.length > 0 || pitDates.size > 0,
+    needsBars: needsBars || windows.length > 0 || pitDates.size > 0 || needsLatestPit,
     insiderDates: [...insiderDates],
   };
 }
@@ -92,12 +127,19 @@ type MarketData = {
   splits: Map<string, SplitEvent[]>;
   pit: Map<string, Map<string, PitEquityRow>>;
   benchmark: Map<number, number> | null;
+  benchmarkLatestDate: string | null;
   insider: Map<string, InsiderMonthAgg[]>;
 };
 
-async function loadMarketData(plan: MarketPlan, lookup: string[], dbOnly: boolean, db: Prisma.TransactionClient): Promise<MarketData> {
+async function loadMarketData(
+  plan: MarketPlan,
+  lookup: string[],
+  today: string,
+  dbOnly: boolean,
+  db: Prisma.TransactionClient,
+): Promise<MarketData> {
   const barSymbols = plan.needsBenchmark ? [...new Set([...lookup, BENCHMARK_SYMBOL])] : lookup;
-  // 估值/行情/技术列：先尽量补齐日线缺口，再只读库；软超时后仍用已有数据继续
+  // 估值/行情/技术列：网页端尽量补齐日线缺口（MCP 按需回补已在事务外完成），再只读库
   if (plan.needsBars && !dbOnly) {
     await ensureDailyBars(barSymbols, {
       concurrency: ENSURE_BARS_CONCURRENCY,
@@ -107,13 +149,20 @@ async function loadMarketData(plan: MarketPlan, lookup: string[], dbOnly: boolea
   const insiderMinMonth = plan.insiderDates.length
     ? shiftMonths([...plan.insiderDates].sort()[0]!, -8).slice(0, 7) + "-01"
     : null;
-  const [barSets, pitSets, insiderMap] = await Promise.all([
+  const latestQuerySymbols = plan.needsLatestBars ? [...new Set([...barSymbols, BENCHMARK_SYMBOL])] : [];
+  const [barSets, latestBars, pitSets, latestPitRows, insiderMap] = await Promise.all([
     plan.windows.length
       ? Promise.all(plan.windows.map((w) => getRawDailyBarWindowsDbOnly({
           symbols: barSymbols, from: new Date(`${w.from}T00:00:00.000Z`), to: new Date(`${w.to}T00:00:00.000Z`),
         }, db)))
       : Promise.resolve([] as Awaited<ReturnType<typeof getRawDailyBarWindowsDbOnly>>[]),
+    latestQuerySymbols.length
+      ? getLatestRawDailyBarsDbOnly(latestQuerySymbols, db)
+      : Promise.resolve(new Map<string, RawDailyBar>()),
     Promise.all(plan.pitDates.map((d) => buildPitRows(lookup, d, { minPlausibleMarketCap: MIN_MARKET_CAP }, db))),
+    plan.needsLatestPit
+      ? buildPitRows(lookup, today, { minPlausibleMarketCap: MIN_MARKET_CAP, staleDays: Number.POSITIVE_INFINITY }, db)
+      : Promise.resolve([] as PitEquityRow[]),
     plan.insiderDates.length
       ? loadInsiderMonths(lookup, insiderMinMonth ?? undefined, db)
       : Promise.resolve(new Map<string, InsiderMonthAgg[]>()),
@@ -123,6 +172,15 @@ async function loadMarketData(plan: MarketPlan, lookup: string[], dbOnly: boolea
   for (const set of barSets) {
     splits = set.splits;
     for (const [sym, list] of set.bars) bars.set(sym, [...(bars.get(sym) ?? []), ...list]);
+  }
+  // 将滞后标的库内最新单根补入 bars，确保 asOf="latest" 即使超过 14 天也能回退到实际最新交易日
+  for (const [sym, latestBar] of latestBars) {
+    if (sym === BENCHMARK_SYMBOL && !barSymbols.includes(BENCHMARK_SYMBOL)) continue;
+    const list = bars.get(sym) ?? [];
+    if (!list.some((b) => b.time === latestBar.time)) {
+      list.push(latestBar);
+      bars.set(sym, list);
+    }
   }
   // 各窗口互不重叠，按时间拼接后仍是升序
   for (const list of bars.values()) list.sort((a, b) => a.time - b.time);
@@ -134,11 +192,19 @@ async function loadMarketData(plan: MarketPlan, lookup: string[], dbOnly: boolea
       pit.set(row.symbol, byDate);
     }
   });
+  for (const row of latestPitRows) {
+    const byDate = pit.get(row.symbol) ?? new Map<string, PitEquityRow>();
+    byDate.set(LATEST_PIT_KEY, row);
+    pit.set(row.symbol, byDate);
+  }
+  const spyLatest = latestBars.get(BENCHMARK_SYMBOL) ?? bars.get(BENCHMARK_SYMBOL)?.at(-1) ?? null;
+  const benchmarkLatestDate = spyLatest ? new Date(spyLatest.time * 1000).toISOString().slice(0, 10) : null;
   return {
     bars,
     splits,
     pit,
     benchmark: plan.needsBenchmark ? benchmarkReturns(bars.get(BENCHMARK_SYMBOL)) : null,
+    benchmarkLatestDate,
     insider: insiderMap,
   };
 }
@@ -179,12 +245,30 @@ export async function queryStockData(
   symbols: readonly string[],
   columns: readonly ColumnSpec[],
   preIgnored: readonly string[] = [],
-  options: { dbOnly?: boolean } = {},
+  options: { dbOnly?: boolean; refreshStaleBars?: boolean; refreshBudgetMs?: number } = {},
 ): Promise<StockDataResponse> {
   const dbOnly = options.dbOnly === true;
   const key = JSON.stringify([dbOnly, symbols, columns]);
   const cached = cacheGet(key);
   if (cached) return { ...cached, ignored: [...preIgnored, ...cached.ignored] };
+
+  // MCP 方案 A：对滞后标的在开启只读事务前做一次短超时（默认 2.5s）尾部增量回补，超时自动降级读库
+  if (dbOnly && options.refreshStaleBars && process.env.NODE_ENV !== "test") {
+    const today = new Date().toISOString().slice(0, 10);
+    const plan = planMarketData(columns, today);
+    if (plan?.needsBars) {
+      const refreshSymbols = [
+        ...new Set([
+          ...symbols.flatMap(variants),
+          ...(plan.needsBenchmark || plan.needsLatestBars ? [BENCHMARK_SYMBOL] : []),
+        ]),
+      ];
+      await ensureDailyBars(refreshSymbols, {
+        concurrency: ENSURE_BARS_CONCURRENCY,
+        budgetMs: options.refreshBudgetMs ?? MCP_REFRESH_BARS_BUDGET_MS,
+      }).catch(() => ({ missing: [] as string[] }));
+    }
+  }
 
   const read = (db: Prisma.TransactionClient) => readStockData(symbols, columns, dbOnly, db);
   const { value, cacheable } = dbOnly
@@ -224,7 +308,7 @@ async function readStockData(
     }),
     dbOnly ? Promise.resolve(null) : directoryWithin(DIRECTORY_WAIT_MS),
     needsFundamentals ? getQuarterlyFundamentalsBatch(lookup, { since }, db) : Promise.resolve(new Map<string, QuarterSnapshotRow[]>()),
-    plan ? loadMarketData(plan, lookup, dbOnly, db) : Promise.resolve(null),
+    plan ? loadMarketData(plan, lookup, today, dbOnly, db) : Promise.resolve(null),
   ]);
   const norm = (s: string) => s.toUpperCase().replace(".", "-");
   const secBy = new Map(securities.map((s) => [norm(s.symbol), s]));
@@ -264,7 +348,7 @@ async function readStockData(
             isFund,
             insiderMonths,
           },
-          { today, benchmark: market.benchmark },
+          { today, benchmark: market.benchmark, benchmarkLatestDate: market.benchmarkLatestDate },
         )
       : undefined;
     const input: SymbolInput = {
