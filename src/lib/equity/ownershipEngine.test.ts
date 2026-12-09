@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { calculateOwnershipMonitor, disclosedAccount, resolveEconomicTransactions, type OwnershipEngineInput } from "./ownershipEngine";
+import { calculateOwnershipMonitor, disclosedAccount, resolveEconomicTransactions, securityKey, type OwnershipEngineInput } from "./ownershipEngine";
+import { resolveDefaultOwnershipWindow } from "@/lib/researchMcp/equity";
 import type { InsiderTransactionRow } from "./insiderTransactions";
 import type { OwnershipReviewFact, ReviewPayload, TradingPlan } from "./ownershipTypes";
 const owner={cik:"0002",name:"Jane Doe",isOfficer:true,isDirector:false,isTenPercentOwner:false,title:"CEO"};
@@ -81,4 +82,50 @@ test("共享计划额度或未归属成交不产生假剩余量",()=>{
 test("泛称配偶或未命名信托不能成为跨申报人的同一账户",()=>{
  assert.equal(disclosedAccount("I",[owner],["These shares are held directly by the reporting person's spouse."]),null);
  assert.equal(disclosedAccount("I",[owner],["These shares are held directly by a grantor retained annuity trust."]),null);
+});
+test("securityKey 合并同类普通股标点与后缀变体，保留不同股份类别",()=>{
+ assert.equal(securityKey("Class A Common"),"class a common stock");
+ assert.equal(securityKey("Class A. Common Stock"),"class a common stock");
+ assert.equal(securityKey("Class A Common Stock, $0.10 par value"),"class a common stock");
+ assert.equal(securityKey("Class B Common Stock"),"class b common stock");
+ assert.equal(securityKey("Common"),"common stock");
+ assert.equal(securityKey("Common Stock"),"common stock");
+});
+test("单申报人明确 natureOfOwnership 自动裁定且按申报人隔离，跨申报重复间接交易仍隔离待核实",()=>{
+ const acc1=disclosedAccount("I",[owner],[],"By Miller Family Trust");
+ const acc2=disclosedAccount("I",[{...owner,cik:"0003"}],[],"By Miller Family Trust");
+ assert.equal(acc1,"indirect:2:miller family trust");
+ assert.equal(acc2,"indirect:3:miller family trust");
+ assert.notEqual(acc1,acc2);
+ assert.equal(disclosedAccount("I",[owner],[],"See Footnote (1)"),null);
+ const indirectSale={...row,evidence:{...row.evidence!,ownership:"I" as const,nature:"By Miller Family Trust"}};
+ const single=resolveEconomicTransactions([indirectSale],[],base.asOf,[]);
+ assert.equal(single[0].status,"included");
+ // 两位申报人跨申报报同一笔间接信托交易（日期/股数/价格完全相同），仍必须标 pending 防重复计数
+ const duplicateIndirect={...indirectSale,id:"b",accession:"other",filerCik:"0003",evidence:{...indirectSale.evidence,owners:[{...owner,cik:"0003"}]}};
+ assert.ok(resolveEconomicTransactions([indirectSale,duplicateIndirect],[],base.asOf,[]).every(r=>r.status==="pending"));
+});
+test("pending90 与 complete90 仅受未裁定 P/S 交易影响，非 P/S 股权激励/赠与不拉低买卖覆盖状态",()=>{
+ const pendingGift={...row,id:"g1",transactionCode:"G",acquiredDisposedCode:"D",evidence:{...row.evidence!,ownership:"I" as const,nature:"See Footnote (1)"}};
+ const rGift=calculateOwnershipMonitor({...base,rows:[pendingGift]});
+ assert.equal(rGift.supply[0].pending,0);
+ assert.equal(rGift.supply[0].pendingNonPs90,1);
+ assert.equal(rGift.supply[0].complete90,true);
+ const pendingSale={...row,id:"s1",transactionCode:"S",acquiredDisposedCode:"D",evidence:{...row.evidence!,ownership:"I" as const,nature:"See Footnote (1)"}};
+ const rSale=calculateOwnershipMonitor({...base,rows:[pendingSale]});
+ assert.equal(rSale.supply[0].pending,1);
+ assert.equal(rSale.supply[0].complete90,false);
+});
+test("resolveDefaultOwnershipWindow 未指定 asOf 且覆盖仅落后 ≤2 天时对齐至最新同步日",()=>{
+ const freshCov={since:"2025-01-01",through:"2026-12-08",checkedAt:"2026-12-08T19:27:00Z",complete:true,discovered:1,parsed:1,failed:0};
+ const def=resolveDefaultOwnershipWindow({},"2026-12-09",freshCov);
+ assert.equal(def.asOf,"2026-12-08");
+ assert.equal(def.from,"2026-09-10");
+ // 显式传 asOf 不被改写
+ const explicit=resolveDefaultOwnershipWindow({asOf:"2026-12-09"},"2026-12-09",freshCov);
+ assert.equal(explicit.asOf,"2026-12-09");
+ // 真正滞后 >2 天时不掩盖缺口
+ const staleCov={...freshCov,through:"2026-12-01"};
+ const stale=resolveDefaultOwnershipWindow({},"2026-12-09",staleCov);
+ assert.equal(stale.asOf,"2026-12-09");
 });

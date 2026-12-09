@@ -43,6 +43,8 @@ export async function ingestOwnershipDocument(ctx: { cik: string; symbol: string
   const rows = isOwnership ? parseForm4Xml(text) : [];
   if(isOwnership && (text.match(/<nonDerivativeTransaction(?:\s|>)/g)?.length??0)!==rows.length) throw new Error("存在无法完整解析的 Table I 交易行");
   if(rows.some(t=>!isDay(t.transactionDate)||!Number.isFinite(t.shares)||t.shares<0||!["A","D"].includes(t.acquiredDisposedCode))) throw new Error("交易日期、股数或方向无效");
+  const xmlIssuerCik = isOwnership ? /<issuerCik>\s*(\d+)\s*<\/issuerCik>/i.exec(text)?.[1] : null;
+  if (xmlIssuerCik && Number(xmlIssuerCik) !== Number(ctx.cik)) throw new ForeignIssuerFilingError();
   if (rows.some(t=>Number(t.issuerCik)!==Number(ctx.cik))) throw new ForeignIssuerFilingError();
   const derivativeRows = isOwnership ? parseDerivativeTransactions(text) : [];
   const document: OwnershipDocument & { derivativeRows: typeof derivativeRows } = {
@@ -80,15 +82,34 @@ export async function syncOwnershipSymbol(symbol: string, options: { since: stri
     const selected = options.plansOnly ? index.filter(r=>PLAN_FORMS.has(r.form)) : index;
     const targets = options.maxFilings ? selected.slice(-options.maxFilings) : selected;
     for (const row of targets) {
-      const filing = await writeSecFilingIndex(cik,symbol,row);
-      const cached = filing.ownershipData as unknown as OwnershipDocument | null;
+      const existing = await prisma.secFiling.findUnique({
+        where: { cik_accession: { cik, accession: row.accession } },
+        select: { ownershipData: true, ownershipParsedAt: true },
+      });
+      const cached = existing?.ownershipData as unknown as OwnershipDocument | null;
       if (cached?.version===2 && cached.parserVersion===PARSER_VERSION && !options.force) { coverage.parsed++; continue; }
       try {
         const text = cached?.rawXml && !options.force ? cached.rawXml : await fetchSecText(secDocumentUrl(cik,row.accession,row.primaryDocument,OWNERSHIP_FORMS.has(row.form)));
+        // 先校验发行人归属，再落索引；避免外资/被投公司 Form 4 写入未解析索引行，永久触发 form4Gap。
+        if (OWNERSHIP_FORMS.has(row.form)) {
+          if (!/<ownershipDocument[\s>]/.test(text)) throw new Error("SEC 返回的不是 ownership XML");
+          const xmlIssuerCik = /<issuerCik>\s*(\d+)\s*<\/issuerCik>/i.exec(text)?.[1];
+          if (xmlIssuerCik && Number(xmlIssuerCik) !== Number(cik)) throw new ForeignIssuerFilingError();
+          const parsedRows = parseForm4Xml(text);
+          if (parsedRows.some(t => Number(t.issuerCik) !== Number(cik))) throw new ForeignIssuerFilingError();
+        }
+        await writeSecFilingIndex(cik,symbol,row);
         await ingestOwnershipDocument({cik,symbol,...row},text);
         coverage.parsed++;
       } catch(error) {
-        if (error instanceof ForeignIssuerFilingError) { coverage.skipped=(coverage.skipped??0)+1; continue; }
+        if (error instanceof ForeignIssuerFilingError) {
+          // 清理历史上先写索引后跳过留下的未解析外资/被投公司申报行
+          if (existing && !existing.ownershipParsedAt) {
+            await prisma.secFiling.deleteMany({ where: { cik, accession: row.accession, ownershipParsedAt: null } });
+          }
+          coverage.skipped=(coverage.skipped??0)+1;
+          continue;
+        }
         coverage.failed++;
         console.warn(`[ownership] ${symbol} ${row.accession}: ${error instanceof Error ? error.message : "解析失败"}`);
       }

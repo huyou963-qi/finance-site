@@ -2,12 +2,55 @@ import type { InsiderTransactionRow } from "./insiderTransactions";
 import type { OwnershipCoverage, OwnershipHolding, OwnershipReviewFact, TradingPlan } from "./ownershipTypes";
 import { sharesAtDate, type SplitEvent } from "./priceAdjustment";
 
-export const securityKey = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+export const securityKey = (s: string) => {
+  let k = s
+    .toLowerCase()
+    .replace(/,?\s*(?:par\s+value|\$[\d.]+\s*par\s+value).*$/i, "")
+    .replace(/[.,;]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (k === "common") k = "common stock";
+  else if (/^class\s+[a-z0-9]+\s+common$/.test(k)) k = `${k} stock`;
+  return k;
+};
 const ownerKey = (s: string) => s.replace(/^0+/, "") || "0";
 const same = (a: number, b: number) => Math.abs(a-b) <= Math.max(0.01, Math.abs(a)*1e-7);
 const nameKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g," ").split(/\s+/).filter(w=>w.length>1).sort().join(" ");
-/** Only explicit, single-account statements qualify. Advisers/parents listed in a footnote are not accounts. */
-export function disclosedAccount(ownership: string | null, owners: {cik:string;name:string}[], footnotes: string[]): string | null {
+
+function normalizeIndirectNature(nature: string | null | undefined): string | null {
+  if (!nature) return null;
+  let cleaned = nature
+    .trim()
+    .replace(/^\s*(?:held\s+)?(?:indirectly\s+)?(?:by|through|via|as|in)\s+/i, "")
+    .replace(/\(\s*\d+\s*\)/g, " ")
+    .replace(/[.,;]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  if (!cleaned || cleaned.length > 120) return null;
+  // 排除仅指向脚注、泛称间接/其他或无具体主体的占位词
+  if (/^(?:see\s+footnote|footnote|fn|note|indirect|other|various|certain|reporting\s+person|n\/a|none|unspecified)\b/i.test(cleaned)) {
+    return null;
+  }
+  if (/\bsee\s+footnote\b|\bfootnote\s*\d+\b/i.test(cleaned)) return null;
+  cleaned = cleaned.replace(/^the\s+/, "").trim();
+  return cleaned || null;
+}
+
+/**
+ * Only explicit, single-account statements qualify.
+ * - Direct single-owner: `direct:<ownerCik>`
+ * - Footnote explicit direct-holding entity: `entity:<entityName>`
+ * - Single-owner indirect with concrete `<natureOfOwnership>` (scoped by ownerCik so generic
+ *   labels like "by spouse" or "by family trust" never collide across reporting persons):
+ *   `indirect:<ownerCik>:<normalizedNature>`
+ */
+export function disclosedAccount(
+  ownership: string | null,
+  owners: { cik: string; name: string }[],
+  footnotes: string[],
+  nature?: string | null,
+): string | null {
   if (ownership==="D" && owners.length===1) return `direct:${ownerKey(owners[0].cik)}`;
   const named = [...new Set(footnotes.flatMap(f=>{
     const m=/^(?:These|The reported|The) (?:securities|shares) are (?:held directly|directly held) by (?:the )?([\s\S]+)/i.exec(f.trim());
@@ -16,8 +59,14 @@ export function disclosedAccount(ownership: string | null, owners: {cik:string;n
     if (!entity || entity.length>200 || /[.;]\s+(?:These|The|This)\b/.test(entity)) return [];
     return [entity.toLowerCase().replace(/[.,]/g,"").replace(/\s+/g," ")];
   }))];
-  if (named.length!==1 || /reporting person|^a[n]? |^trust$/.test(named[0])) return null;
-  return `entity:${named[0]}`;
+  if (named.length===1 && !/reporting person|^a[n]? |^trust$/.test(named[0])) {
+    return `entity:${named[0]}`;
+  }
+  if (ownership==="I" && owners.length===1) {
+    const normalizedNature = normalizeIndirectNature(nature);
+    if (normalizedNature) return `indirect:${ownerKey(owners[0].cik)}:${normalizedNature}`;
+  }
+  return null;
 }
 export type EconomicTransaction = InsiderTransactionRow & {
   security: string; account: string | null; owner: string; economicId: string;
@@ -41,11 +90,11 @@ export function resolveEconomicTransactions(rows: InsiderTransactionRow[], revie
   const resolved: EconomicTransaction[] = visible.map(r => {
     const e = r.evidence;
     const owner = ownerKey(e?.owners[0]?.cik || r.filerCik);
-    const account = e ? disclosedAccount(e.ownership,e.owners,e.footnotes) : null;
+    const account = e ? disclosedAccount(e.ownership,e.owners,e.footnotes,e.nature) : null;
     const security = securityKey(e?.security ?? "");
     return { ...r, security, account, owner, economicId: r.id, adjustedShares: sharesAtDate(r.shares, r.transactionDate, asOf, splits),
       status: e && security && account && !e.derivative && !e.documentType.endsWith("/A") ? "included" : "pending",
-      reason: !e ? "旧解析缺少证券/账户证据" : e.derivative ? "衍生证券不计市场股数供给" : e.documentType.endsWith("/A") ? "更正申报待逐行裁定" : !account ? "受益账户待核实" : !security ? "证券类别缺失" : account.startsWith("entity:") ? "脚注明确的直接持有实体" : "单一直接持有账户",
+      reason: !e ? "旧解析缺少证券/账户证据" : e.derivative ? "衍生证券不计市场股数供给" : e.documentType.endsWith("/A") ? "更正申报待逐行裁定" : !account ? "受益账户待核实" : !security ? "证券类别缺失" : account.startsWith("entity:") ? "脚注明确的直接持有实体" : account.startsWith("indirect:") ? "单申报人明确间接持有性质" : "单一直接持有账户",
       planStatus: e?.plan === true ? "yes" : e?.plan === false || e?.formPlan===false ? "no" : "unknown" };
   });
   const byId = new Map(resolved.map(r => [r.id,r]));
@@ -126,7 +175,8 @@ export function resolveEconomicTransactions(rows: InsiderTransactionRow[], revie
   for (const group of fingerprints.values()) {
     if (new Set(group.map(r=>r.accession)).size < 2) continue;
     // Distinct direct, single-owner accounts are not evidence of a shared economic trade.
-    const distinctDirect = group.every(r => r.account && r.status==="included") && new Set(group.map(r=>r.account)).size === group.length;
+    // Indirect accounts with identical date/shares/price across filings stay quarantined to avoid double counting.
+    const distinctDirect = group.every(r => r.account?.startsWith("direct:") && r.status==="included") && new Set(group.map(r=>r.account)).size === group.length;
     if (distinctDirect) continue;
     for (const r of group) if (!decided.has(r.id)) { r.status = "pending"; r.reason = "跨申报同值且账户关系可能重叠"; }
   }
@@ -146,12 +196,17 @@ export function calculateOwnershipMonitor(input: OwnershipEngineInput) {
   const adjusted = (n: number,d: string) => sharesAtDate(n,d,asOf,splits);
   const cover = (start: string) => !!input.coverage?.complete && input.coverage.since <= start && input.coverage.through >= asOf && !input.truncated;
   const inWindow = (date: string,days: number) => date <= asOf && date >= new Date(Date.parse(asOf)-(days-1)*86400000).toISOString().slice(0,10);
+  const isOpenMarketPs = (t: EconomicTransaction) =>
+    (t.transactionCode === "P" && t.acquiredDisposedCode === "A") ||
+    (t.transactionCode === "S" && t.acquiredDisposedCode === "D");
   const securities = [...new Set(transactions.map(t=>t.security).filter(Boolean))].sort();
   const supply = securities.map(security => {
     const all = transactions.filter(t=>t.security === security && !t.evidence?.derivative);
     const start90 = new Date(Date.parse(asOf)-89*86400000).toISOString().slice(0,10);
     const start30 = new Date(Date.parse(asOf)-29*86400000).toISOString().slice(0,10);
-    const pending90 = all.filter(t => t.status === "pending" && inWindow(t.transactionDate,90));
+    const pendingPs90 = all.filter(t => isOpenMarketPs(t) && t.status === "pending" && inWindow(t.transactionDate,90));
+    const pendingPs30 = all.filter(t => isOpenMarketPs(t) && t.status === "pending" && inWindow(t.transactionDate,30));
+    const pendingOther90 = all.filter(t => !isOpenMarketPs(t) && t.status === "pending" && inWindow(t.transactionDate,90));
     const active = all.filter(t=>t.status === "included");
     const sum = (code: string,days: number) => active.filter(t=> t.transactionCode === code && t.acquiredDisposedCode === (code === "S" ? "D" : "A") && inWindow(t.transactionDate,days)).reduce((s,t)=>s+t.adjustedShares,0);
     const sells90 = sum("S",90), buys90 = sum("P",90), sells30 = sum("S",30);
@@ -159,13 +214,13 @@ export function calculateOwnershipMonitor(input: OwnershipEngineInput) {
       .sort((a,b)=>(b.payload as {date:string}).date.localeCompare((a.payload as {date:string}).date));
     const float = floats[0]; const fp = float?.payload;
     const floatShares = fp?.kind === "float" && Date.parse(asOf)-Date.parse(fp.date) <= 120*86400000 ? adjusted(fp.shares,fp.date) : null;
-    const missingSecurity = transactions.some(t=>!t.security && inWindow(t.transactionDate,90));
-    const complete90 = cover(start90) && !pending90.length && !missingSecurity;
-    const complete30 = cover(start30) && !all.some(t=>t.status === "pending" && inWindow(t.transactionDate,30)) && !missingSecurity;
+    const missingSecurity = transactions.some(t=>!t.security && !t.evidence?.derivative && isOpenMarketPs(t) && inWindow(t.transactionDate,90));
+    const complete90 = cover(start90) && !pendingPs90.length && !missingSecurity;
+    const complete30 = cover(start30) && !pendingPs30.length && !missingSecurity;
     // The listed symbol's ADV must not normalize a different share class.
     const tradedClasses = securities.filter(s=>transactions.some(t=>t.security===s && ["P","S"].includes(t.transactionCode)));
     const advUsable = tradedClasses.length === 1 && tradedClasses[0] === security;
-    return { security, sells90, buys90, netSells90: sells90-buys90, sells30, pending: pending90.length,
+    return { security, sells90, buys90, netSells90: sells90-buys90, sells30, pending: pendingPs90.length, pendingNonPs90: pendingOther90.length,
       complete90, complete30, floatShares, floatDate: fp?.kind === "float" ? fp.date : null, floatSource: float?.sourceUrl ?? null,
       supplyRatio90: complete90 && floatShares ? (sells90-buys90)/floatShares : null,
       sellingAdv30: complete30 && advUsable && input.market.adv20 ? sells30/input.market.adv20 : null,
@@ -181,7 +236,7 @@ export function calculateOwnershipMonitor(input: OwnershipEngineInput) {
     const first = active[0];
     const manual = facts.filter(f=>f.payload.kind==="baseline" && f.payload.account===account && securityKey(f.payload.security)===security && ownerKey(f.payload.ownerCik)===owner && f.payload.date <= asOf)
       .sort((a,b)=>(a.payload as {date:string}).date.localeCompare((b.payload as {date:string}).date))[0];
-    const holding = input.holdings.filter(h=>h.filedAt<=asOf && h.date<=asOf && account===disclosedAccount(h.ownership,h.owners,h.footnotes) && securityKey(h.security)===security)
+    const holding = input.holdings.filter(h=>h.filedAt<=asOf && h.date<=asOf && account===disclosedAccount(h.ownership,h.owners,h.footnotes,h.nature) && securityKey(h.security)===security)
       .sort((a,b)=>a.date.localeCompare(b.date))[0];
     const mp = manual?.payload;
     let baseline = mp?.kind==="baseline" ? adjusted(mp.shares,mp.date) : holding ? adjusted(holding.shares,holding.date) : null;

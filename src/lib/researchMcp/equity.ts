@@ -14,6 +14,7 @@ import { FACTOR_DEFS, FACTOR_MAP } from "@/lib/quant/factorRegistry";
 import { runScreenerQuery } from "@/lib/quant/screenerData";
 import { validateScreenerConfig, type ScreenerConfig } from "@/lib/quant/screener";
 import { loadOwnershipMonitor } from "@/lib/equity/ownershipMonitor";
+import type { OwnershipCoverage } from "@/lib/equity/ownershipTypes";
 
 const symbolInput = z.string().trim().max(24).refine(value => normalizeUsTicker(value) !== null, "美股代码无效");
 export const stockEvidence = z.object({ symbol: symbolInput }).strict();
@@ -202,16 +203,39 @@ function ownershipResultSummary(section: "transactions" | "plans", matchedCount:
   return { coverageStatus, matchedCount, returnedCount, message: `${coverageLabel}，${result}${caveat}。` };
 }
 
+export function resolveDefaultOwnershipWindow(
+  input: { asOf?: string; from?: string },
+  today: string,
+  coverage: OwnershipCoverage | null | undefined,
+): { asOf: string; from: string } {
+  let asOf = input.asOf ?? today;
+  // 每日同步在 UTC 前一日晚间完成（北京时间次日 03:20）；未显式指定 asOf 且覆盖仅落后 ≤2 天时，
+  // 对齐到最新已完成同步日 coverage.through，避免每天有 19 小时全站误报 coverageStatus="incomplete"。
+  if (!input.asOf && coverage?.complete && coverage.through && coverage.through < today) {
+    const lagDays = (Date.parse(today) - Date.parse(coverage.through)) / 86_400_000;
+    if (lagDays > 0 && lagDays <= 2 && (!input.from || input.from <= coverage.through)) {
+      asOf = coverage.through;
+    }
+  }
+  const from = input.from ?? new Date(Date.parse(asOf) - 89 * 86_400_000).toISOString().slice(0, 10);
+  return { asOf, from };
+}
+
 export function prepareOwnershipMonitor(input: z.output<typeof ownershipMonitorInput>) {
   const today = new Date().toISOString().slice(0, 10);
-  const asOf = input.asOf ?? today;
-  const from = input.from ?? new Date(Date.parse(asOf) - 89 * 86_400_000).toISOString().slice(0, 10);
-  const days = (Date.parse(asOf) - Date.parse(from)) / 86_400_000;
-  if (asOf > today || from < "1990-01-01" || days < 0 || days > 2 * 366) {
+  const requestedAsOf = input.asOf ?? today;
+  const requestedFrom = input.from ?? new Date(Date.parse(requestedAsOf) - 89 * 86_400_000).toISOString().slice(0, 10);
+  const days = (Date.parse(requestedAsOf) - Date.parse(requestedFrom)) / 86_400_000;
+  if (requestedAsOf > today || requestedFrom < "1990-01-01" || days < 0 || days > 2 * 366) {
     throw new MarketError("INVALID_INPUT", "请提供有效的历史查询区间，最多回看 2 年");
   }
   return { cost: 8 + Math.ceil(days / 90), run: async () => {
     const stock = await security(input.symbol);
+    const metaRow = !input.asOf
+      ? await prisma.equitySecurity.findUnique({ where: { symbol: stock.symbol }, select: { metadata: true } })
+      : null;
+    const storedCoverage = (metaRow?.metadata as { ownershipCoverage?: OwnershipCoverage } | null)?.ownershipCoverage;
+    const { asOf, from } = resolveDefaultOwnershipWindow(input, today, storedCoverage);
     const [monitor, form4Coverage] = await Promise.all([
       loadOwnershipMonitor(stock.symbol, asOf, from),
       stockInsiderFilingCoverage(stock.symbol, stock.cik, from, asOf),
@@ -242,7 +266,8 @@ export function prepareOwnershipMonitor(input: z.output<typeof ownershipMonitorI
       },
       supply: monitor.supply.slice(0, 20).map(row => ({
         security: row.security, sells90: row.sells90, buys90: row.buys90, netSells90: row.netSells90,
-        complete90: row.complete90, pending90: row.pending, floatShares: row.floatShares, floatDate: row.floatDate,
+        complete90: row.complete90, pending90: row.pending, pendingNonPs90: row.pendingNonPs90,
+        floatShares: row.floatShares, floatDate: row.floatDate,
         netSellingToFloat90: row.supplyRatio90, sellingToAdv30: row.sellingAdv30, coverageNote: row.reason,
       })),
       supplyTruncated: monitor.supply.length > 20,
