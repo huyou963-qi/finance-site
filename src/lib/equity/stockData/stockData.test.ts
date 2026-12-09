@@ -221,6 +221,46 @@ test("currentRatio and interestCoverage read statement lines", () => {
   assert.equal(row.cells.ic!.v, 5); // TTM OI 100 / TTM |IE| 20
 });
 
+test("FY/TTM grossMargin derives from revenue - costOfRevenue and interestCoverage falls back to EBIT without conflating opMargin", () => {
+  const homebuilderQuarters = QUARTERS.map((q) => ({
+    ...q,
+    grossMargin: null,
+    opMargin: null,
+    lines: {
+      costOfRevenue: (q.revenue ?? 0) * 0.75,
+      pretaxIncome: 20,
+      interestExpense: 5,
+    },
+  }));
+  const row = resolveRow(
+    { symbol: "BLDR", isFund: false, security: SECURITY, quarters: homebuilderQuarters },
+    [
+      col("gmQ", "fs.grossMargin", { period: { kind: "latestQ" }, basis: "single" }),
+      col("gmTtm", "fs.grossMargin", { period: { kind: "latestQ" }, basis: "ttm" }),
+      col("gmFy", "fs.grossMargin", { period: { kind: "latestFY" } }),
+      col("opmQ", "fs.opMargin", { period: { kind: "latestQ" }, basis: "single" }),
+      col("ic", "ratio.interestCoverage", { period: { kind: "latestQ" } }),
+    ],
+  );
+  assert.ok(Math.abs((row.cells.gmQ!.v as number) - 0.25) < 1e-12);
+  assert.ok(Math.abs((row.cells.gmTtm!.v as number) - 0.25) < 1e-12);
+  assert.ok(Math.abs((row.cells.gmFy!.v as number) - 0.25) < 1e-12);
+  // 方案 A：无 operatingIncome 披露时 opMargin 保持 na，但 interestCoverage 按 EBIT=(pretax+|IE|)/|IE|=(20+5)/5=5 计算
+  assert.equal(row.cells.opmQ!.s, "na");
+  assert.equal(row.cells.ic!.v, 5);
+
+  // 若利息全额资本化（利润表无 interestExpense），interestCoverage 严格保持 na
+  const capitalizedInterestQuarters = homebuilderQuarters.map((q) => ({
+    ...q,
+    lines: { costOfRevenue: q.lines.costOfRevenue, pretaxIncome: 20 },
+  }));
+  const capRow = resolveRow(
+    { symbol: "DHI", isFund: false, security: SECURITY, quarters: capitalizedInterestQuarters },
+    [col("ic", "ratio.interestCoverage", { period: { kind: "latestQ" } })],
+  );
+  assert.equal(capRow.cells.ic!.s, "na");
+});
+
 test("uncovered stocks and funds get explicit statuses instead of blanks", () => {
   const cols = [col("rev", "fs.revenue"), col("name", "sec.name"), col("profile", "sec.statementProfile")];
   const uncovered = resolveRow({ symbol: "NEW", isFund: false, security: { ...SECURITY, name: "New Co" }, quarters: [] }, cols);

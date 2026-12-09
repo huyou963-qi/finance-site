@@ -199,9 +199,16 @@ function ratioAt(p: Prepared, field: RatioField, i: number): number | null {
     let oi = 0;
     let ie = 0;
     for (let k = i - 3; k <= i; k++) {
-      const o = finite(p.quarters[k]!.lines?.operatingIncome);
-      const e = finite(p.quarters[k]!.lines?.interestExpense);
-      if (o == null || e == null) return null;
+      const row = p.quarters[k]!;
+      const e = finite(row.lines?.interestExpense);
+      if (e == null) return null;
+      const directOi =
+        finite(row.lines?.operatingIncome) ??
+        (row.revenue != null && row.opMargin != null ? finite(row.revenue * row.opMargin) : null);
+      const pretax = finite(row.lines?.pretaxIncome);
+      // 严谨 EBIT 兜底（与 overviewDimensions.ts 同口径）：未列合并营业利润小计时用 税前利润 + |利息费用|
+      const o = directOi ?? (pretax != null ? pretax + Math.abs(e) : null);
+      if (o == null) return null;
       oi += o;
       ie += Math.abs(e);
     }

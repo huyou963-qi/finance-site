@@ -170,9 +170,20 @@ function sumOrNull(
 export function aggregateQuarterGroup(g: readonly QuarterWithMargins[]): FiscalYearRow {
   const last = g[3]!;
   const revenue = sumOrNull(g, (r) => r.revenue);
-  const grossAmt = sumOrNull(g, (r) =>
-    r.grossMargin != null && r.revenue != null ? r.grossMargin * r.revenue : null,
-  );
+  const grossAmt = sumOrNull(g, (r) => {
+    if (r.grossMargin != null && r.revenue != null) return r.grossMargin * r.revenue;
+    if (r.lines?.grossProfit != null && Number.isFinite(r.lines.grossProfit)) return r.lines.grossProfit;
+    if (
+      r.revenue != null &&
+      r.revenue > 0 &&
+      r.lines?.costOfRevenue != null &&
+      Number.isFinite(r.lines.costOfRevenue) &&
+      r.lines.costOfRevenue >= 0
+    ) {
+      return r.revenue - r.lines.costOfRevenue;
+    }
+    return null;
+  });
   const opAmt = sumOrNull(g, (r) =>
     r.opMargin != null && r.revenue != null ? r.opMargin * r.revenue : null,
   );

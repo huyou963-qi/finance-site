@@ -21,7 +21,13 @@ export const STATEMENT_LINE_TAGS: Record<string, readonly string[]> = {
   investmentGains: ["RealizedInvestmentGainsLosses", "GainLossOnInvestments"],
   rentalRevenue: ["OperatingLeaseLeaseIncome", "OperatingLeasesIncomeStatementLeaseRevenue"],
   // 利润表 · 成本费用
-  costOfRevenue: ["CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold"],
+  costOfRevenue: [
+    "CostOfRevenue",
+    "CostOfGoodsAndServicesSold",
+    "CostOfGoodsSold",
+    "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization",
+    "CostOfRealEstateRevenue",
+  ],
   grossProfit: ["GrossProfit"],
   researchAndDevelopment: ["ResearchAndDevelopmentExpense", "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost"],
   sellingGeneralAdmin: ["SellingGeneralAndAdministrativeExpense"],
@@ -51,6 +57,7 @@ export const STATEMENT_LINE_TAGS: Record<string, readonly string[]> = {
   pretaxIncome: [
     "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
     "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
+    "IncomeLossFromContinuingOperationsBeforeIncomeTaxes",
   ],
   incomeTax: ["IncomeTaxExpenseBenefit"],
   discontinuedOperations: ["IncomeLossFromDiscontinuedOperationsNetOfTax", "IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity"],
@@ -83,7 +90,13 @@ export const STATEMENT_LINE_TAGS: Record<string, readonly string[]> = {
   mortgageLoans: ["MortgageLoansOnRealEstateCommercialAndConsumerNet"],
   loansNet: ["LoansAndLeasesReceivableNetReportedAmount", "FinancingReceivableExcludingAccruedInterestAfterAllowanceForCreditLoss", "LoansAndLeasesReceivableNetOfDeferredIncome"],
   loanLossAllowance: ["FinancingReceivableAllowanceForCreditLossExcludingAccruedInterest", "LoansAndLeasesReceivableAllowance", "FinancingReceivableAllowanceForCreditLosses"],
-  inventory: ["InventoryNet"],
+  inventory: [
+    "InventoryNet",
+    "InventoryOperativeBuilders",
+    "InventoryRealEstate",
+    "RealEstateInventory",
+    "InventoryRealEstateHeldForSale",
+  ],
   otherCurrentAssets: ["OtherAssetsCurrent", "PrepaidExpenseAndOtherAssetsCurrent"],
   currentAssets: ["AssetsCurrent"],
   investments: ["Investments"],

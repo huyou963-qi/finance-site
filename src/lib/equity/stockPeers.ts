@@ -5,6 +5,7 @@ import type { StockContext } from "@/lib/equity/stockDetail";
 import { computeTtm } from "@/lib/equity/ttm";
 import type { QuarterSnapshotRow } from "@/lib/equity/equityFundamentalsStore";
 import { readStatementLines } from "@/lib/equity/statementTemplate";
+import { resolveQuarterlyGrossMargin } from "@/lib/equity/stockData/resolve";
 import {
   formatSharesAnomalySummary,
   readSharesAnomaly,
@@ -142,7 +143,7 @@ export async function loadStockPeers(
       name: sec?.name ?? sym,
       marketCap: mcap,
       revenueYoY: latest?.revenueYoY ?? null,
-      grossMargin: latest?.grossMargin ?? null,
+      grossMargin: latest ? (resolveQuarterlyGrossMargin(latest)?.value ?? null) : null,
       netMargin:
         latest?.netIncome != null && latest?.revenue != null && latest.revenue !== 0
           ? latest.netIncome / latest.revenue

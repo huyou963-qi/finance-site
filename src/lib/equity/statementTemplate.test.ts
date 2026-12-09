@@ -106,3 +106,23 @@ test("bank income statement reads interest first and net revenue after; balance 
   const groups = orderStatementLines(STATEMENT_LINES, "insurer").map(l => `${l.statement}/${l.group}`);
   assert.equal(new Set(groups).size, groups.filter((g, i) => g !== groups[i - 1]).length);
 });
+
+test("homebuilder XBRL tags map real-estate inventory and cost of real-estate revenue cleanly", () => {
+  const facts = {
+    cik: 882184,
+    facts: {
+      "us-gaap": {
+        Revenues: { units: { USD: [dur("2026-07-01", "2026-09-30", 9_000_000_000)] } },
+        CostOfRealEstateRevenue: { units: { USD: [dur("2026-07-01", "2026-09-30", 7_200_000_000)] } },
+        InventoryOperativeBuilders: { units: { USD: [inst("2026-09-30", 24_500_000_000)] } },
+        IncomeLossFromContinuingOperationsBeforeIncomeTaxes: { units: { USD: [dur("2026-07-01", "2026-09-30", 1_050_000_000)] } },
+      },
+    },
+  };
+  const q = extractQuarterlyFundamentals(facts, { maxQuarters: 4 })[0]!;
+  assert.equal(q.lines?.inventory, 24_500_000_000);
+  assert.equal(q.lines?.costOfRevenue, 7_200_000_000);
+  assert.equal(q.lines?.pretaxIncome, 1_050_000_000);
+  // 方案 A 严谨口径：无 OperatingIncomeLoss 披露时 opMargin 保持 null，不拿税前利润充当营业利润
+  assert.equal(q.opMargin, null);
+});
