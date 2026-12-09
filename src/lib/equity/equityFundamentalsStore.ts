@@ -15,6 +15,7 @@ import type { QuarterFundamentalRow } from "@/lib/equity/ttm";
 import { Prisma } from "@prisma/client";
 import { readStatementLines, type StatementLines } from "./statementTemplate";
 import { planQuarterlyWrite, quarterlyWriteWindow } from "./quarterlyWritePlan";
+import { readSharesAnomaly, type SharesAnomaly } from "./sharesValidation";
 
 export async function upsertQuarterlyFundamentals(
   symbol: string,
@@ -91,6 +92,7 @@ async function writeQuarterRows(
       asOf: fiscalDate,
       // undefined = 调用方没有科目明细，不动库内 lines；空对象写 NULL。
       ...(r.lines === undefined ? {} : { lines: Object.keys(r.lines).length ? r.lines : Prisma.DbNull }),
+      ...(r.sharesAnomaly === undefined ? {} : { sharesAnomaly: r.sharesAnomaly ? r.sharesAnomaly : Prisma.DbNull }),
     };
     await client.equityFundamentalSnapshot.upsert({
       where: { symbol_period: { symbol, period: r.period } },
@@ -108,8 +110,16 @@ export async function ingestQuarterlyFundamentalsForSymbol(
   cik: string,
   opts: { maxQuarters?: number } = {},
 ): Promise<number> {
-  const facts = await fetchSecCompanyFacts(cik);
-  const rows = extractQuarterlyFundamentals(facts, { maxQuarters: opts.maxQuarters ?? 24 });
+  const [facts, splitRows] = await Promise.all([
+    fetchSecCompanyFacts(cik),
+    prisma.equitySplit.findMany({
+      where: { symbol },
+      orderBy: { exDate: "asc" },
+      select: { exDate: true, ratio: true },
+    }),
+  ]);
+  const splits = splitRows.map((s) => ({ exDate: s.exDate.toISOString().slice(0, 10), ratio: s.ratio }));
+  const rows = extractQuarterlyFundamentals(facts, { maxQuarters: opts.maxQuarters ?? 24, splits });
   if (!rows.length) return 0;
   return upsertQuarterlyFundamentals(symbol, rows);
 }
@@ -124,6 +134,8 @@ export type QuarterSnapshotRow = QuarterFundamentalRow & {
   firstReportedAt: string | null;
   /** 三张报表其余标准化科目（同业等手工构造的行可省略） */
   lines?: StatementLines;
+  /** 入库股本校验异常标记 */
+  sharesAnomaly?: SharesAnomaly | null;
 };
 
 function toRow(r: {
@@ -150,6 +162,7 @@ function toRow(r: {
   dividendsPaid: number | null;
   buybackPaid: number | null;
   lines?: unknown;
+  sharesAnomaly?: unknown;
 }): QuarterSnapshotRow {
   return {
     period: r.period,
@@ -176,6 +189,7 @@ function toRow(r: {
     cash: r.cash,
     sharesOutstanding: r.sharesOutstanding,
     lines: readStatementLines(r.lines),
+    sharesAnomaly: readSharesAnomaly(r.sharesAnomaly),
   };
 }
 

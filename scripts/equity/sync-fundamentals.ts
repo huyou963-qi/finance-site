@@ -31,6 +31,7 @@ import { planQuarterlyWrite, quarterlyWriteWindow } from "../../src/lib/equity/q
 import { supplementSecCashCapex } from "../../src/lib/equity/secCashFlowSupplement";
 import { CASH_CAPEX_COMPONENTS } from "../../src/lib/equity/issuerCashCapex";
 import { openSecBulkArchive, type SecBulkArchive } from "../../src/lib/equity/secBulkArchive";
+import { formatSharesAnomalySummary } from "../../src/lib/equity/sharesValidation";
 
 function argValue(name: string): string | undefined {
   const eq = process.argv.find((a) => a.startsWith(`${name}=`));
@@ -161,6 +162,7 @@ async function main() {
   let fail = 0;
   let skipped = 0;
   const failed: string[] = [];
+  const sharesAnomalies: { symbol: string; period: string; summary: string }[] = [];
   const t0 = Date.now();
   const total = withCik.length;
   let seen = 0;
@@ -182,8 +184,21 @@ async function main() {
       }
 
       if (periodType === "Q") {
-        const incoming = extractQuarterlyFundamentals(facts, { maxQuarters: quarters })
+        const splitRows = await prisma.equitySplit.findMany({
+          where: { symbol },
+          orderBy: { exDate: "asc" },
+          select: { exDate: true, ratio: true },
+        });
+        const splits = splitRows.map((s) => ({ exDate: s.exDate.toISOString().slice(0, 10), ratio: s.ratio }));
+        const incoming = extractQuarterlyFundamentals(facts, { maxQuarters: quarters, splits })
           .filter(r => (!fromPeriod || r.period >= fromPeriod) && (!throughPeriod || r.period <= throughPeriod));
+        for (const r of incoming) {
+          if (r.sharesAnomaly) {
+            const summary = formatSharesAnomalySummary(r.sharesAnomaly);
+            sharesAnomalies.push({ symbol, period: r.period, summary });
+            console.warn(`shares-anomaly ${symbol} ${r.period}: ${summary}`);
+          }
+        }
         if (!incoming.length && fillMissing) {
           skipped += 1;
           console.log(`unavailable in requested range: ${symbol}`);
@@ -322,6 +337,8 @@ async function main() {
         skipped,
         elapsedMin: Number(((Date.now() - t0) / 60000).toFixed(1)),
         failedSymbols: failed,
+        sharesAnomalyCount: sharesAnomalies.length,
+        sharesAnomalies: sharesAnomalies.slice(0, 50),
       },
       null,
       2,

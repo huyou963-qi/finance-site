@@ -5,6 +5,11 @@ import { reportedDurationDifference, reportedDurationSum } from "./secReportedFl
 import { statementSupplementFlows, STATEMENT_CAPEX_ROLES, TOTAL_OPERATING_REVENUE_CIKS } from "./secStatementSupplement";
 import { STATEMENT_LINE_TAGS } from "./statementLineTags";
 import { statementLineKind, type StatementLines } from "./statementTemplate";
+import {
+  checkSharesAgainstReferences,
+  type SharesAnomaly,
+  type SharesSource,
+} from "./sharesValidation";
 /**
  * SEC EDGAR XBRL companyfacts → 三大报表标准化字段（免密钥）。
  * https://data.sec.gov/api/xbrl/companyfacts/CIK##########.json
@@ -228,6 +233,8 @@ export type SecQuarterlyFundamentals = {
   firstReportedAt: string | null;
   /** 三张报表其余标准化科目（statementTemplate 中非 headline 的科目），无数据的科目不出现 */
   lines?: StatementLines;
+  /** 入库阶段股本校验拦截记录（命中时 sharesOutstanding 置空，下游估值显式报异常） */
+  sharesAnomaly?: SharesAnomaly | null;
 };
 
 /** 各标准化字段的候选 US-GAAP tag（按优先级回退，跨公司报表栏目标准化的核心映射表） */
@@ -281,8 +288,11 @@ const INSTANT_CONCEPTS = {
     "CashAndCashEquivalentsAtCarryingValue",
     "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
   ],
-  sharesOutstanding: ["CommonStockSharesOutstanding", "CommonStockSharesIssued"],
+  sharesOutstanding: ["CommonStockSharesOutstanding"],
 } as const;
+
+const SHARES_ISSUED_CONCEPTS = ["CommonStockSharesIssued"] as const;
+const TREASURY_SHARES_CONCEPTS = ["TreasuryStockCommonShares", "TreasuryStockShares"] as const;
 
 const DAY_MS = 86_400_000;
 
@@ -799,29 +809,63 @@ const DRIFT_BAND_LOG = Math.log(1.33);
  */
 const JUNK_RATIO = 20;
 
-/**
- * 股本类序列的拆股口径归一（后向游走）。
- * 问题：XBRL 历史点是否按最新拆股口径重述，取决于「该期末最后一次被哪份财报披露」，
- * 因此拆股后（如 DECK 2024-09 的 6:1）序列会混杂拆前/拆后口径、甚至交替跳变。
- * 做法：从最新值往回走，相邻比值落在 [0.75,1.33] 视为自然漂移；否则尝试乘/除一个
- * 拆股倍数把它拉回参考带。
- *
- * 返回每行「换算到最新口径」的乘数；**null = 该点判为脏值，调用方应丢弃**。
- */
-export function scaleFactorsBackward(values: (number | null)[]): (number | null)[] {
+export type KnownSplitEvent = { exDate: string; ratio: number };
+
+function buildSplitCandidatesByQuarter(
+  fiscalDates: readonly string[],
+  splits: readonly KnownSplitEvent[],
+): number[][] {
+  const valid = splits
+    .filter(
+      (s) =>
+        typeof s.exDate === "string" &&
+        Number.isFinite(s.ratio) &&
+        s.ratio > 0 &&
+        Math.abs(s.ratio - 1) > 1e-6,
+    )
+    .sort((a, b) => a.exDate.localeCompare(b.exDate));
+  return fiscalDates.map((d) => {
+    const allowed = new Set<number>([1]);
+    const after = valid.filter((s) => s.exDate > d);
+    let products = [1];
+    for (const s of after) {
+      const next: number[] = [];
+      for (const p of products) {
+        next.push(p, p * s.ratio);
+      }
+      products = next;
+    }
+    for (const p of products) {
+      if (p > 0 && Number.isFinite(p)) {
+        allowed.add(p);
+        allowed.add(1 / p);
+      }
+    }
+    return [...allowed];
+  });
+}
+
+function scaleFactorsBackwardDetailed(
+  values: (number | null)[],
+  candidatesByIndex?: readonly (readonly number[])[],
+): { factors: (number | null)[]; refs: (number | null)[] } {
   const factors: (number | null)[] = new Array(values.length).fill(1);
+  const refs: (number | null)[] = new Array(values.length).fill(null);
   let ref: number | null = null;
   for (let i = values.length - 1; i >= 0; i--) {
     const v = values[i];
     if (v == null || !Number.isFinite(v) || v <= 0) continue;
     if (ref == null) {
       ref = v;
+      refs[i] = ref;
       continue;
     }
+    refs[i] = ref;
+    const candidates = candidatesByIndex?.[i] ?? SPLIT_CANDIDATES;
     // 容差带内可能有多个因子命中（如 ×5 与 ×6 都落带内），取对数偏差最小者
     let best = 1;
     let bestDev = Infinity;
-    for (const f of SPLIT_CANDIDATES) {
+    for (const f of candidates) {
       const dev = Math.abs(Math.log((v * f) / ref));
       if (dev < bestDev) {
         bestDev = dev;
@@ -838,7 +882,23 @@ export function scaleFactorsBackward(values: (number | null)[]): (number | null)
       ref = v;
     }
   }
-  return factors;
+  return { factors, refs };
+}
+
+/**
+ * 股本类序列的拆股口径归一（后向游走）。
+ * 问题：XBRL 历史点是否按最新拆股口径重述，取决于「该期末最后一次被哪份财报披露」，
+ * 因此拆股后（如 DECK 2024-09 的 6:1）序列会混杂拆前/拆后口径、甚至交替跳变。
+ * 做法：从最新值往回走，相邻比值落在 [0.75,1.33] 视为自然漂移；否则尝试乘/除一个
+ * 拆股倍数把它拉回参考带。
+ *
+ * 返回每行「换算到最新口径」的乘数；**null = 该点判为脏值，调用方应丢弃**。
+ */
+export function scaleFactorsBackward(
+  values: (number | null)[],
+  candidatesByIndex?: readonly (readonly number[])[],
+): (number | null)[] {
+  return scaleFactorsBackwardDetailed(values, candidatesByIndex).factors;
 }
 
 /** dei.EntityCommonStockSharesOutstanding：封面日期滞后于季末，取季末后 120 天内最近一点 */
@@ -867,7 +927,7 @@ function deiSharesNear(facts: unknown, endIso: string): InstantPoint | null {
  */
 export function extractQuarterlyFundamentals(
   facts: unknown,
-  opts: { maxQuarters?: number } = {},
+  opts: { maxQuarters?: number; splits?: readonly KnownSplitEvent[] } = {},
 ): SecQuarterlyFundamentals[] {
   const maxQuarters = opts.maxQuarters ?? 16;
   if (!facts || typeof facts !== "object") return [];
@@ -1044,6 +1104,23 @@ export function extractQuarterlyFundamentals(
   const ltDebtAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.longTermDebt, ["USD"]);
   const cashAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.cash, ["USD"]);
   const sharesAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.sharesOutstanding, ["shares"]);
+  const sharesIssuedAt = pickInstantSeries(gaap, SHARES_ISSUED_CONCEPTS, ["shares"]);
+  const treasurySharesAt = pickInstantSeries(gaap, TREASURY_SHARES_CONCEPTS, ["shares"]);
+  // Q4(10-K) 通常不单独报 90 天加权股数，只报全年加权股数；提取年报加权股数用于 Q4 入库交叉校验
+  const pickAnnualSharesByEnd = (tags: readonly string[]): Map<string, number> => {
+    const map = new Map<string, { val: number; filed: string }>();
+    for (const tag of tags) {
+      for (const p of dedupeDurationPoints(pickUnitPoints(gaap[tag], ["shares"]))) {
+        if (p.days < 330 || p.days > 385 || !Number.isFinite(p.val) || p.val <= 0) continue;
+        const prev = map.get(p.end);
+        if (!prev || p.filed >= prev.filed) map.set(p.end, { val: p.val, filed: p.filed });
+      }
+      if (map.size) break;
+    }
+    return new Map([...map].map(([k, v]) => [k, v.val]));
+  };
+  const annualDilutedAt = pickAnnualSharesByEnd(STATEMENT_LINE_TAGS.sharesDiluted ?? []);
+  const annualBasicAt = pickAnnualSharesByEnd(STATEMENT_LINE_TAGS.sharesBasic ?? []);
 
   const flowAt = (series: FlowQuarter[], end: string): FlowQuarter | null =>
     series.find((q) => q.end === end) ?? null;
@@ -1067,6 +1144,7 @@ export function extractQuarterlyFundamentals(
   const tail = [...quarterAnchors.values()].sort((a, b) => a.end.localeCompare(b.end)).slice(-(maxQuarters + 4));
   const out: SecQuarterlyFundamentals[] = [];
   const epsDerived: boolean[] = [];
+  const sharesSources: (SharesSource | null)[] = [];
   const lineSeries = statementLineSeries(gaap);
   for (const q of tail) {
     const idx = revenueQ.findIndex((r) => r.end === q.end);
@@ -1080,14 +1158,55 @@ export function extractQuarterlyFundamentals(
     const buybackHit = flowAt(buybackQ, q.end);
     const epsIdx = epsQ.findIndex((r) => r.end === q.end);
     const epsHit = epsIdx >= 0 ? epsQ[epsIdx]! : null;
-    epsDerived.push(epsHit?.derived ?? false);
+    const isDerivedEps = epsHit?.derived ?? false;
+    epsDerived.push(isDerivedEps);
 
     const assetsPt = assetsAt.get(q.end) ?? null;
     const equityPt = equityAt.get(q.end) ?? null;
     const liabPt = liabAt.get(q.end) ?? null;
     const ltDebtPt = ltDebtAt.get(q.end) ?? null;
     const cashPt = cashAt.get(q.end) ?? null;
-    const sharesPt = sharesAt.get(q.end) ?? deiSharesNear(facts, q.end);
+    // 期末流通股优先级：① GAAP 流通股 → ② 封面 DEI 流通股 → ③ Issued − Treasury（禁止裸用 Issued）
+    let sharesPt: InstantPoint | null = null;
+    let sharesSource: SharesSource | null = null;
+    const gaapShares = sharesAt.get(q.end) ?? null;
+    if (gaapShares && gaapShares.val > 0) {
+      sharesPt = gaapShares;
+      sharesSource = "gaap_outstanding";
+    } else {
+      const deiShares = deiSharesNear(facts, q.end);
+      if (deiShares && deiShares.val > 0) {
+        sharesPt = deiShares;
+        sharesSource = "dei_outstanding";
+      } else {
+        const issued = sharesIssuedAt.get(q.end) ?? null;
+        const treasury = treasurySharesAt.get(q.end) ?? null;
+        if (issued && treasury && issued.val > 0 && treasury.val >= 0 && issued.val - treasury.val > 0) {
+          sharesPt = {
+            val: issued.val - treasury.val,
+            firstFiled: maxFiled(issued.firstFiled, treasury.firstFiled),
+          };
+          sharesSource = "issued_minus_treasury";
+        }
+      }
+    }
+    const lines = quarterLines(lineSeries, q.end);
+    let sharesOutstanding: number | null = sharesPt?.val ?? null;
+    let sharesAnomaly: SharesAnomaly | null = null;
+    if (sharesOutstanding != null && sharesSource != null) {
+      const anomaly = checkSharesAgainstReferences(sharesOutstanding, sharesSource, {
+        sharesDiluted: lines.sharesDiluted ?? annualDilutedAt.get(q.end),
+        sharesBasic: lines.sharesBasic ?? annualBasicAt.get(q.end),
+        netIncome: niHit?.val ?? null,
+        eps: epsHit?.val ?? null,
+        epsDerived: isDerivedEps,
+      });
+      if (anomaly) {
+        sharesOutstanding = null;
+        sharesAnomaly = anomaly;
+      }
+    }
+    sharesSources.push(sharesSource);
 
     const totalAssets = assetsPt?.val ?? null;
     const equity = equityPt?.val ?? null;
@@ -1117,7 +1236,7 @@ export function extractQuarterlyFundamentals(
       equityPt?.firstFiled,
       ltDebtPt?.firstFiled,
       cashPt?.firstFiled,
-      sharesPt?.firstFiled,
+      sharesOutstanding != null ? sharesPt?.firstFiled : undefined,
     ]) {
       if (c && dateMs(c) <= capMs) firstReportedAt = maxFiled(firstReportedAt, c);
     }
@@ -1142,9 +1261,10 @@ export function extractQuarterlyFundamentals(
       equity,
       longTermDebt: ltDebtPt?.val ?? null,
       cash: cashPt?.val ?? null,
-      sharesOutstanding: sharesPt?.val ?? null,
+      sharesOutstanding,
       firstReportedAt: firstReportedAt || null,
-      lines: quarterLines(lineSeries, q.end),
+      lines,
+      sharesAnomaly,
     });
   }
 
@@ -1161,21 +1281,46 @@ export function extractQuarterlyFundamentals(
     r.fiscalQuarter = ((((3 + (i - nearest)) % 4) + 4) % 4) + 1;
   });
 
-  // ① 流通股本拆股归一（自身序列后向游走）；factor=null 是脏点，丢弃而非留错值
-  const shareFactors = scaleFactorsBackward(out.map((r) => r.sharesOutstanding));
+  // ① 流通股本拆股归一（若传入 mds.equity_split 则仅允许真实拆股倍数，避免误造拆股）；
+  // factor=null 是脏点，置空并记录 sharesAnomaly 而非静默丢弃。
+  const splitCandidates = opts.splits
+    ? buildSplitCandidatesByQuarter(
+        out.map((r) => r.fiscalDate),
+        opts.splits,
+      )
+    : undefined;
+  const { factors: shareFactors, refs: shareRefs } = scaleFactorsBackwardDetailed(
+    out.map((r) => r.sharesOutstanding),
+    splitCandidates,
+  );
   out.forEach((r, i) => {
     if (r.sharesOutstanding == null) return;
     const f = shareFactors[i];
-    if (f == null) r.sharesOutstanding = null;
-    else if (f !== 1) r.sharesOutstanding = r.sharesOutstanding * f;
+    if (f == null) {
+      const refVal = shareRefs[i];
+      if (refVal != null && refVal > 0) {
+        r.sharesAnomaly = {
+          code: "shares_scale_jump_without_split",
+          candidate: r.sharesOutstanding,
+          source: sharesSources[i] ?? "gaap_outstanding",
+          reference: refVal,
+          referenceSource: "neighborQuarter",
+          ratio: Number((r.sharesOutstanding / refVal).toFixed(4)),
+        };
+      }
+      r.sharesOutstanding = null;
+    } else if (f !== 1) {
+      r.sharesOutstanding = r.sharesOutstanding * f;
+    }
   });
 
   // ② 差分推导的 EPS 可能被「FY 与 YTD9 相对拆股的重述进度不同」污染（如 NVDA FY2023 Q4，
-  // 相减产生任意垃圾值，且会毒化 ③ 的归一链）。先用 净利/归一后股本 交叉校验：
-  // 偏差 >40%（稀释差异远小于此）则以后者替换——顺带把旧口径的推导值直接换算到最新口径。
+  // 相减产生任意垃圾值，且会毒化 ③ 的归一链）。仅在 sharesOutstanding 已通过入库校验、
+  // 无异常标记时才允许用 净利/归一后股本 交叉校验替换。
   out.forEach((r, i) => {
     if (!epsDerived[i] || r.eps == null) return;
-    if (r.netIncome == null || r.sharesOutstanding == null || r.sharesOutstanding <= 0) return;
+    if (r.sharesAnomaly || r.sharesOutstanding == null || r.sharesOutstanding <= 0) return;
+    if (r.netIncome == null) return;
     const expected = r.netIncome / r.sharesOutstanding;
     if (Math.abs(expected) < 1e-4) return;
     if (Math.abs(r.eps - expected) / Math.abs(expected) > 0.4) {
@@ -1189,7 +1334,7 @@ export function extractQuarterlyFundamentals(
       ? Math.abs(r.netIncome / r.eps)
       : null,
   );
-  const epsFactors = scaleFactorsBackward(impliedShares);
+  const epsFactors = scaleFactorsBackward(impliedShares, splitCandidates);
   out.forEach((r, i) => {
     if (!r.lines) return;
     const f = epsFactors[i];
@@ -1206,6 +1351,31 @@ export function extractQuarterlyFundamentals(
     const f = epsFactors[i];
     if (f == null) r.eps = null; // 隐含股本判脏 → EPS 刻度不可信，丢弃
     else if (f !== 1) r.eps = r.eps / f;
+  });
+
+  // ③.5 归一后终检：防止 shareFactors 与 epsFactors 落在不同拆股刻度上导致偏差
+  out.forEach((r, i) => {
+    if (r.sharesOutstanding == null || r.sharesAnomaly) return;
+    const f = epsFactors[i];
+    const annDil = annualDilutedAt.get(r.fiscalDate);
+    const annBas = annualBasicAt.get(r.fiscalDate);
+    const scaledAnnDil = annDil != null && f != null ? annDil * f : undefined;
+    const scaledAnnBas = annBas != null && f != null ? annBas * f : undefined;
+    const postAnomaly = checkSharesAgainstReferences(
+      r.sharesOutstanding,
+      sharesSources[i] ?? "gaap_outstanding",
+      {
+        sharesDiluted: r.lines?.sharesDiluted ?? scaledAnnDil,
+        sharesBasic: r.lines?.sharesBasic ?? scaledAnnBas,
+        netIncome: r.netIncome,
+        eps: r.eps,
+        epsDerived: epsDerived[i],
+      },
+    );
+    if (postAnomaly) {
+      r.sharesAnomaly = postAnomaly;
+      r.sharesOutstanding = null;
+    }
   });
 
   // ④ 归一后按统一口径重算 epsYoY（上年同一日历季度标签）

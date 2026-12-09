@@ -20,6 +20,13 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { SP500_INDEX_CODE } from "@/lib/equity/equitySecurities";
 import type { QuarterFundamentalRow } from "@/lib/equity/ttm";
+import { readStatementLines, type StatementLines } from "@/lib/equity/statementTemplate";
+import {
+  readSharesAnomaly,
+  resolveValuationShares,
+  type SharesAnomaly,
+  type ValuationSharesBasis,
+} from "@/lib/equity/sharesValidation";
 
 /** 季度行：computeTtm 兼容字段 + 因子计算所需扩展列 */
 export type PitQuarterRow = QuarterFundamentalRow & {
@@ -28,6 +35,8 @@ export type PitQuarterRow = QuarterFundamentalRow & {
   revenueYoY: number | null;
   epsYoY: number | null;
   firstReportedAt: string;
+  lines?: StatementLines;
+  sharesAnomaly?: SharesAnomaly | null;
 };
 
 export type PitEquityRow = {
@@ -40,8 +49,12 @@ export type PitEquityRow = {
   close: number | null;
   /** close 实际所在日（YYYY-MM-DD） */
   closeDate: string | null;
-  /** 现刻度股本（最新可见季有股本的行；库内已归一到最新拆股刻度） */
+  /** 现刻度股本（最新可见季通过校验的股本；库内已归一到最新拆股刻度） */
   sharesCurrent: number | null;
+  /** 估值所用股本口径：outstanding（期末流通股）/ diluted（多类股回退稀释股本）/ basic */
+  sharesBasis?: ValuationSharesBasis | null;
+  /** 若最新可见季股本被入库或实时校验拦截，则显式透出异常、禁止回退 */
+  sharesAnomaly?: SharesAnomaly | null;
   /** PIT 市值 = close × sharesCurrent */
   marketCap: number | null;
 };
@@ -173,6 +186,8 @@ export async function buildPitRows(
         opMargin: true,
         revenueYoY: true,
         epsYoY: true,
+        lines: true,
+        sharesAnomaly: true,
       },
     }),
     opts.closes ?? loadClosesAsOf(symbols, t, db),
@@ -188,7 +203,7 @@ export async function buildPitRows(
   // 价格与股本同乘一个常数，市值不变，故不构成前视。
   const [anchors, splits] = await Promise.all([
     db.equityFundamentalSnapshot.findMany({
-      where: { symbol: { in: symbols }, periodType: "Q", sharesOutstanding: { not: null } },
+      where: { symbol: { in: symbols }, periodType: "Q" },
       orderBy: [{ symbol: "asc" }, { fiscalDate: "desc" }],
       distinct: ["symbol"],
       select: { symbol: true, fiscalDate: true, firstReportedAt: true },
@@ -235,6 +250,8 @@ export async function buildPitRows(
       revenueYoY: s.revenueYoY,
       epsYoY: s.epsYoY,
       firstReportedAt: iso(s.firstReportedAt!),
+      lines: readStatementLines(s.lines),
+      sharesAnomaly: readSharesAnomaly(s.sharesAnomaly),
     };
     const list = quartersBySymbol.get(s.symbol) ?? [];
     list.push(row);
@@ -251,24 +268,35 @@ export async function buildPitRows(
       c != null && (tMs - Date.parse(`${c.date}T00:00:00Z`)) / DAY_MS <= staleDays;
     const close = fresh ? c!.close : null;
 
-    // 股本：从最新可见季往回找有 sharesOutstanding 的行（库内已是现刻度，直取）。
-    // **必须限定回溯窗口**：无限回溯会把多年前的陈旧/错类股本当成现值——
-    // 实测 BRK-B 只有 2011 前有股本且取的是 A 类（94 万股，B 类是它的 1500 倍）、
-    // SPG 只有 2011/2012 的 8000（脏值），无窗口时 2015 截面的 PIT 市值分别小 160 倍与
-    // 100 万倍，earningsYield 冲到 158 / 1360，直接污染价值策略选股。宁可市值缺失。
+    // 股本：从最新可见季往回找有效股本（最多回溯 4 季 / 500 天）。
+    // 严格规则：
+    // - 若某季命中 sharesAnomaly（入库拦截或存量脏行实时拦截），立刻中止并透出异常，
+    //   严禁回退到稀释股本或更早季度掩盖脏数据；
+    // - 若无异常且 sharesOutstanding 天然为空（多类股/Up-C），回退到同季合并 sharesDiluted → sharesBasic。
     let sharesCurrent: number | null = null;
+    let sharesBasis: ValuationSharesBasis | null = null;
+    let sharesAnomaly: SharesAnomaly | null = null;
+    const splitFactor = lateSplitFactor.get(symbol) ?? 1;
     for (let i = quarters.length - 1; i >= 0 && quarters.length - i <= SHARES_LOOKBACK_QUARTERS; i--) {
       const q = quarters[i]!;
       const ageDays = (tMs - Date.parse(`${q.fiscalDate}T00:00:00Z`)) / DAY_MS;
       if (ageDays > SHARES_MAX_AGE_DAYS) break;
-      if (q.sharesOutstanding != null && q.sharesOutstanding > 0) {
-        sharesCurrent = q.sharesOutstanding * (lateSplitFactor.get(symbol) ?? 1);
+      const resolved = resolveValuationShares(q, splitFactor);
+      if (resolved.anomaly) {
+        sharesAnomaly = resolved.anomaly;
+        sharesCurrent = null;
+        sharesBasis = null;
+        break;
+      }
+      if (resolved.shares != null && resolved.shares > 0) {
+        sharesCurrent = resolved.shares;
+        sharesBasis = resolved.basis;
         break;
       }
     }
 
     const rawMarketCap =
-      close != null && sharesCurrent != null && sharesCurrent > 0
+      !sharesAnomaly && close != null && sharesCurrent != null && sharesCurrent > 0
         ? close * sharesCurrent
         : null;
     // 绝对下限兜底：指数成分股市值不可能低于 1 亿美元，低于此必是股本口径错（如 SPG 的 8000 股）
@@ -281,6 +309,8 @@ export async function buildPitRows(
       close,
       closeDate: fresh ? c!.date : null,
       sharesCurrent,
+      sharesBasis,
+      sharesAnomaly,
       marketCap,
     };
   });

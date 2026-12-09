@@ -286,6 +286,7 @@
     "equity:assert-seeded": "dotenv -e .env.local -- tsx scripts/equity/assert-seeded.ts",
     "equity:sync-profiles": "dotenv -e .env.local -- tsx scripts/equity/sync-profiles.ts",
     "equity:sync-fundamentals": "dotenv -e .env.local -- tsx scripts/equity/sync-fundamentals.ts",
+    "equity:audit-shares": "dotenv -e .env.local -- tsx scripts/equity/audit-shares-valuation.ts",
     "equity:build-fundamentals-universe": "dotenv -e .env.local -- tsx scripts/equity/build-fundamentals-universe.ts",
     "equity:verify-fundamentals-coverage": "dotenv -e .env.local -- tsx scripts/equity/verify-fundamentals-coverage.ts",
     "equity:verify-ebitda-disclosure": "dotenv -e .env.local -- tsx scripts/equity/verify-ebitda-disclosure.ts",

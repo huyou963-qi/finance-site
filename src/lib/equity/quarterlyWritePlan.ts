@@ -1,10 +1,11 @@
 import { calendarQuarterLabel, type SecQuarterlyFundamentals as Quarter } from "./secFundamentals";
 import { shiftFinancialQuarter } from "./industryFinancials";
 import { readStatementLines, type StatementLines } from "./statementTemplate";
+import { readSharesAnomaly, sharesAnomalyKey } from "./sharesValidation";
 
 export const QUARTER_VALUE_FIELDS = ["fiscalQuarter", "revenue", "revenueYoY", "grossMargin", "opMargin", "netIncome", "eps", "epsYoY", "ocf", "capex", "dividendsPaid", "buybackPaid", "totalAssets", "totalLiabilities", "equity", "longTermDebt", "cash", "sharesOutstanding"] as const;
-export type StoredQuarter = Partial<Omit<Quarter, "fiscalDate" | "firstReportedAt" | "lines">> & {
-  period: string; fiscalDate: Date | string | null; firstReportedAt?: Date | string | null; lines?: unknown;
+export type StoredQuarter = Partial<Omit<Quarter, "fiscalDate" | "firstReportedAt" | "lines" | "sharesAnomaly">> & {
+  period: string; fiscalDate: Date | string | null; firstReportedAt?: Date | string | null; lines?: unknown; sharesAnomaly?: unknown;
 };
 
 /** 逐科目合并：前者优先，缺失科目保留另一侧（用于补空写入与同财季遗留副本合并）。 */
@@ -28,6 +29,7 @@ function storedValue(row: StoredQuarter): Quarter | null {
   const value = { period: row.period, fiscalDate: date, firstReportedAt: iso(row.firstReportedAt) } as Quarter;
   for (const key of QUARTER_VALUE_FIELDS) Object.assign(value, { [key]: row[key] ?? null });
   value.lines = readStatementLines(row.lines);
+  value.sharesAnomaly = readSharesAnomaly(row.sharesAnomaly);
   return value;
 }
 
@@ -83,11 +85,17 @@ export function planQuarterlyWrite(incoming: Quarter[], existing: StoredQuarter[
     let changed = false;
     for (const key of QUARTER_VALUE_FIELDS) {
       // 财季位置由完整序列重新锚定，不沿用缺季时的错位编号。
+      // 普通重导模式下 sharesOutstanding 须以最新提取为准（被入库拦截或修正时不能残留旧脏值）。
       const value = key === "fiscalQuarter" ? row[key] ?? old[key]
+        : key === "sharesOutstanding" && !fillMissing ? row[key]
         : fillMissing ? old[key] ?? row[key] : row[key] ?? old[key];
       Object.assign(merged, { [key]: value });
       if (value !== old[key]) changed = true;
     }
+    merged.sharesAnomaly = row.sharesAnomaly === undefined
+      ? (old.sharesAnomaly ?? null)
+      : fillMissing ? (old.sharesAnomaly ?? row.sharesAnomaly) : row.sharesAnomaly;
+    if (sharesAnomalyKey(merged.sharesAnomaly) !== sharesAnomalyKey(old.sharesAnomaly)) changed = true;
     // lines 总是来自同一次完整提取：普通写入整体替换（模板或口径调整后不残留旧科目），
     // 补空模式只增不改；调用方未提供 lines（旧路径）时原样保留库内科目。
     merged.lines = row.lines === undefined ? old.lines : fillMissing ? mergeLines(old.lines, row.lines) : { ...row.lines };
@@ -107,7 +115,8 @@ export function planQuarterlyWrite(incoming: Quarter[], existing: StoredQuarter[
   const rows = [...final.values()].filter(row => {
     const old = before.get(row.period);
     return !old || iso(old.fiscalDate) !== row.fiscalDate || QUARTER_VALUE_FIELDS.some(k => (old[k] ?? null) !== row[k])
-      || iso(old.firstReportedAt) !== row.firstReportedAt || linesKey(readStatementLines(old.lines)) !== linesKey(row.lines);
+      || iso(old.firstReportedAt) !== row.firstReportedAt || linesKey(readStatementLines(old.lines)) !== linesKey(row.lines)
+      || sharesAnomalyKey(readSharesAnomaly(old.sharesAnomaly)) !== sharesAnomalyKey(row.sharesAnomaly);
   }).sort((a, b) => a.period.localeCompare(b.period));
   const obsolete = relabelled.filter(r => !final.has(r.from)).map(r => ({ period: r.from, fiscalDate: r.fiscalDate }));
   return { rows, obsolete, relabelled, skipped };

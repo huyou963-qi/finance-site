@@ -77,11 +77,22 @@ export type IndicatorDef = {
  * 单元格状态（spec §4.1）：
  * ok=有值；na=公司未披露该科目；noPeriod=没有所选报告期；uncovered=不在基本面覆盖范围；
  * notApplicable=指标对该证券无意义（如 ETF 的报表科目）；noPrice=截止日附近没有行情；
- * noValue=数据在但算不出（如 TTM 凑不齐 4 季、历史不足一年算不了 Beta）。
+ * noValue=数据在但算不出（如 TTM 凑不齐 4 季、历史不足一年算不了 Beta）；
+ * dataAnomaly=入库/校验拦截到异常数据（如股本与稀释股本严重偏离，待人工核查，禁止静默回退）。
  */
-export type CellStatus = "ok" | "na" | "noPeriod" | "uncovered" | "notApplicable" | "noPrice" | "noValue";
+export type CellStatus =
+  | "ok"
+  | "na"
+  | "noPeriod"
+  | "uncovered"
+  | "notApplicable"
+  | "noPrice"
+  | "noValue"
+  | "dataAnomaly";
 
 export type GrossMarginSource = "stored" | "gross_profit_over_revenue" | "revenue_less_cost_over_revenue";
+
+export type ValuationSharesBasis = "outstanding" | "diluted" | "basic";
 
 export type Cell = {
   v: number | string | null;
@@ -92,6 +103,10 @@ export type Cell = {
   d?: string;
   /** 同一财季毛利率的入库或复算依据。 */
   grossMarginSource?: GrossMarginSource | null;
+  /** 估值类指标使用的股本口径（outstanding/diluted/basic） */
+  sharesBasis?: ValuationSharesBasis | null;
+  /** s=dataAnomaly 时的简要异常说明 */
+  anomaly?: string;
 };
 
 export type StockDataRow = { symbol: string; name: string; cells: Record<string, Cell> };
@@ -110,4 +125,5 @@ export const CELL_STATUS_LABELS: Record<Exclude<CellStatus, "ok">, string> = {
   notApplicable: "不适用",
   noPrice: "无行情",
   noValue: "无法计算",
+  dataAnomaly: "数据异常",
 };

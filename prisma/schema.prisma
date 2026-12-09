@@ -1362,6 +1362,8 @@ model EquityFundamentalSnapshot {
   firstReportedAt   DateTime? @map("first_reported_at") @db.Date
   /// 三张报表其余标准化科目 {科目代码: 数值}（statementTemplate.ts 中非独立列的科目；无数据不写键）
   lines             Json?
+  /// 股本入库校验异常记录（命中时 sharesOutstanding 置空、估值层显式报异常待人工核查，禁止静默回退）
+  sharesAnomaly     Json?     @map("shares_anomaly")
   asOf              DateTime  @map("as_of") @db.Date
   createdAt         DateTime  @default(now()) @map("created_at")
   updatedAt         DateTime  @updatedAt @map("updated_at")

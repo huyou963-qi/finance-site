@@ -90,8 +90,16 @@ async function main() {
       const security = securities[index];
       if (!security) return;
     try {
-      const facts = await fetchSecCompanyFacts(security.cik!, { timeoutMs: 60_000 });
-      const quarters = extractQuarterlyFundamentals(facts, { maxQuarters: 20 });
+      const [facts, splitRows] = await Promise.all([
+        fetchSecCompanyFacts(security.cik!, { timeoutMs: 60_000 }),
+        prisma.equitySplit.findMany({
+          where: { symbol: security.symbol },
+          orderBy: { exDate: "asc" },
+          select: { exDate: true, ratio: true },
+        }),
+      ]);
+      const splits = splitRows.map((s) => ({ exDate: s.exDate.toISOString().slice(0, 10), ratio: s.ratio }));
+      const quarters = extractQuarterlyFundamentals(facts, { maxQuarters: 20, splits });
       const vintages = buildSecFundamentalVintages(facts, {
         maxQuarters: 80,
         emitLastFilings: 4,

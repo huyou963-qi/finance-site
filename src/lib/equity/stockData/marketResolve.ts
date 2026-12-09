@@ -7,6 +7,7 @@
  */
 
 import { adjustDailyBars, sanitizeRawDailyBars, type RawDailyBar, type SplitEvent } from "@/lib/equity/priceAdjustment";
+import { formatSharesAnomalySummary } from "@/lib/equity/sharesValidation";
 import {
   buildBenchmarkReturns,
   buildTechSeries,
@@ -197,6 +198,9 @@ export function createMarketResolver(input: MarketInput, ctx: MarketContext) {
     const pit = input.pitByDate.get(to);
     if (input.isFund) return { v: null, s: "notApplicable" };
     if (!pit?.quarters.length) return { v: null, s: "uncovered" };
+    if (pit.sharesAnomaly) {
+      return { v: null, s: "dataAnomaly", p: label, anomaly: formatSharesAnomalySummary(pit.sharesAnomaly) };
+    }
     // 股本已归一到最新拆股刻度，与库内成交量同口径
     const shares = pit.sharesCurrent;
     return shares && shares > 0 ? ok(volume / shares, label) : { v: null, s: "noValue", p: label };
@@ -209,15 +213,24 @@ export function createMarketResolver(input: MarketInput, ctx: MarketContext) {
     if (!pit?.quarters.length) return { v: null, s: "uncovered" };
     const label = pit.closeDate ?? asOf;
     if (pit.close == null) return { v: null, s: "noPrice", p: asOf };
-    if (field === "marketCap") return pit.marketCap != null ? ok(pit.marketCap, label) : { v: null, s: "noValue", p: label };
+    if (pit.sharesAnomaly) {
+      return { v: null, s: "dataAnomaly", p: label, anomaly: formatSharesAnomalySummary(pit.sharesAnomaly) };
+    }
+    const basisMeta = pit.sharesBasis ? { sharesBasis: pit.sharesBasis } : {};
+    if (field === "marketCap") {
+      return pit.marketCap != null
+        ? { ...ok(pit.marketCap, label), ...basisMeta }
+        : { v: null, s: "noValue", p: label };
+    }
 
     if (!fundMemo.has(asOf)) fundMemo.set(asOf, computeFundamentalFactors(pit, asOf));
     const f = fundMemo.get(asOf)!;
     const inverse = (key: string): Cell => {
       const y = f[key];
-      return y == null || y === 0 ? { v: null, s: "noValue", p: label } : ok(1 / y, label);
+      return y == null || y === 0 ? { v: null, s: "noValue", p: label } : { ...ok(1 / y, label), ...basisMeta };
     };
-    const direct = (key: string): Cell => (f[key] == null ? { v: null, s: "noValue", p: label } : ok(f[key]!, label));
+    const direct = (key: string): Cell =>
+      f[key] == null ? { v: null, s: "noValue", p: label } : { ...ok(f[key]!, label), ...basisMeta };
     switch (field) {
       case "pe": return inverse("earningsYield");
       case "pb": return inverse("bookYield");
