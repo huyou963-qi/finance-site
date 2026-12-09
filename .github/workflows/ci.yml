@@ -81,6 +81,8 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-
       - name: Build app for e2e
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run build
       - name: Cache Playwright browsers
         id: playwright-cache
@@ -163,6 +165,7 @@ jobs:
         env:
           # Next 构建时部分路由需要占位环境变量
           APP_BASE_URL: http://localhost:3000
+          NODE_OPTIONS: --max-old-space-size=4096
 
       # 部署包自检：应用包不含构建缓存、依赖包按 lockfile 复用、解压后能直接 next start。
       - name: Deploy package smoke
