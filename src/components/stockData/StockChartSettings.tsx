@@ -42,6 +42,15 @@ export const STOCK_CHART_FREQUENCY_LABELS: Record<StockChartFrequency, string> =
   calendarQuarter: "按自然季末取样",
 };
 
+export const STOCK_CHART_LAYOUT_LABELS: Record<StockChartLayout, string> = {
+  1: "单图",
+  2: "两图",
+  3: "三图",
+  4: "四图",
+  5: "五图",
+  6: "六图",
+};
+
 export type StockChartSideTab = "settings" | "indicators" | "stocks";
 export type StockChartPropsSubTab = "global" | "single";
 
@@ -629,8 +638,8 @@ export function StockChartSidePanel({
   propsSubTab,
   board,
   effectiveLayout,
-  linkCrosshair,
-  onLinkCrosshairChange,
+  showRecessionShading,
+  onShowRecessionShadingChange,
   tableColumns,
   stocks,
   symbols,
@@ -650,8 +659,8 @@ export function StockChartSidePanel({
   propsSubTab: StockChartPropsSubTab;
   board: StockChartBoard;
   effectiveLayout: StockChartLayout;
-  linkCrosshair: boolean;
-  onLinkCrosshairChange: (next: boolean) => void;
+  showRecessionShading: boolean;
+  onShowRecessionShadingChange: (next: boolean) => void;
   tableColumns: readonly ColumnSpec[];
   stocks: readonly PickedStock[];
   symbols: readonly string[];
@@ -707,40 +716,22 @@ export function StockChartSidePanel({
     return (
       <div className="space-y-3 text-fs-secondary">
         <div className="rounded-lg border border-fs-border bg-fs-elevated/35 p-2.5">
-          <div className="mb-1.5 text-[11px] font-semibold text-fs-text">{tr("画布布局")}</div>
-          <div className="grid grid-cols-4 gap-1">
-            {STOCK_CHART_LAYOUTS.map((n) => (
-              <button
-                key={n}
-                type="button"
-                onClick={() => onBoardChange({ ...board, layout: n })}
-                className={`min-h-8 rounded-md border text-xs font-medium transition ${
-                  effectiveLayout === n
-                    ? "border-fs-accent bg-fs-accent-soft text-fs-accent-text"
-                    : "border-fs-border bg-fs-bg text-fs-secondary hover:bg-fs-elevated"
-                }`}
-              >
-                {tr("{n} 图", { n })}
-              </button>
-            ))}
-          </div>
-          <div className="mb-1 mt-2.5 text-[11px] font-semibold text-fs-text">{tr("模板区间")}</div>
-          <div className="grid grid-cols-3 gap-1">
-            {STOCK_CHART_YEARS.map((y) => (
-              <button
-                key={y}
-                type="button"
-                onClick={() => onBoardChange({ ...board, years: y })}
-                className={`min-h-8 rounded-md border text-xs font-medium transition ${
-                  board.years === y
-                    ? "border-fs-accent bg-fs-accent-soft text-fs-accent-text"
-                    : "border-fs-border bg-fs-bg text-fs-secondary hover:bg-fs-elevated"
-                }`}
-              >
-                {tr("近 {years} 年", { years: y })}
-              </button>
-            ))}
-          </div>
+          <label className="block text-[11px] font-semibold text-fs-text">
+            {tr("图表布局")}
+            <select
+              value={effectiveLayout}
+              onChange={(e) =>
+                onBoardChange({ ...board, layout: Number(e.target.value) as StockChartLayout })
+              }
+              className={field}
+            >
+              {STOCK_CHART_LAYOUTS.map((n) => (
+                <option key={n} value={n}>
+                  {tr(STOCK_CHART_LAYOUT_LABELS[n])}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
         <div className="rounded-lg border border-fs-border bg-fs-elevated/35 p-2.5">
@@ -773,10 +764,10 @@ export function StockChartSidePanel({
               <input
                 type="checkbox"
                 className="accent-fs-accent"
-                checked={linkCrosshair}
-                onChange={(e) => onLinkCrosshairChange(e.target.checked)}
+                checked={showRecessionShading}
+                onChange={(e) => onShowRecessionShadingChange(e.target.checked)}
               />
-              {tr("十字线联动")}
+              {tr("美国衰退")}
             </label>
           </div>
         </div>

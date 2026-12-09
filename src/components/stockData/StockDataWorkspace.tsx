@@ -4,11 +4,13 @@ import dynamic from "next/dynamic";
 import { Link } from "@/i18n/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useVisibleFeatures } from "@/hooks/useVisibleFeatures";
+import { useMacroPageSync } from "@/hooks/useMacroPageSync";
+import { MacroChartDateRangeControl } from "@/components/macro/MacroChartDateRangeControl";
 import { STOCK_DATA_CHARTS_FEATURE_ID } from "@/lib/access/featureCatalog";
 import { randomUUID } from "@/lib/randomId";
 import { applyBatchPeriods, BATCH_PERIOD_MODES, type BatchTarget } from "@/lib/equity/stockData/batchPeriods";
 import { buildColumns, columnCountAfterEdit, editColumns, expandToGroups, multiPeriodCount } from "@/lib/equity/stockData/columns";
-import { EMPTY_STOCK_CHART_BOARD, isStockChartMetric, MAX_STOCK_CHARTS, MAX_STOCK_CHART_SYMBOLS, newStockChart, readStockChartBoard, STOCK_CHART_LAYOUTS, STOCK_CHART_YEARS, stockMetricFromColumn, type StockChartBoard } from "@/lib/equity/stockData/chartConfig";
+import { EMPTY_STOCK_CHART_BOARD, isStockChartMetric, MAX_STOCK_CHARTS, MAX_STOCK_CHART_SYMBOLS, newStockChart, readStockChartBoard, STOCK_CHART_LAYOUTS, stockMetricFromColumn, type StockChartBoard, type StockChartLayout } from "@/lib/equity/stockData/chartConfig";
 import { buildCsv, buildSheetData, formatCellValue, sortRows, type SortState } from "@/lib/equity/stockData/display";
 import { computeGroupStats } from "@/lib/equity/stockData/groupStats";
 import {
@@ -37,6 +39,8 @@ import { BatchPeriodEditor } from "./BatchPeriodEditor";
 import { IndicatorPanel } from "./IndicatorPanel";
 import { ParamEditor } from "./ParamEditor";
 import { StockPoolPanel, type PickedStock } from "./StockPoolPanel";
+import { STOCK_CHART_LAYOUT_LABELS } from "./StockChartSettings";
+import type { StockChartTimelineBounds } from "./StockChartsWorkspace";
 import { TemplatePanel } from "./TemplatePanel";
 import { useTr } from "@/i18n/TextProvider";
 
@@ -120,8 +124,29 @@ export function StockDataWorkspace() {
   const [batchEditorOpen, setBatchEditorOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>("table");
   const [chartEditing, setChartEditing] = useState<string | null>(null);
-  const [chartLinkCrosshair, setChartLinkCrosshair] = useState(true);
+  const [chartRecessionShading, setChartRecessionShading] = useState(false);
   const [chartMobileSheetOpen, setChartMobileSheetOpen] = useState(false);
+  const [chartTimelineBounds, setChartTimelineBounds] = useState<StockChartTimelineBounds>({
+    min: null,
+    max: null,
+    from: null,
+    to: null,
+  });
+  const [chartDateRangeOverride, setChartDateRangeOverride] = useState<{
+    from: string;
+    to: string;
+    version: number;
+  } | null>(null);
+  const {
+    pageSyncEnabled,
+    setPageSyncEnabled,
+    remoteCrosshairTimeLabel,
+    remoteCrosshairVersion,
+    remoteVisibleRange,
+    remoteVisibleRangeVersion,
+    onLocalCrosshairTimeLabel,
+    onLocalVisibleRange,
+  } = useMacroPageSync();
   const [leftTab, setLeftTab] = useState<LeftTab>("indicators");
   const [myTemplates, setMyTemplates] = useState<StockDataTemplate[] | null>(null);
   const [templateError, setTemplateError] = useState("");
@@ -742,7 +767,10 @@ export function StockDataWorkspace() {
   );
 
   const chartBoard = draft.charts ?? EMPTY_STOCK_CHART_BOARD;
-  const chartEffectiveLayout = chartBoard.layout ?? (chartBoard.charts.length <= 1 ? 1 : chartBoard.charts.length === 2 ? 2 : chartBoard.charts.length <= 4 ? 4 : 6);
+  const chartCount = chartBoard.charts.length;
+  const chartEffectiveLayout: StockChartLayout =
+    chartBoard.layout ??
+    (chartCount <= 1 ? 1 : chartCount === 2 ? 2 : chartCount === 3 ? 3 : chartCount === 4 ? 4 : chartCount === 5 ? 5 : 6);
   const addChartCard = () => {
     if (chartBoard.charts.length >= MAX_STOCK_CHARTS) return;
     const firstCol = draft.columns.find((col) => isStockChartMetric(col.indicatorId));
@@ -751,6 +779,9 @@ export function StockDataWorkspace() {
     updateChartBoard({ ...chartBoard, charts: [...chartBoard.charts, chart] });
     setChartEditing(chart.id);
   };
+  const handleChartDateRangeChange = useCallback((from: string, to: string) => {
+    setChartDateRangeOverride((prev) => ({ from, to, version: (prev?.version ?? 0) + 1 }));
+  }, []);
 
   return (
     <div className={`flex min-h-[560px] flex-1 flex-col text-fs-text ${showCharts ? "md:min-h-0 md:overflow-hidden" : ""}`}>
@@ -810,51 +841,68 @@ export function StockDataWorkspace() {
                 {draft.chartName}
               </span>
             ) : null}
-            <div className="hidden shrink-0 items-center gap-1 md:flex">
-              <span className="text-[11px] text-fs-muted">{tr("布局")}</span>
-              <div role="group" aria-label={tr("布局")} className="flex gap-0.5 rounded-md border border-fs-border/90 bg-fs-elevated p-0.5">
+            <label className="hidden shrink-0 items-center gap-1.5 text-xs font-medium text-fs-muted md:flex">
+              <span className="shrink-0">{tr("图表布局")}</span>
+              <select
+                aria-label={tr("图表布局")}
+                value={chartEffectiveLayout}
+                onChange={(e) =>
+                  updateChartBoard({ ...chartBoard, layout: Number(e.target.value) as StockChartLayout })
+                }
+                className="rounded-md border border-fs-border bg-fs-bg px-2 py-1 text-xs text-fs-text focus:border-fs-accent focus:outline-none focus:ring-1 focus:ring-fs-accent/30"
+              >
                 {STOCK_CHART_LAYOUTS.map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    aria-pressed={chartEffectiveLayout === n}
-                    onClick={() => updateChartBoard({ ...chartBoard, layout: n })}
-                    className={`rounded px-1.5 py-0.5 text-[11px] font-medium transition ${
-                      chartEffectiveLayout === n ? "bg-fs-bg text-fs-accent-text shadow-xs" : "text-fs-muted hover:text-fs-text"
-                    }`}
-                  >
-                    {n}
-                  </button>
+                  <option key={n} value={n}>
+                    {tr(STOCK_CHART_LAYOUT_LABELS[n])}
+                  </option>
                 ))}
-              </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              <span className="hidden text-[11px] text-fs-muted lg:inline">{tr("区间")}</span>
-              <div role="group" aria-label={tr("模板区间")} className="flex gap-0.5 rounded-md border border-fs-border/90 bg-fs-elevated p-0.5">
-                {STOCK_CHART_YEARS.map((y) => (
-                  <button
-                    key={y}
-                    type="button"
-                    aria-pressed={chartBoard.years === y}
-                    onClick={() => updateChartBoard({ ...chartBoard, years: y })}
-                    className={`rounded px-1.5 py-0.5 text-[11px] font-medium transition ${
-                      chartBoard.years === y ? "bg-fs-bg text-fs-accent-text shadow-xs" : "text-fs-muted hover:text-fs-text"
-                    }`}
-                  >
-                    {tr("{years}年", { years: y })}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <label className="hidden shrink-0 cursor-pointer items-center gap-1 text-[11px] text-fs-secondary lg:inline-flex">
-              <input
-                type="checkbox"
-                className="accent-fs-accent"
-                checked={chartLinkCrosshair}
-                onChange={(e) => setChartLinkCrosshair(e.target.checked)}
-              />
-              {tr("十字线联动")}
+              </select>
             </label>
+            <div className="hidden shrink-0 sm:block">
+              <MacroChartDateRangeControl
+                from={chartTimelineBounds.from}
+                to={chartTimelineBounds.to}
+                min={chartTimelineBounds.min}
+                max={chartTimelineBounds.max}
+                onChange={handleChartDateRangeChange}
+              />
+            </div>
+            <div className="group relative hidden shrink-0 lg:block">
+              <label className="flex cursor-pointer items-center gap-1 rounded-md border border-fs-border bg-fs-bg/45 px-2 py-1 text-xs text-fs-secondary hover:border-fs-border">
+                <input
+                  type="checkbox"
+                  checked={pageSyncEnabled}
+                  onChange={(e) => setPageSyncEnabled(e.target.checked)}
+                  className="h-3 w-3 shrink-0 rounded border-fs-border accent-fs-accent"
+                  aria-label={tr("页面同步")}
+                />
+                {tr("页面同步")}
+              </label>
+              <div
+                role="tooltip"
+                className="pointer-events-none absolute right-0 top-full z-50 mt-1.5 hidden w-max max-w-[14rem] rounded-md border border-fs-border bg-fs-elevated px-2.5 py-1.5 text-[11px] leading-snug text-fs-text shadow-lg group-hover:block"
+              >
+                {tr("多显示器多窗口时，数据同步展示。")}
+              </div>
+            </div>
+            <div className="group relative hidden shrink-0 lg:block">
+              <label className="flex cursor-pointer items-center gap-1 rounded-md border border-fs-border bg-fs-bg/45 px-2 py-1 text-xs text-fs-secondary hover:border-fs-border">
+                <input
+                  type="checkbox"
+                  checked={chartRecessionShading}
+                  onChange={(e) => setChartRecessionShading(e.target.checked)}
+                  className="h-3 w-3 shrink-0 rounded border-fs-border accent-fs-accent"
+                  aria-label={tr("美国衰退")}
+                />
+                {tr("美国衰退")}
+              </label>
+              <div
+                role="tooltip"
+                className="pointer-events-none absolute right-0 top-full z-50 mt-1.5 hidden w-max max-w-[14rem] rounded-md border border-fs-border bg-fs-elevated px-2.5 py-1.5 text-[11px] leading-snug text-fs-text shadow-lg group-hover:block"
+              >
+                {tr("叠加 NBER 美国衰退区间（FRED USREC）。")}
+              </div>
+            </div>
             <div className="ml-auto flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
@@ -934,8 +982,17 @@ export function StockDataWorkspace() {
           stocks={draft.stocks}
           tableColumns={draft.columns}
           editing={chartEditing}
-          linkCrosshair={chartLinkCrosshair}
-          onLinkCrosshairChange={setChartLinkCrosshair}
+          showRecessionShading={chartRecessionShading}
+          onShowRecessionShadingChange={setChartRecessionShading}
+          pageSyncEnabled={pageSyncEnabled}
+          remoteCrosshairTimeLabel={remoteCrosshairTimeLabel}
+          remoteCrosshairVersion={remoteCrosshairVersion}
+          onLocalCrosshairTimeLabel={onLocalCrosshairTimeLabel}
+          remoteVisibleRange={remoteVisibleRange}
+          remoteVisibleRangeVersion={remoteVisibleRangeVersion}
+          onLocalVisibleRange={onLocalVisibleRange}
+          dateRangeOverride={chartDateRangeOverride}
+          onTimelineBoundsChange={setChartTimelineBounds}
           mobileSheetOpen={chartMobileSheetOpen}
           onMobileSheetOpenChange={setChartMobileSheetOpen}
           onEdit={setChartEditing}

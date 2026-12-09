@@ -1984,5 +1984,10 @@
   "同比变化": "YoY change",
   "环比变化": "QoQ/PoP change",
   "起点 = 100": "Base = 100",
-  "百分点 (pp)": "pp"
+  "百分点 (pp)": "pp",
+  "两图": "2 charts",
+  "三图": "3 charts",
+  "四图": "4 charts",
+  "五图": "5 charts",
+  "六图": "6 charts"
 }

@@ -1,5 +1,6 @@
 import type { EChartsOption } from "echarts";
 import { identityTr, type Tr } from "@/i18n/text";
+import type { NberRecessionBand } from "@/lib/data/nberRecessionBands";
 import { DEFAULT_MACRO_CHART_DISPLAY_CONFIG, type MacroSeriesVisualConfigMap } from "@/lib/macroChart/shared";
 import { macroPayloadToChartOption } from "@/lib/macroChart/timeSeries";
 import type { StockChart, StockChartLegendPosition, StockChartMetric, StockChartTransform } from "./chartConfig";
@@ -55,6 +56,8 @@ export function stockChartValue(point: StockChartPoint, unit: StockChartSeries["
 export type StockChartDisplayOptions = {
   showLegend?: boolean;
   legendPosition?: StockChartLegendPosition;
+  showRecessionShading?: boolean;
+  recessionBands?: readonly NberRecessionBand[];
 };
 
 export function stockChartOption(
@@ -85,9 +88,13 @@ export function stockChartOption(
     })),
   }, {
     compact, seriesVisualMap: visual,
+    recessionBands:
+      chart.mode === "history" && display?.showRecessionShading ? display.recessionBands : undefined,
     displayConfig: {
       ...DEFAULT_MACRO_CHART_DISPLAY_CONFIG, showLegend,
-      showRegimeShading: false, showRecessionShading: false, lineSmooth: false,
+      showRegimeShading: false,
+      showRecessionShading: chart.mode === "history" && Boolean(display?.showRecessionShading),
+      lineSmooth: false,
       lineWidth: 2, xLabelRotate: 0, legendPosition,
     },
   });

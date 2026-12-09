@@ -8,9 +8,11 @@ import {
   CollapsibleChartSidePanel,
   type SidePanelTabItem,
 } from "@/components/chart/CollapsibleChartSidePanel";
+import { MacroTimeRangeNavigator } from "@/components/MacroTimeRangeNavigator";
 import { useTr } from "@/i18n/TextProvider";
 import { chartGridClass } from "@/lib/chart/chartGridLayout";
 import { macroEcharts } from "@/lib/chart/macroEcharts";
+import { usrecSeriesToBands, type NberRecessionBand } from "@/lib/data/nberRecessionBands";
 import { randomUUID } from "@/lib/randomId";
 import {
   MAX_STOCK_CHARTS,
@@ -37,13 +39,39 @@ import {
   type StockChartSideTab,
 } from "./StockChartSettings";
 
+export type StockChartTimelineBounds = {
+  min: string | null;
+  max: string | null;
+  from: string | null;
+  to: string | null;
+};
+
 type Props = {
   board: StockChartBoard;
   stocks: readonly PickedStock[];
   tableColumns: readonly ColumnSpec[];
   editing: string | null;
-  linkCrosshair: boolean;
-  onLinkCrosshairChange: (next: boolean) => void;
+  showRecessionShading: boolean;
+  onShowRecessionShadingChange: (next: boolean) => void;
+  pageSyncEnabled: boolean;
+  remoteCrosshairTimeLabel: string | null;
+  remoteCrosshairVersion: number;
+  onLocalCrosshairTimeLabel: (timeLabel: string | null) => void;
+  remoteVisibleRange: {
+    startPct: number;
+    endPct: number;
+    fromLabel: string | null;
+    toLabel: string | null;
+  } | null;
+  remoteVisibleRangeVersion: number;
+  onLocalVisibleRange: (payload: {
+    startPct: number;
+    endPct: number;
+    fromLabel: string | null;
+    toLabel: string | null;
+  }) => void;
+  dateRangeOverride: { from: string; to: string; version: number } | null;
+  onTimelineBoundsChange: (bounds: StockChartTimelineBounds) => void;
   mobileSheetOpen: boolean;
   onMobileSheetOpenChange: (open: boolean) => void;
   onEdit: (id: string | null) => void;
@@ -63,8 +91,78 @@ export function resolveStockChartLayout(board: StockChartBoard): StockChartLayou
   const n = board.charts.length;
   if (n <= 1) return 1;
   if (n === 2) return 2;
-  if (n <= 4) return 4;
+  if (n === 3) return 3;
+  if (n === 4) return 4;
+  if (n === 5) return 5;
   return 6;
+}
+
+function categoryToIsoDate(label: string): string | null {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(label)) return label;
+  if (/^\d{4}-\d{2}$/.test(label)) return `${label}-01`;
+  const fq = /^FY(\d{4})\s*Q([1-4])$/.exec(label);
+  if (fq) {
+    const endMd = ["03-31", "06-30", "09-30", "12-31"][Number(fq[2]) - 1]!;
+    return `${fq[1]}-${endMd}`;
+  }
+  const fy = /^FY(\d{4})$/.exec(label);
+  if (fy) return `${fy[1]}-12-31`;
+  return null;
+}
+
+function sliceResultByDateRange(
+  result: StockChartResult,
+  mode: StockChart["mode"],
+  from: string | null,
+  to: string | null,
+): StockChartResult {
+  if (mode !== "history" || (!from && !to)) return result;
+  const keep: number[] = [];
+  result.categories.forEach((cat, i) => {
+    const iso = categoryToIsoDate(cat);
+    if (!iso || ((!from || iso >= from) && (!to || iso <= to))) {
+      keep.push(i);
+    }
+  });
+  if (keep.length === 0 || keep.length === result.categories.length) return result;
+  return {
+    ...result,
+    categories: keep.map((i) => result.categories[i]!),
+    series: result.series.map((s) => ({ ...s, points: keep.map((i) => s.points[i]!) })),
+  };
+}
+
+function dateRangeToPct(
+  timeline: readonly string[],
+  from: string | null,
+  to: string | null,
+): { start: number; end: number } | null {
+  const n = timeline.length;
+  if (n < 2 || (!from && !to)) return null;
+  let startIdx = 0;
+  if (from) {
+    const found = timeline.findIndex((d) => d >= from);
+    startIdx = found >= 0 ? found : n - 1;
+  }
+  let endIdx = n - 1;
+  if (to) {
+    let found = -1;
+    for (let i = n - 1; i >= 0; i--) {
+      if (timeline[i]! <= to) {
+        found = i;
+        break;
+      }
+    }
+    endIdx = found >= 0 ? found : 0;
+  }
+  if (endIdx <= startIdx) {
+    if (startIdx < n - 1) endIdx = startIdx + 1;
+    else startIdx = Math.max(0, endIdx - 1);
+  }
+  return {
+    start: (startIdx / (n - 1)) * 100,
+    end: (endIdx / (n - 1)) * 100,
+  };
 }
 
 function StockChartCard({
@@ -74,8 +172,14 @@ function StockChartCard({
   symbols,
   palette,
   display,
+  visibleFrom,
+  visibleTo,
   selected,
-  linkCrosshair,
+  pageSyncEnabled,
+  remoteCrosshairTimeLabel,
+  remoteCrosshairVersion,
+  onLocalCrosshairTimeLabel,
+  onCategoriesLoaded,
   onSelect,
 }: {
   index: number;
@@ -84,8 +188,14 @@ function StockChartCard({
   symbols: readonly string[];
   palette: readonly string[];
   display: StockChartDisplayOptions;
+  visibleFrom: string | null;
+  visibleTo: string | null;
   selected: boolean;
-  linkCrosshair: boolean;
+  pageSyncEnabled: boolean;
+  remoteCrosshairTimeLabel: string | null;
+  remoteCrosshairVersion: number;
+  onLocalCrosshairTimeLabel: (timeLabel: string | null) => void;
+  onCategoriesLoaded: (chartId: string, dates: string[]) => void;
   onSelect: () => void;
 }) {
   const tr = useTr();
@@ -93,6 +203,7 @@ function StockChartCard({
   const [snapshot, setSnapshot] = useState<{ key: string; data?: StockChartResult; error?: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const chartInstanceRef = useRef<EChartsType | null>(null);
+  const suppressingRemoteRef = useRef(false);
 
   // Chart styling & legend layout are local concerns and never rerun a market-data query.
   const request = JSON.stringify({
@@ -130,22 +241,76 @@ function StockChartCard({
     return () => controller.abort();
   }, [request, symbols.length, attempt, fallbackError]);
 
-  useEffect(() => {
-    const inst = chartInstanceRef.current;
-    if (!inst || inst.isDisposed()) return;
-    inst.group = linkCrosshair ? LINK_GROUP : "";
-  }, [linkCrosshair]);
+  const current = snapshot?.key === request ? snapshot : null;
+  const rawResult = current?.data;
 
-  const handleChartReady = useCallback(
-    (inst: EChartsType) => {
-      chartInstanceRef.current = inst;
-      inst.group = linkCrosshair ? LINK_GROUP : "";
-    },
-    [linkCrosshair],
+  useEffect(() => {
+    if (chart.mode !== "history" || !rawResult?.categories.length) {
+      onCategoriesLoaded(chart.id, []);
+      return;
+    }
+    const dates = rawResult.categories
+      .map(categoryToIsoDate)
+      .filter((d): d is string => d !== null);
+    onCategoriesLoaded(chart.id, dates);
+  }, [chart.id, chart.mode, rawResult, onCategoriesLoaded]);
+
+  const result = useMemo(
+    () => (rawResult ? sliceResultByDateRange(rawResult, chart.mode, visibleFrom, visibleTo) : undefined),
+    [rawResult, chart.mode, visibleFrom, visibleTo],
   );
 
-  const current = snapshot?.key === request ? snapshot : null;
-  const result = current?.data;
+  // Sync remote crosshair (from Macro page or another Stock Data tab) when Page Sync is on.
+  useEffect(() => {
+    if (!pageSyncEnabled || !remoteCrosshairVersion) return;
+    const inst = chartInstanceRef.current;
+    if (!inst || inst.isDisposed() || !result?.categories.length || chart.mode !== "history") return;
+    suppressingRemoteRef.current = true;
+    try {
+      if (!remoteCrosshairTimeLabel) {
+        inst.dispatchAction({ type: "hideTip" });
+        return;
+      }
+      const targetIso = categoryToIsoDate(remoteCrosshairTimeLabel) ?? remoteCrosshairTimeLabel;
+      let idx = -1;
+      for (let i = result.categories.length - 1; i >= 0; i--) {
+        const iso = categoryToIsoDate(result.categories[i]!);
+        if (iso && iso <= targetIso) {
+          idx = i;
+          break;
+        }
+      }
+      if (idx >= 0) {
+        inst.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: idx });
+      }
+    } finally {
+      suppressingRemoteRef.current = false;
+    }
+  }, [pageSyncEnabled, remoteCrosshairTimeLabel, remoteCrosshairVersion, result, chart.mode]);
+
+  const handleChartReady = useCallback((inst: EChartsType) => {
+    chartInstanceRef.current = inst;
+    inst.group = LINK_GROUP;
+  }, []);
+
+  const chartEvents = useMemo(
+    () => ({
+      updateAxisPointer: (event: { axesInfo?: Array<{ value?: number }> }) => {
+        if (!pageSyncEnabled || suppressingRemoteRef.current || chart.mode !== "history" || !result) return;
+        const idx = event.axesInfo?.[0]?.value;
+        if (typeof idx === "number" && idx >= 0 && idx < result.categories.length) {
+          const iso = categoryToIsoDate(result.categories[idx]!);
+          if (iso) onLocalCrosshairTimeLabel(iso);
+        }
+      },
+      globalout: () => {
+        if (!pageSyncEnabled || suppressingRemoteRef.current) return;
+        onLocalCrosshairTimeLabel(null);
+      },
+    }),
+    [pageSyncEnabled, chart.mode, result, onLocalCrosshairTimeLabel],
+  );
+
   const title = stockChartTitle(chart, tr);
   const option = useMemo(
     () => (result ? stockChartOption(result, chart, palette, tr, true, display) : undefined),
@@ -185,6 +350,7 @@ function StockChartCard({
             option={option}
             style={{ width: "100%", height: "100%" }}
             notMerge
+            onEvents={chartEvents}
             onChartReady={handleChartReady}
           />
         </div>
@@ -221,8 +387,17 @@ export default function StockChartsWorkspace({
   stocks,
   tableColumns,
   editing,
-  linkCrosshair,
-  onLinkCrosshairChange,
+  showRecessionShading,
+  onShowRecessionShadingChange,
+  pageSyncEnabled,
+  remoteCrosshairTimeLabel,
+  remoteCrosshairVersion,
+  onLocalCrosshairTimeLabel,
+  remoteVisibleRange,
+  remoteVisibleRangeVersion,
+  onLocalVisibleRange,
+  dateRangeOverride,
+  onTimelineBoundsChange,
   mobileSheetOpen,
   onMobileSheetOpenChange,
   onEdit,
@@ -237,6 +412,112 @@ export default function StockChartsWorkspace({
   const [sideTab, setSideTab] = useState<StockChartSideTab>("settings");
   const [propsSubTab, setPropsSubTab] = useState<StockChartPropsSubTab>("single");
   const [indicatorAxis, setIndicatorAxis] = useState<"primary" | "secondary">("primary");
+  const [recessionBands, setRecessionBands] = useState<NberRecessionBand[]>([]);
+  const [datesByChart, setDatesByChart] = useState<Record<string, string[]>>({});
+  const [rangePct, setRangePct] = useState<{ start: number; end: number }>({ start: 0, end: 100 });
+
+  // Crosshair linking is always enabled by default across all visible stock charts.
+  useEffect(() => {
+    macroEcharts.connect(LINK_GROUP);
+    return () => {
+      macroEcharts.disconnect(LINK_GROUP);
+    };
+  }, []);
+
+  // Lazily load NBER US recession bands (FRED USREC) when「美国衰退」is enabled.
+  useEffect(() => {
+    if (!showRecessionShading || recessionBands.length > 0) return;
+    let cancelled = false;
+    fetch("/api/data/macro?source=unified&series=fred:USREC")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { categories?: string[]; series?: Array<{ key?: string; data?: (number | null)[] }> } | null) => {
+        if (cancelled || !data?.categories || !data.series?.length) return;
+        const series = data.series.find((s) => s.key === "fred:USREC") ?? data.series[0];
+        if (!series?.data) return;
+        setRecessionBands(usrecSeriesToBands(data.categories, series.data));
+      })
+      .catch(() => {
+        if (!cancelled) setRecessionBands([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showRecessionShading, recessionBands.length]);
+
+  const handleCategoriesLoaded = useCallback((chartId: string, dates: string[]) => {
+    setDatesByChart((prev) => {
+      const existing = prev[chartId];
+      if (existing && existing.length === dates.length && existing[0] === dates[0] && existing[existing.length - 1] === dates[dates.length - 1]) {
+        return prev;
+      }
+      return { ...prev, [chartId]: dates };
+    });
+  }, []);
+
+  const timelineDates = useMemo(() => {
+    const activeIds = new Set(board.charts.map((c) => c.id));
+    const all = new Set<string>();
+    for (const [id, dates] of Object.entries(datesByChart)) {
+      if (!activeIds.has(id)) continue;
+      for (const d of dates) all.add(d);
+    }
+    return [...all].sort();
+  }, [board.charts, datesByChart]);
+
+  const visibleBounds = useMemo<StockChartTimelineBounds>(() => {
+    const n = timelineDates.length;
+    if (n === 0) return { min: null, max: null, from: null, to: null };
+    const startIdx = Math.max(0, Math.min(n - 1, Math.round((rangePct.start / 100) * (n - 1))));
+    const endIdx = Math.max(startIdx, Math.min(n - 1, Math.round((rangePct.end / 100) * (n - 1))));
+    return {
+      min: timelineDates[0]!,
+      max: timelineDates[n - 1]!,
+      from: timelineDates[startIdx]!,
+      to: timelineDates[endIdx]!,
+    };
+  }, [timelineDates, rangePct]);
+
+  useEffect(() => {
+    onTimelineBoundsChange(visibleBounds);
+  }, [visibleBounds, onTimelineBoundsChange]);
+
+  const handleRangePctChange = useCallback(
+    (next: { start: number; end: number }) => {
+      setRangePct(next);
+      if (pageSyncEnabled && timelineDates.length > 1) {
+        const n = timelineDates.length;
+        const sIdx = Math.max(0, Math.min(n - 1, Math.round((next.start / 100) * (n - 1))));
+        const eIdx = Math.max(sIdx, Math.min(n - 1, Math.round((next.end / 100) * (n - 1))));
+        onLocalVisibleRange({
+          startPct: next.start,
+          endPct: next.end,
+          fromLabel: timelineDates[sIdx] ?? null,
+          toLabel: timelineDates[eIdx] ?? null,
+        });
+      }
+    },
+    [pageSyncEnabled, timelineDates, onLocalVisibleRange],
+  );
+
+  // Apply toolbar date-range picker overrides.
+  const lastOverrideRef = useRef(0);
+  useEffect(() => {
+    if (!dateRangeOverride || dateRangeOverride.version === lastOverrideRef.current) return;
+    lastOverrideRef.current = dateRangeOverride.version;
+    const next = dateRangeToPct(timelineDates, dateRangeOverride.from, dateRangeOverride.to);
+    if (next) handleRangePctChange(next);
+  }, [dateRangeOverride, timelineDates, handleRangePctChange]);
+
+  // Apply remote visible-range sync from Macro page or another tab.
+  const lastRemoteRangeRef = useRef(0);
+  useEffect(() => {
+    if (!pageSyncEnabled || !remoteVisibleRange || remoteVisibleRangeVersion === lastRemoteRangeRef.current) return;
+    lastRemoteRangeRef.current = remoteVisibleRangeVersion;
+    const fromIso = remoteVisibleRange.fromLabel ? categoryToIsoDate(remoteVisibleRange.fromLabel) ?? remoteVisibleRange.fromLabel : null;
+    const toIso = remoteVisibleRange.toLabel ? categoryToIsoDate(remoteVisibleRange.toLabel) ?? remoteVisibleRange.toLabel : null;
+    const byDate = dateRangeToPct(timelineDates, fromIso, toIso);
+    setRangePct(byDate ?? { start: remoteVisibleRange.startPct, end: remoteVisibleRange.endPct });
+  }, [pageSyncEnabled, remoteVisibleRange, remoteVisibleRangeVersion, timelineDates]);
 
   const palette = useMemo(() => stocks.map((item) => item.symbol), [stocks]);
   const symbols = useMemo(
@@ -249,20 +530,18 @@ export default function StockChartsWorkspace({
     [board.charts, editing],
   );
   const boardDisplay = useMemo<StockChartDisplayOptions>(
-    () => ({ showLegend: board.showLegend ?? true, legendPosition: board.legendPosition ?? "bottom" }),
-    [board.showLegend, board.legendPosition],
+    () => ({
+      showLegend: board.showLegend ?? true,
+      legendPosition: board.legendPosition ?? "bottom",
+      showRecessionShading,
+      recessionBands,
+    }),
+    [board.showLegend, board.legendPosition, showRecessionShading, recessionBands],
   );
 
-  useEffect(() => {
-    if (linkCrosshair) {
-      macroEcharts.connect(LINK_GROUP);
-    } else {
-      macroEcharts.disconnect(LINK_GROUP);
-    }
-    return () => {
-      macroEcharts.disconnect(LINK_GROUP);
-    };
-  }, [linkCrosshair]);
+  const isTrimmed = rangePct.start > 0.1 || rangePct.end < 99.9;
+  const visibleFrom = isTrimmed ? visibleBounds.from : null;
+  const visibleTo = isTrimmed ? visibleBounds.to : null;
 
   const startResize = useCallback(
     (e: ReactMouseEvent) => {
@@ -372,8 +651,8 @@ export default function StockChartsWorkspace({
       propsSubTab={propsSubTab}
       board={board}
       effectiveLayout={effectiveLayout}
-      linkCrosshair={linkCrosshair}
-      onLinkCrosshairChange={onLinkCrosshairChange}
+      showRecessionShading={showRecessionShading}
+      onShowRecessionShadingChange={onShowRecessionShadingChange}
       tableColumns={tableColumns}
       stocks={stocks}
       symbols={symbols}
@@ -397,7 +676,7 @@ export default function StockChartsWorkspace({
       className="flex min-h-0 flex-1 flex-col bg-fs-bg text-fs-text md:overflow-hidden"
     >
       <div className="flex min-h-0 flex-1 flex-row items-stretch md:overflow-hidden">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-fs-bg/40 p-1.5 sm:p-2 md:overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-y-auto bg-fs-bg/40 p-1.5 sm:p-2 md:overflow-hidden">
           {board.charts.length === 0 ? (
             <div className="flex min-h-[260px] flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-fs-border bg-fs-bg p-5 text-center">
               <p className="text-sm font-medium text-fs-text">{tr("用当前股票画图，或从半导体模板开始。")}</p>
@@ -410,22 +689,37 @@ export default function StockChartsWorkspace({
               </button>
             </div>
           ) : (
-            <div className={`${chartGridClass(effectiveLayout)} md:overflow-hidden`}>
-              {board.charts.map((chart, index) => (
-                <StockChartCard
-                  key={chart.id}
-                  index={index}
-                  chart={chart}
-                  years={board.years}
-                  symbols={symbols}
-                  palette={palette}
-                  display={boardDisplay}
-                  selected={activeChart?.id === chart.id}
-                  linkCrosshair={linkCrosshair}
-                  onSelect={() => handleSelectCard(chart.id, true)}
+            <>
+              <div className={`${chartGridClass(effectiveLayout)} md:overflow-hidden`}>
+                {board.charts.map((chart, index) => (
+                  <StockChartCard
+                    key={chart.id}
+                    index={index}
+                    chart={chart}
+                    years={board.years}
+                    symbols={symbols}
+                    palette={palette}
+                    display={boardDisplay}
+                    visibleFrom={visibleFrom}
+                    visibleTo={visibleTo}
+                    selected={activeChart?.id === chart.id}
+                    pageSyncEnabled={pageSyncEnabled}
+                    remoteCrosshairTimeLabel={remoteCrosshairTimeLabel}
+                    remoteCrosshairVersion={remoteCrosshairVersion}
+                    onLocalCrosshairTimeLabel={onLocalCrosshairTimeLabel}
+                    onCategoriesLoaded={handleCategoriesLoaded}
+                    onSelect={() => handleSelectCard(chart.id, true)}
+                  />
+                ))}
+              </div>
+              {timelineDates.length > 1 ? (
+                <MacroTimeRangeNavigator
+                  categories={timelineDates}
+                  rangePct={rangePct}
+                  onRangePctChange={handleRangePctChange}
                 />
-              ))}
-            </div>
+              ) : null}
+            </>
           )}
         </div>
 

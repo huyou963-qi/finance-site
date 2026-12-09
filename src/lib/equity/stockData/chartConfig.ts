@@ -12,11 +12,18 @@ export const STOCK_CHART_TRANSFORMS = ["yoy", "pop", "yoyDiff", "popDiff", "inde
 export type StockChartTransform = typeof STOCK_CHART_TRANSFORMS[number];
 export const STOCK_CHART_YEARS = [1, 2, 3] as const;
 export type StockChartYears = typeof STOCK_CHART_YEARS[number];
-export const STOCK_CHART_LAYOUTS = [1, 2, 4, 6] as const;
+export const STOCK_CHART_LAYOUTS = [1, 2, 3, 4, 5, 6] as const;
 export type StockChartLayout = typeof STOCK_CHART_LAYOUTS[number];
 export const STOCK_CHART_LEGEND_POSITIONS = ["bottom", "top"] as const;
 export type StockChartLegendPosition = typeof STOCK_CHART_LEGEND_POSITIONS[number];
-const layoutSchema = z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(6)]);
+const layoutSchema = z.union([
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(4),
+  z.literal(5),
+  z.literal(6),
+]);
 const legendPositionSchema = z.enum(STOCK_CHART_LEGEND_POSITIONS);
 const yearsSchema = z.union([z.literal(1), z.literal(2), z.literal(3)]);
 const fiscalQuarter = z.object({ year: z.number().int().min(1990).max(2100), q: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]) }).strict();
@@ -71,7 +78,7 @@ export type StockChartMetric = z.infer<typeof stockChartMetricSchema>;
 export type StockChartDerivedMetric = z.infer<typeof stockChartDerivedMetricSchema>;
 export type StockChartBoard = z.infer<typeof stockChartBoardSchema>;
 
-export const EMPTY_STOCK_CHART_BOARD: StockChartBoard = { years: 2, charts: [] };
+export const EMPTY_STOCK_CHART_BOARD: StockChartBoard = { years: 3, charts: [] };
 
 export function stockChartFrequencies(indicatorId: string): readonly StockChartFrequency[] {
   const def = getIndicator(indicatorId);
