@@ -157,7 +157,7 @@ test("stock charts share the stock pool, edit both axes and save with a template
   await panel.getByRole("button", { name: "右轴", exact: true }).click();
   const [dual] = await Promise.all([
     page.waitForRequest((req) => req.url().endsWith("/stock-data/charts") && req.postDataJSON()?.chart.secondary?.indicatorId === "fs.grossMargin"),
-    panel.getByRole("button", { name: /毛利率/ }).click(),
+    panel.getByRole("button", { name: /^毛利率/ }).click(),
   ]);
   expect(dual.postDataJSON().symbols).toEqual(["NVDA", "AVGO"]);
   await panel.getByRole("button", { name: "图形设置", exact: true }).click();
