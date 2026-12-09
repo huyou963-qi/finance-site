@@ -39,16 +39,17 @@ import {
 import { personalReadScope, personalWriteScope, researchScope, researchScopeChallenge, workspaceReadScope, type ResearchScope, type ResearchFeature, type ResearchPrincipal } from "./oauth";
 import { createLogger } from "@/lib/observability/logger";
 import { executeWithResearchBudget, getResearchUsage, ResearchBudgetError } from "./usage";
-import { fiscalAlignmentInput, prepareFiscalAlignment } from "./quarterAlignment";
+import { fiscalAlignmentAdminInput, fiscalAlignmentInput, prepareFiscalAlignment } from "./quarterAlignment";
+import { prepareResearchChart, researchChartInput } from "./researchChartPng";
 import {
   prepareStockChart, prepareStockEventPackChart, prepareStockEventReturns, prepareStockPeers,
   stockChartInput, stockEventPackChartInput, stockEventReturnsInput, stockPeersInput,
 } from "./stockMarket";
 import {
-  compareIndustries, getStockDisclosures, getStockGuidance, getStockInsiderFilings, industryComparison,
-  disclosureArchiveInput, getStockDisclosureArchive, insiderFilingInput, listScreenerFactors, prepareQuarterlyFinancials,
-  ownershipMonitorInput, prepareOwnershipMonitor, prepareScreener, prepareSearchSecurities, quarterlyFinancialsInput,
-  screenStocks, screenStocksAdmin, searchSecuritiesAdminInput, searchSecuritiesInput, stockEvidence,
+  getStockDisclosures, getStockGuidance, getStockInsiderFilings, industryComparison, industryComparisonAdmin,
+  disclosureArchiveInput, getStockDisclosureArchive, insiderFilingInput, listScreenerFactors, prepareCompareIndustries,
+  prepareQuarterlyFinancials, ownershipMonitorInput, prepareOwnershipMonitor, prepareScreener, prepareSearchSecurities,
+  quarterlyFinancialsInput, screenStocks, screenStocksAdmin, searchSecuritiesAdminInput, searchSecuritiesInput, stockEvidence,
 } from "./equity";
 import { contentFeatures, getResearchContent, releasePackagesForMacroKey, searchResearchContent, type ResearchContent } from "./content";
 import { forecastFeatures, getForecastSummary } from "./forecasts";
@@ -472,7 +473,8 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
   register("query_stock_quarterly_financials", "按实际财季末日期范围一次读取一只美股多项单季财务报表指标。包含财季末和缺失状态。", quarterlyFinancialsInput, "equity-stock-data",
     prepareQuarterlyFinancials);
   if (user.enabledFeatures.includes("macro")) {
-    register("compare_stock_macro_quarters", "将原生周频或月频宏观指标对齐到公司实际财季，返回同比或水平、宏观领先期、配对数和相关系数。", fiscalAlignmentInput, "equity-stock-data",
+    register("compare_stock_macro_quarters", "将日/周/月频宏观指标对齐到公司实际财季（支持 fs.* 财报指标、val.pe/val.pb、mkt.quarterReturn/mkt.quarterExcessReturn）。默认 summary 摘要模式返回相关系数、双尾 pValue、最近 4 季样本，支持 splitDate 分时期对比；需全量明细时传 includeSeries=true。",
+      isAdminPrincipal ? fiscalAlignmentAdminInput : fiscalAlignmentInput, "equity-stock-data",
       prepareFiscalAlignment);
   }
   register("get_stock_disclosures", "查看一只美股近期公告及最新财报申报。返回可用于查询归档的公告编号和附件名称。", stockEvidence, "markets",
@@ -487,6 +489,8 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
     prepareStockChart);
   register("render_stock_event_pack_chart", "把外部 AI 已查证的公开事件直接叠加到站内美股 K 线并生成 PNG 和行情页可导入的 v2 事件 JSON，用户无需操作行情页。先用客户端搜索核实事件与日期，提供原始公开来源，不确定的事件放入 skipped。工具在服务端临时预览事件包，按编号标注并返回编号对应事件及未上图原因；用 imageUrl 展示 PNG、downloadUrl 下载 PNG、eventPackDownloadUrl 下载事件包，链接 24 小时内有效。", stockEventPackChartInput, "markets",
     prepareStockEventPackChart);
+  register("render_research_chart_png", "生成机构级研报分析图 PNG（24 小时有效 imageUrl + downloadUrl）：支持 (1) multi_stock_compare 多只美股/ETF 归一化走势对比图（起点=100 或累计收益率%）；(2) stock_vs_macro 个股股价/毛利率/营收同比/PE 与宏观指标双轴叠加图（可选反转右轴）。",
+    researchChartInput, "markets", prepareResearchChart);
   register("get_stock_guidance", "读取近期公司已披露的管理层指引、目标报告期、口径和原文证据。", stockEvidence, "markets",
     ({ symbol }) => ({ cost: 5, run: () => getStockGuidance(symbol) }));
   register("get_stock_insider_filings", "获取一只股票的近期 Form 4 内部人申报引用。", insiderFilingInput, "equity-ownership",
@@ -494,8 +498,9 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
   register("get_stock_ownership_monitor", "读取美股已核实的内部人买卖、90 日净卖出统计和 Form 4 结构化覆盖。先读 resultSummary 区分覆盖缺口与空结果；section=plans 可分页读取已核实的 10b5-1 计划。", ownershipMonitorInput, "equity-ownership",
     prepareOwnershipMonitor);
 
-  register("compare_industries", "比较最多三个美股板块 ETF 的成分财务汇总。返回现金流、利润、增速和样本覆盖率；可选当前成分或历史持仓。", industryComparison, "equity-industries",
-    input => ({ cost: 4 + new Set(input.etfs).size * (input.membership === "historical" ? 14 : 8), run: () => compareIndustries(input) }));
+  register("compare_industries", "比较美股板块 ETF 或自定义同业篮子（传入 symbols 或 baskets，如 [\"DHI\",\"LEN\",\"PHM\",\"NVR\",\"TOL\"]）的聚合财务：输出营收增速、毛利率中位数、净利率、经营现金流、自由现金流与总净债务。",
+    isAdminPrincipal ? industryComparisonAdmin : industryComparison, "equity-industries",
+    prepareCompareIndustries);
 
   register("list_screener_factors", "列出选股可用因子、GICS 一级板块、二级行业、四级子行业目录与默认排序方向。", z.object({}).strict(), "quant-screener",
     () => ({ cost: 1, run: async () => listScreenerFactors() }));

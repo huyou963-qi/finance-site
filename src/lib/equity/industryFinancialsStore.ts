@@ -5,9 +5,11 @@ import { GICS_SECTOR_DEFS } from "./gicsCatalog";
 import { latestCompletedQuarter } from "./fundamentalsAgg";
 import { calendarQuarterLabel } from "./secFundamentals";
 import { SEC_NPORT_HOLDINGS_SOURCE } from "./sectorEtfHoldings";
+import { readStatementLines } from "./statementTemplate";
+import { resolveQuarterlyGrossMargin } from "./stockData/resolve";
 import {
   buildIndustryFinancialHistory, financialQuarterEnd, selectFinancialHoldingsDate, shiftFinancialQuarter,
-  type FinancialHistoryPoint, type FinancialUniverse, type MembershipBasis,
+  type FinancialBasis, type FinancialHistoryPoint, type FinancialUniverse, type MembershipBasis,
 } from "./industryFinancials";
 
 export type IndustryFinancialOptions = { etf: string; quarters: 12 | 20 | 40; membership: MembershipBasis };
@@ -168,3 +170,205 @@ export function industryFinancialResponse(data: CachedHistory, period?: string |
 }
 
 export type IndustryFinancialResponse = NonNullable<ReturnType<typeof industryFinancialResponse>>;
+
+export type CustomBasketOptions = {
+  name: string;
+  symbols: string[];
+  basis: FinancialBasis;
+  periods: number;
+  weighting: "marketCap" | "equal";
+};
+
+function medianOf(values: number[]): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+/**
+ * 自定义同业篮子聚合财务（如「美国住宅建筑商」["DHI","LEN","PHM","NVR","TOL"]）：
+ * 复用 buildIndustryFinancialHistory 输出近 N 季营收增速、净利率、OCF/CapEx/FCF，
+ * 并补充毛利率中位数（兼容建筑商/重资产 XBRL 口径）与总净债务。
+ */
+export async function loadCustomBasketFinancials(
+  options: CustomBasketOptions,
+  { bounded = false }: { bounded?: boolean } = {},
+) {
+  const run = async (db: Prisma.TransactionClient) => {
+    const now = new Date();
+    const latestPeriod = latestCompletedQuarter(now);
+    const periodCount = Math.max(1, options.periods);
+    const periods = Array.from({ length: periodCount }, (_, idx) => shiftFinancialQuarter(latestPeriod, idx - periodCount + 1));
+    const factPeriods = Array.from({ length: periodCount + 7 }, (_, idx) => shiftFinancialQuarter(latestPeriod, idx - periodCount - 6));
+
+    const requestedSymbols = [...new Set(options.symbols.map(s => s.trim().toUpperCase()).filter(Boolean))];
+    const lookupSymbols = [...new Set(requestedSymbols.flatMap(s => [s, s.replace("-", "."), s.replace(".", "-")]))];
+
+    const securitySelect = { symbol: true, cik: true, cusip: true, name: true, marketCap: true } as const;
+    let securities = await db.equitySecurity.findMany({
+      where: { symbol: { in: lookupSymbols } },
+      select: securitySelect,
+    });
+    const ciks = [...new Set(securities.flatMap(row => row.cik ? [row.cik, row.cik.replace(/^0+/, ""), row.cik.padStart(10, "0")] : []))];
+    if (ciks.length) {
+      const aliases = await db.equitySecurity.findMany({
+        where: { cik: { in: ciks } },
+        select: securitySelect,
+      });
+      securities = [...new Map([...securities, ...aliases].map(row => [row.symbol, row])).values()];
+    }
+
+    const secByNorm = new Map<string, (typeof securities)[number]>();
+    for (const s of securities) {
+      secByNorm.set(s.symbol.toUpperCase(), s);
+      secByNorm.set(s.symbol.toUpperCase().replace(".", "-"), s);
+    }
+
+    const unresolvedSymbols: string[] = [];
+    const matchedRows: { symbol: string; name: string; cusip: string | null; marketCap: number | null }[] = [];
+    for (const sym of requestedSymbols) {
+      const sec = secByNorm.get(sym);
+      if (!sec) {
+        unresolvedSymbols.push(sym);
+        continue;
+      }
+      matchedRows.push({ symbol: sec.symbol, name: sec.name, cusip: sec.cusip, marketCap: sec.marketCap });
+    }
+
+    const capSum = matchedRows.reduce((sum, r) => sum + (r.marketCap != null && r.marketCap > 0 ? r.marketCap : 0), 0);
+    const useMarketCap = options.weighting === "marketCap" && capSum > 0;
+    const holdings = matchedRows.map(r => ({
+      symbol: r.symbol,
+      cusip: r.cusip,
+      name: r.name,
+      weight: useMarketCap
+        ? (r.marketCap != null && r.marketCap > 0 ? r.marketCap / capSum : 0)
+        : (matchedRows.length > 0 ? 1 / matchedRows.length : 0),
+    }));
+    const current: FinancialUniverse = { date: iso(now), holdings };
+
+    const snapshots: Parameters<typeof buildIndustryFinancialHistory>[0]["snapshots"] = [];
+    const annualSnapshots: NonNullable<Parameters<typeof buildIndustryFinancialHistory>[0]["annualSnapshots"]> = [];
+    const extraBySymbolPeriod = new Map<string, { grossMargin: number | null; netDebt: number | null }>();
+
+    const annualStart = new Date(`${factPeriods[0]!.slice(0, 4)}-${String((Number(factPeriods[0]!.slice(-1)) - 1) * 3 + 1).padStart(2, "0")}-01T00:00:00Z`);
+    const annualEnd = new Date(`${financialQuarterEnd(latestPeriod)}T00:00:00Z`);
+    annualEnd.setUTCDate(annualEnd.getUTCDate() + 7);
+
+    let sourceUpdatedAt: string | null = null;
+    for (let idx = 0; idx < securities.length; idx += 40) {
+      const batch = securities.slice(idx, idx + 40);
+      const rows = await db.equityFundamentalSnapshot.findMany({
+        where: {
+          symbol: { in: batch.map(r => r.symbol) },
+          OR: [
+            { periodType: "Q", period: { in: factPeriods } },
+            { periodType: "FY12", asOf: { gte: annualStart, lte: annualEnd }, fiscalDate: { not: null } },
+          ],
+        },
+        select: {
+          symbol: true, period: true, periodType: true, fiscalDate: true, asOf: true,
+          revenue: true, grossMargin: true, netIncome: true, ocf: true, capex: true,
+          cash: true, longTermDebt: true, lines: true, updatedAt: true,
+        },
+      });
+      for (const row of rows) {
+        const updated = row.updatedAt.toISOString();
+        if (!sourceUpdatedAt || updated > sourceUpdatedAt) sourceUpdatedAt = updated;
+        if (row.periodType === "FY12") {
+          const fiscalDate = iso(row.fiscalDate!);
+          const period = calendarQuarterLabel(fiscalDate);
+          if (factPeriods.includes(period)) annualSnapshots.push({ ...row, period, fiscalDate });
+        } else {
+          const fiscalDate = iso(row.fiscalDate ?? row.asOf);
+          snapshots.push({ ...row, fiscalDate });
+          const parsedLines = readStatementLines(row.lines);
+          const gm = resolveQuarterlyGrossMargin({
+            revenue: row.revenue,
+            grossMargin: row.grossMargin,
+            lines: parsedLines,
+          })?.value ?? null;
+          const currentDebt = parsedLines.currentDebt ?? 0;
+          const shortBorrowings = parsedLines.shortTermBorrowings ?? 0;
+          const shortInv = parsedLines.shortTermInvestments ?? 0;
+          const netDebt = row.longTermDebt != null && Number.isFinite(row.longTermDebt) && row.cash != null && Number.isFinite(row.cash)
+            ? row.longTermDebt + currentDebt + shortBorrowings - row.cash - shortInv
+            : null;
+          extraBySymbolPeriod.set(`${row.symbol}|${row.period}`, { grossMargin: gm, netDebt });
+        }
+      }
+    }
+
+    const historyRaw = buildIndustryFinancialHistory({
+      periods,
+      membership: "current",
+      current,
+      historical: new Map(),
+      securities,
+      snapshots,
+      annualSnapshots,
+    });
+
+    const latestView = historyRaw.at(-1)?.[options.basis];
+    const history = historyRaw.map(point => {
+      const view = point[options.basis];
+      const { members: _members, ...summary } = view;
+      const gmValues: number[] = [];
+      let netDebtTotal = 0;
+      let netDebtSamples = 0;
+      for (const m of matchedRows) {
+        if (options.basis === "Q") {
+          const extra = extraBySymbolPeriod.get(`${m.symbol}|${point.period}`);
+          if (extra?.grossMargin != null) gmValues.push(extra.grossMargin);
+        } else {
+          const qGms: number[] = [];
+          for (let off = -3; off <= 0; off++) {
+            const extra = extraBySymbolPeriod.get(`${m.symbol}|${shiftFinancialQuarter(point.period, off)}`);
+            if (extra?.grossMargin != null) qGms.push(extra.grossMargin);
+          }
+          if (qGms.length === 4) gmValues.push(qGms.reduce((s, v) => s + v, 0) / 4);
+        }
+        const latestBal = extraBySymbolPeriod.get(`${m.symbol}|${point.period}`);
+        if (latestBal?.netDebt != null) {
+          netDebtTotal += latestBal.netDebt;
+          netDebtSamples += 1;
+        }
+      }
+      return {
+        ...summary,
+        grossMarginMedian: {
+          value: medianOf(gmValues),
+          sampleCount: gmValues.length,
+          universeCount: matchedRows.length,
+        },
+        totalNetDebt: {
+          value: netDebtSamples > 0 ? netDebtTotal : null,
+          sampleCount: netDebtSamples,
+          universeCount: matchedRows.length,
+        },
+      };
+    });
+
+    return {
+      basketName: options.name,
+      symbols: matchedRows.map(r => r.symbol),
+      unresolvedSymbols,
+      weighting: useMarketCap ? "marketCap" : "equal",
+      weightingNote: options.weighting === "marketCap" && !useMarketCap
+        ? "成分均缺少市值缓存，已回退等权"
+        : undefined,
+      sourceUpdatedAt,
+      latestMembers: latestView?.members ?? [],
+      history,
+    };
+  };
+
+  return bounded
+    ? prisma.$transaction(async tx => {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        await tx.$executeRaw`SET LOCAL statement_timeout = '12000'`;
+        return run(tx);
+      }, { maxWait: 2000, timeout: 15_000 })
+    : run(prisma);
+}

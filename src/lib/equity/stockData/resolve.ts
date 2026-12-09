@@ -141,7 +141,9 @@ function lineValue(row: object & { lines?: Record<string, number> }, line: State
   return line.outflow && v !== 0 ? -v : v;
 }
 
-export function resolveQuarterlyGrossMargin(quarter: QuarterSnapshotRow): { value: number; source: GrossMarginSource } | null {
+export function resolveQuarterlyGrossMargin(
+  quarter: Pick<QuarterSnapshotRow, "revenue" | "grossMargin" | "lines">,
+): { value: number; source: GrossMarginSource } | null {
   if (quarter.grossMargin != null && Number.isFinite(quarter.grossMargin)) {
     return { value: quarter.grossMargin, source: "stored" };
   }

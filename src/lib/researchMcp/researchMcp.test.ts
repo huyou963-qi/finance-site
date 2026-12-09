@@ -166,7 +166,7 @@ test("SDK discovery exposes separate personal scopes and enforces them before qu
   const next = await send("tools/list", undefined, phaseTwo);
   assert.deepEqual(next.result.tools.map((tool: { name: string }) => tool.name), [
     "get_usage", "get_stock_disclosures", "get_stock_disclosure_archive",
-    "compare_stock_peers", "get_stock_event_returns", "render_stock_chart_png", "render_stock_event_pack_chart",
+    "compare_stock_peers", "get_stock_event_returns", "render_stock_chart_png", "render_stock_event_pack_chart", "render_research_chart_png",
     "get_stock_guidance", "get_stock_insider_filings", "get_stock_ownership_monitor",
     "compare_industries", "list_screener_factors", "screen_stocks", "search_research", "get_research", "get_forecast_summary",
     "get_my_watchlist", "get_my_screener_strategies", "add_to_my_watchlist",

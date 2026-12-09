@@ -16,7 +16,11 @@ import {
   resolveGicsSubIndustryName,
 } from "@/lib/equity/gicsIndustryCatalog";
 import { searchCuratedEtfs, type CuratedEtfCategory } from "@/lib/equity/etfCatalog";
-import { loadIndustryFinancials, industryFinancialResponse } from "@/lib/equity/industryFinancialsStore";
+import {
+  industryFinancialResponse,
+  loadCustomBasketFinancials,
+  loadIndustryFinancials,
+} from "@/lib/equity/industryFinancialsStore";
 import { FACTOR_DEFS, FACTOR_MAP } from "@/lib/quant/factorRegistry";
 import { runScreenerQuery } from "@/lib/quant/screenerData";
 import { validateScreenerConfig, type ScreenerConfig } from "@/lib/quant/screener";
@@ -310,29 +314,106 @@ export function prepareOwnershipMonitor(input: z.output<typeof ownershipMonitorI
   } };
 }
 
-export const industryComparison = z.object({
-  etfs: z.array(z.enum(GICS_SECTOR_DEFS.map(row => row.etf))).min(1).max(3),
+const customBasketSchema = z.object({
+  name: z.string().trim().min(1).max(64).describe("自定义篮子名称，如「美国住宅建筑商」。"),
+  symbols: z.array(symbolInput).min(2).max(30).describe("成分美股代码列表（Pro 最多 30 只）。"),
+  weighting: z.enum(["marketCap", "equal"]).default("marketCap").describe("成分权重：marketCap（当前市值加权，默认）或 equal（等权）。"),
+}).strict();
+
+const customBasketAdminSchema = z.object({
+  name: z.string().trim().min(1).max(64),
+  symbols: z.array(symbolInput).min(2),
+  weighting: z.enum(["marketCap", "equal"]).default("marketCap"),
+}).strict();
+
+const industryComparisonBaseFields = {
   basis: z.enum(["Q", "TTM"]).default("TTM"),
   membership: z.enum(["current", "historical"]).default("current"),
+  basketName: z.string().trim().min(1).max(64).optional().describe("当直接传 symbols 快捷字段时的篮子名称（默认 Custom Basket）。"),
+  weighting: z.enum(["marketCap", "equal"]).default("marketCap").describe("直接传 symbols 时的权重口径。"),
+};
+
+export const industryComparison = z.object({
+  ...industryComparisonBaseFields,
+  etfs: z.array(z.enum(GICS_SECTOR_DEFS.map(row => row.etf))).min(1).max(3).optional()
+    .describe("最多 3 只 SPDR 板块 ETF（如 XLY、XLRE）。可与 baskets/symbols 单独或组合使用。"),
+  baskets: z.array(customBasketSchema).min(1).max(3).optional()
+    .describe("最多 3 个自定义同业篮子（如美国住宅建筑商、AI 光模块），按市值加权或等权输出近 N 季整体营收增速、毛利率中位数、总经营现金流与总净债务。"),
+  symbols: z.array(symbolInput).min(2).max(30).optional()
+    .describe("快捷单篮子入口：直接传入股票列表（如 [\"DHI\",\"LEN\",\"PHM\",\"NVR\",\"TOL\"]）聚合该细分赛道财务。"),
   periods: z.number().int().min(1).max(12).default(4),
 }).strict();
 
-export async function compareIndustries(input: z.output<typeof industryComparison>) {
-  const industries = [];
-  for (const etf of new Set(input.etfs)) {
-    const data = await loadIndustryFinancials({ etf, quarters: 12, membership: input.membership }, { bounded: true });
-    const result = industryFinancialResponse(data)!;
-    industries.push({
-      etf: result.etf, name: result.nameZh, holdingsDate: result.holdingsDate, holdingsStale: result.holdingsStale,
-      sourceUpdatedAt: result.sourceUpdatedAt,
-      history: result.history.slice(-input.periods).map(row => row[input.basis]),
-    });
+export const industryComparisonAdmin = z.object({
+  ...industryComparisonBaseFields,
+  etfs: z.array(z.enum(GICS_SECTOR_DEFS.map(row => row.etf))).min(1).optional(),
+  baskets: z.array(customBasketAdminSchema).min(1).optional(),
+  symbols: z.array(symbolInput).min(2).optional(),
+  periods: z.number().int().min(1).max(40).default(12),
+}).strict();
+
+export type IndustryComparisonInput =
+  | z.output<typeof industryComparison>
+  | z.output<typeof industryComparisonAdmin>;
+
+export function prepareCompareIndustries(input: IndustryComparisonInput) {
+  const baskets = [
+    ...(input.baskets ?? []),
+    ...(input.symbols?.length ? [{ name: input.basketName ?? "Custom Basket", symbols: input.symbols, weighting: input.weighting }] : []),
+  ];
+  const etfs = [...new Set(input.etfs ?? [])];
+  if (!etfs.length && !baskets.length) {
+    throw new MarketError("INVALID_INPUT", "请至少提供 etfs、baskets 或 symbols 之一");
   }
+  const cost = 4
+    + etfs.length * (input.membership === "historical" ? 14 : 8)
+    + baskets.reduce((sum, b) => sum + 4 + Math.ceil(b.symbols.length / 5), 0);
+
   return {
-    industries, financialBasis: input.basis, membership: input.membership,
-    units: { monetary: "USD", marginsAndGrowth: "fraction", weightCoverage: "fraction" },
-    websiteUrl: absoluteUrl("/equity/industries"),
+    cost,
+    run: async ({ adminExempt = false }: { adminExempt?: boolean } = {}) => {
+      if (!adminExempt) {
+        if (etfs.length > 3) throw new MarketError("INVALID_INPUT", "Pro 用户单次最多比较 3 只板块 ETF");
+        if (baskets.length > 3) throw new MarketError("INVALID_INPUT", "Pro 用户单次最多比较 3 个自定义篮子");
+        if (baskets.some(b => b.symbols.length > 30)) throw new MarketError("INVALID_INPUT", "Pro 用户每个自定义篮子最多 30 只成分股");
+        if (input.periods > 12) throw new MarketError("INVALID_INPUT", "Pro 用户最多返回 12 个季度");
+      }
+      const industries = [];
+      const quartersFetch: 12 | 20 | 40 = input.periods <= 12 ? 12 : input.periods <= 20 ? 20 : 40;
+      for (const etf of etfs) {
+        const data = await loadIndustryFinancials({ etf, quarters: quartersFetch, membership: input.membership }, { bounded: true });
+        const result = industryFinancialResponse(data)!;
+        industries.push({
+          etf: result.etf, name: result.nameZh, holdingsDate: result.holdingsDate, holdingsStale: result.holdingsStale,
+          sourceUpdatedAt: result.sourceUpdatedAt,
+          history: result.history.slice(-input.periods).map(row => row[input.basis]),
+        });
+      }
+      const customBaskets = [];
+      for (const basket of baskets) {
+        const result = await loadCustomBasketFinancials({
+          name: basket.name,
+          symbols: basket.symbols,
+          basis: input.basis,
+          periods: input.periods,
+          weighting: basket.weighting,
+        }, { bounded: true });
+        customBaskets.push(result);
+      }
+      return {
+        industries,
+        ...(customBaskets.length ? { customBaskets } : {}),
+        financialBasis: input.basis,
+        membership: input.membership,
+        units: { monetary: "USD", marginsAndGrowth: "fraction", weightCoverage: "fraction" },
+        websiteUrl: absoluteUrl("/equity/industries"),
+      };
+    },
   };
+}
+
+export async function compareIndustries(input: z.output<typeof industryComparison>) {
+  return prepareCompareIndustries(input).run({ adminExempt: false });
 }
 
 export const SEARCH_SECURITIES_PRO_MAX_LIMIT = 30;
