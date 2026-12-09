@@ -136,24 +136,39 @@ test("stock charts share the stock pool, edit both axes and save with a template
     ? route.fulfill({ json: { overwritten: false, template: route.request().postDataJSON() } })
     : route.continue());
   await page.goto("/equity/data", { waitUntil: "domcontentloaded" });
-  await (mobile ? page.getByRole("tab", { name: "图表" }) : page.getByRole("button", { name: "图表", exact: true })).click();
+  await page.getByRole("tab", { name: "图表" }).filter({ visible: true }).click();
   const board = page.getByRole("region", { name: "股票图表工作区" });
   await board.getByRole("button", { name: "应用半导体四图模板" }).click();
   await expect(board.locator("canvas")).toHaveCount(4);
-  await board.getByRole("button", { name: "移除股票 AMD" }).click();
-  await expect(board.getByRole("button", { name: "移除股票 AMD" })).toHaveCount(0);
-  await board.getByRole("button", { name: /设置.*营业收入/ }).click();
-  const editor = board.getByRole("complementary", { name: "单图设置" }).filter({ visible: true });
+  if (mobile) {
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+  }
+  const panel = (mobile
+    ? board.getByRole("dialog", { name: "图表配置面板" })
+    : board.getByRole("complementary", { name: "图表配置面板" })
+  ).filter({ visible: true });
+  await panel.getByRole("button", { name: "股票", exact: true }).click();
+  const amdRow = panel.getByRole("button", { name: /\bAMD\b/ });
+  await amdRow.click();
+  await expect(amdRow.locator("input[type=checkbox]")).not.toBeChecked();
+  await panel.getByRole("button", { name: "图形设置", exact: true }).click();
+  await panel.getByRole("button", { name: "单图设置", exact: true }).click();
+  await panel.getByRole("button", { name: /营业收入/ }).click();
   const [dual] = await Promise.all([
     page.waitForRequest((req) => req.url().endsWith("/stock-data/charts") && req.postDataJSON()?.chart.secondary?.indicatorId === "fs.grossMargin"),
-    editor.getByLabel("右轴指标").selectOption("fs.grossMargin"),
+    panel.getByLabel("右轴指标").selectOption("fs.grossMargin"),
   ]);
   expect(dual.postDataJSON().symbols).toEqual(["NVDA", "AVGO"]);
-  await editor.getByLabel("图型").selectOption("area");
-  await editor.getByText("曲线配色", { exact: true }).click();
-  await editor.getByLabel("NVDA 的图表颜色").fill("#5353a0");
+  await panel.getByRole("button", { name: "面积图", exact: true }).click();
+  await panel.getByLabel("NVDA 的图表颜色").fill("#5353a0");
+  if (mobile) {
+    await panel.getByRole("button", { name: "完成", exact: true }).click();
+  }
   expect(await board.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
 
+  if (mobile) {
+    await page.getByLabel("更多操作").click();
+  }
   await page.getByRole("button", { name: "保存模板", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "保存模板" });
   await dialog.getByLabel("模板名称").fill("半导体四图验收");

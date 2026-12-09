@@ -315,9 +315,14 @@ export default function StockChartsWorkspace({
     onEdit(remaining[0]?.id ?? null);
   };
 
-  const handleSelectCard = (id: string) => {
+  const handleSelectCard = (id: string, openDrawerOnMobile = false) => {
     onEdit(id);
     if (sideTab === "settings") setPropsSubTab("single");
+    if (openDrawerOnMobile) {
+      setSideTab("settings");
+      setPropsSubTab("single");
+      onMobileSheetOpenChange(true);
+    }
   };
 
   const openSideTab = (tab: StockChartSideTab) => {
@@ -404,7 +409,7 @@ export default function StockChartsWorkspace({
                   display={boardDisplay}
                   selected={activeChart?.id === chart.id}
                   linkCrosshair={linkCrosshair}
-                  onSelect={() => handleSelectCard(chart.id)}
+                  onSelect={() => handleSelectCard(chart.id, true)}
                 />
               ))}
             </div>
