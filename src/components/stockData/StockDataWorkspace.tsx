@@ -54,7 +54,6 @@ const StockChartsWorkspace = dynamic(() => import("./StockChartsWorkspace"), { s
 type Draft = { stocks: PickedStock[]; columns: ColumnSpec[]; charts?: StockChartBoard; chartName?: string };
 type Editor = { mode: "add"; defs: IndicatorDef[] } | { mode: "edit"; keys: string[] };
 type MobileTab = "stocks" | "indicators" | "table" | "charts";
-type LeftTab = "indicators" | "templates";
 
 const DRAFT_KEY = "gekko.stockData.draft.v1";
 const PUBLIC_INDICATORS = INDICATORS.map(publicIndicator);
@@ -150,10 +149,10 @@ export function StockDataWorkspace() {
     onLocalCrosshairTimeLabel,
     onLocalVisibleRange,
   } = useMacroPageSync();
-  const [leftTab, setLeftTab] = useState<LeftTab>("indicators");
   const [myTemplates, setMyTemplates] = useState<StockDataTemplate[] | null>(null);
   const [templateError, setTemplateError] = useState("");
   const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
+  const [mobileTemplateOpen, setMobileTemplateOpen] = useState(false);
   const templateMenuRef = useRef<HTMLDivElement | null>(null);
   const [saving, setSaving] = useState<{ name: string; withStocks: boolean; busy: boolean; error: string } | null>(null);
   const [filterDraft, setFilterDraft] = useState<ResultFilter>({ columnKey: "$symbol", op: "contains", value: "" });
@@ -267,7 +266,7 @@ export function StockDataWorkspace() {
       setTemplateError(tr("网络异常，模板未加载"));
     }
   }, [tr]);
-  useEffect(() => { if ((leftTab === "templates" || templateMenuOpen) && myTemplates == null) void loadTemplates(); }, [leftTab, templateMenuOpen, myTemplates, loadTemplates]);
+  useEffect(() => { if ((templateMenuOpen || mobileTemplateOpen) && myTemplates == null) void loadTemplates(); }, [templateMenuOpen, mobileTemplateOpen, myTemplates, loadTemplates]);
   // 「加载模板」下拉：点外部或按 Esc 关闭
   useEffect(() => {
     if (!templateMenuOpen) return;
@@ -529,15 +528,23 @@ export function StockDataWorkspace() {
       }
       if (seq !== applySeq.current) return;
       setDraft((d) => ({
-        columns, stocks: stocks ?? d.stocks,
+        columns,
+        stocks: stocks ?? d.stocks,
         charts: canUseCharts && t.charts ? { ...t.charts, ...(withStocks ? {} : { symbols: undefined }) } : undefined,
         chartName: canUseCharts && t.charts ? t.name : undefined,
       }));
       setChartEditing(null);
-      if (canUseCharts && t.charts?.charts.length) setMobileTab("charts");
       setSort(null);
       setSelectedCols(new Set());
-      showToast(tr("已应用「{name}」：{length} 列{v2}，点「提取数据」刷新", { name: t.name, length: columns.length, v2: stocks ? tr("、{length} 只股票", { length: stocks.length }) : "" }), true);
+      showToast(
+        tr("已应用「{name}」：{length} 列{v2}{v3}", {
+          name: t.name,
+          length: columns.length,
+          v2: stocks ? tr("、{length} 只股票", { length: stocks.length }) : "",
+          v3: showCharts ? "" : tr("，点「提取数据」刷新"),
+        }),
+        !showCharts,
+      );
     } finally {
       if (seq === applySeq.current) setApplyingTemplate(false);
     }
@@ -590,8 +597,8 @@ export function StockDataWorkspace() {
   const canAddCharts = (draft.charts?.charts.length ?? 0) < MAX_STOCK_CHARTS;
   const saveAction = {
     label: tr("保存模板"), run: () => setSaving({
-      name: showCharts ? draft.chartName ?? "" : "",
-      withStocks: Boolean(showCharts && draft.charts?.symbols?.length && draft.stocks.length),
+      name: draft.chartName ?? "",
+      withStocks: draft.stocks.length > 0,
       busy: false, error: "",
     }),
     disabled: !draft.columns.length && !(canUseCharts && draft.charts?.charts.length),
@@ -618,9 +625,9 @@ export function StockDataWorkspace() {
     { label: tr("导出 Excel"), run: () => void exportXlsx(), disabled: !canExport },
     { label: tr("导出 CSV"), run: exportCsv, disabled: !canExport },
   ];
-  // 手机「⋯」菜单：模板操作在前（加载模板跳到「指标 → 模板」标签），图表页只保留模板操作
+  // 手机「⋯」菜单：统一模板入口（表格与图表共用同一份模板面板）
   const mobileActions = [
-    { label: tr("加载模板"), run: () => { setLeftTab("templates"); setMobileTab("indicators"); }, disabled: false },
+    { label: tr("加载模板"), run: () => setMobileTemplateOpen(true), disabled: false },
     saveAction,
     ...(showCharts ? [] : actions),
   ];
@@ -1016,25 +1023,10 @@ export function StockDataWorkspace() {
           style={{ ["--sd-left-w" as string]: `${layout.leftWidthPx}px` }}
         >
           <div className={`min-h-0 flex-col md:flex md:flex-[3] md:border-b md:border-fs-border ${mobileTab === "indicators" ? "flex flex-1" : "hidden"}`}>
-            <div role="tablist" aria-label={tr("指标与模板")} className="flex border-b border-fs-border">
-              {([["indicators", tr("指标库")], ["templates", tr("模板")]] as [LeftTab, string][]).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={leftTab === id}
-                  onClick={() => setLeftTab(id)}
-                  className={`min-h-9 md:min-h-7 flex-1 text-sm md:text-xs ${leftTab === id ? "border-b-2 border-fs-accent font-semibold" : "text-fs-muted"}`}
-                >
-                  {label}
-                </button>
-              ))}
+            <div className="flex shrink-0 items-center border-b border-fs-border px-3 py-1.5 text-xs font-semibold text-fs-text">
+              {tr("指标库")}
             </div>
-            {leftTab === "indicators" ? (
-              <IndicatorPanel indicators={PUBLIC_INDICATORS} onAdd={addIndicators} />
-            ) : (
-                <TemplatePanel system={SYSTEM_TEMPLATES} mine={myTemplates} loadError={templateError} applying={applyingTemplate} onApply={(t, w) => void applyTemplate(t, w)} onDelete={(t) => void deleteTemplate(t)} />
-            )}
+            <IndicatorPanel indicators={PUBLIC_INDICATORS} onAdd={addIndicators} />
           </div>
           <div className={`min-h-0 flex-col md:flex md:flex-[2] ${mobileTab === "stocks" ? "flex flex-1" : "hidden"}`}>
             <StockPoolPanel inTable={inTable} onAdd={addStocks} remainingSlots={MAX_SYMBOLS - draft.stocks.length} />
@@ -1085,16 +1077,80 @@ export function StockDataWorkspace() {
               aria-label={tr("模板名称")}
               className="mt-3 min-h-10 md:min-h-8 w-full rounded-lg border border-fs-border bg-fs-elevated px-3 text-sm md:text-xs"
             />
-            <label className="mt-3 flex min-h-9 md:min-h-7 items-center gap-2 text-sm md:text-xs">
-              <input type="checkbox" checked={saving.withStocks} disabled={!draft.stocks.length} onChange={(e) => setSaving({ ...saving, withStocks: e.target.checked })} />
-              {tr("连同当前 {length} 只股票一起保存", { length: draft.stocks.length })}
-            </label>
+            <fieldset className="mt-3 space-y-1.5">
+              <legend className="text-xs font-medium text-fs-muted">{tr("模板类型")}</legend>
+              <label className={`flex cursor-pointer items-start gap-2 rounded-lg border px-2.5 py-2 text-xs ${saving.withStocks ? "border-fs-accent bg-fs-accent-soft/50" : "border-fs-border"} ${!draft.stocks.length ? "opacity-45" : ""}`}>
+                <input
+                  type="radio"
+                  name="templateKind"
+                  className="mt-0.5 accent-fs-accent"
+                  checked={saving.withStocks}
+                  disabled={!draft.stocks.length}
+                  onChange={() => setSaving({ ...saving, withStocks: true })}
+                />
+                <span>
+                  <span className="block font-medium text-fs-text">{tr("专题 / 行业模板")}</span>
+                  <span className="block text-[11px] text-fs-muted">{tr("含当前 {length} 只股票 + 表格列 + 图表，适合行业专题研究", { length: draft.stocks.length })}</span>
+                </span>
+              </label>
+              <label className={`flex cursor-pointer items-start gap-2 rounded-lg border px-2.5 py-2 text-xs ${!saving.withStocks ? "border-fs-accent bg-fs-accent-soft/50" : "border-fs-border"}`}>
+                <input
+                  type="radio"
+                  name="templateKind"
+                  className="mt-0.5 accent-fs-accent"
+                  checked={!saving.withStocks}
+                  onChange={() => setSaving({ ...saving, withStocks: false })}
+                />
+                <span>
+                  <span className="block font-medium text-fs-text">{tr("通用指标模板")}</span>
+                  <span className="block text-[11px] text-fs-muted">{tr("仅保存表格列与图表，不绑定股票，可复用到任意公司")}</span>
+                </span>
+              </label>
+            </fieldset>
             {saving.error ? <p role="alert" className="mt-2 text-sm md:text-xs text-fs-accent">{saving.error}</p> : null}
             <div className="mt-4 flex justify-end gap-2">
               <button type="button" disabled={saving.busy} onClick={() => setSaving(null)} className="min-h-10 md:min-h-8 rounded-lg border border-fs-border px-4 text-sm md:text-xs">{tr("取消")}</button>
               <button type="submit" disabled={saving.busy} className="min-h-10 md:min-h-8 rounded-lg bg-fs-accent px-4 text-sm md:text-xs text-white disabled:opacity-40">{saving.busy ? tr("保存中…") : tr("保存")}</button>
             </div>
           </form>
+        </div>
+      ) : null}
+
+      {mobileTemplateOpen ? (
+        <div
+          className="fixed inset-0 z-[190] flex flex-col justify-end bg-black/30 md:hidden"
+          role="presentation"
+          onClick={() => setMobileTemplateOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={tr("加载模板")}
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[78vh] flex-col rounded-t-2xl border-t border-fs-border bg-fs-bg shadow-xl"
+          >
+            <div className="flex shrink-0 items-center justify-between border-b border-fs-border px-4 py-2.5">
+              <h2 className="text-sm font-semibold text-fs-text">{tr("加载模板")}</h2>
+              <button
+                type="button"
+                onClick={() => setMobileTemplateOpen(false)}
+                className="min-h-8 rounded-md border border-fs-border px-2.5 text-xs text-fs-text"
+              >
+                {tr("关闭")}
+              </button>
+            </div>
+            <TemplatePanel
+              system={SYSTEM_TEMPLATES}
+              mine={myTemplates}
+              loadError={templateError}
+              applying={applyingTemplate}
+              onApply={(t, w) => {
+                setMobileTemplateOpen(false);
+                void applyTemplate(t, w);
+              }}
+              onDelete={(t) => void deleteTemplate(t)}
+            />
+          </div>
         </div>
       ) : null}
 
