@@ -29,6 +29,17 @@ const HOUSING_ACTIVITY = [
   { id: "HOUST1F", measure: "starts", scope: "single_family", label: "单户新屋开工", aliases: ["单户新屋开工", "单户住宅开工", "单户开工", "single-family housing starts"] },
 ] as const;
 
+const HOUSING_PRICE_ALIASES: Record<string, readonly string[]> = {
+  HPIPONM226S: ["FHFA", "FHFA房价", "FHFA房价指数", "美国FHFA房价", "FHFA House Price Index", "Purchase-Only HPI"],
+  USSTHPI: ["FHFA", "FHFA房价", "FHFA全交易房价", "美国FHFA房价", "FHFA All-Transactions House Price Index"],
+};
+
+const INDICATOR_HISTORY_NOTES: Record<string, string> = {
+  EXHOSLUSM495S: "NAR 许可限制 FRED 仅滚动提供近 1 年历史，站内持续向后累积；若需 2000 年前长周期住房销量分析，请改用新屋销售（fred:HSN1F，1963 起）、新屋开工（fred:HOUST，1959 起）或建筑许可（fred:PERMIT，1960 起）。",
+};
+
+const NAHB_QUERY_PATTERN = /\bnahb\b|建筑商信心|住宅建筑商指数|home\s*builder\s*confidence|housing\s*market\s*index/i;
+
 export function housingIndicatorBasis(key: string) {
   const seriesId = key.replace(/^fred:/i, "").toUpperCase();
   const item = HOUSING_ACTIVITY.find(series => series.id === seriesId);
@@ -103,7 +114,9 @@ export function describeIndicator(row: Instrument) {
     frequency: nativeFrequency(row.freqLabel), nativeFrequencyLabel: row.freqLabel,
     unit: known?.unit ?? row.unit, nativeUnit: row.unit, currency: known?.currency ?? m.currency ?? null,
     market: inferInstrumentCountryCode(row), location: known?.location ?? m.location ?? m.countryNameZh ?? null,
-    instrumentType, basis, aliases: known?.aliases ?? WPSR_ALIASES[row.code] ?? housing?.aliases ?? [],
+    instrumentType, basis,
+    aliases: known?.aliases ?? WPSR_ALIASES[row.code] ?? housing?.aliases ?? HOUSING_PRICE_ALIASES[row.fredSeriesId ?? ""] ?? [],
+    historyNote: INDICATOR_HISTORY_NOTES[row.fredSeriesId ?? ""] ?? null,
     contractMonth: null,
     continuousContractRule: instrumentType === "futures" ? (row.code === "nymex_wti_futures" ? "Yahoo CL=F 连续合约；供应商未公开可核实的逐日换月表，不视为固定月份合约" : "未知，不自动推断换月或复权规则") : null,
     metadataUpdatedAt: row.updatedAt.toISOString(), lastUpdatedAt: typeof m.dataLastSyncedAtIso === "string" ? m.dataLastSyncedAtIso : null,
@@ -146,6 +159,7 @@ export async function searchMarketIndicators(raw: unknown, options?: { unrestric
   const codes = Object.entries(WPSR_ALIASES).filter(([, aliases]) => matchesAlias(aliases)).map(([code]) => code);
   if (tokens.includes("cpi")) ids.push(...Object.keys(CPI_BASIS));
   ids.push(...HOUSING_ACTIVITY.filter(item => item.measure === housingRequest?.measure || matchesAlias([...item.aliases])).map(item => item.id));
+  ids.push(...Object.entries(HOUSING_PRICE_ALIASES).filter(([, aliases]) => matchesAlias([...aliases])).map(([id]) => id));
   const lookupTerms = keywords.length ? keywords.flatMap(term => term === "cpi" ? [term, ...CPI_LABELS] : [term])
     : qualifiers.flatMap(term => SEARCH_QUALIFIERS[term]!);
   const alternatives: Prisma.InstrumentWhereInput[] = [...new Set([subject, ...lookupTerms])]
@@ -207,12 +221,16 @@ export async function searchMarketIndicators(raw: unknown, options?: { unrestric
   const alternative = housingRequest && !ranked.length
     ? HOUSING_ACTIVITY.find(item => item.measure === housingRequest.measure && item.scope !== housingRequest.scope &&
       rows.some(row => row.fredSeriesId === item.id)) : null;
+  const nahbNote = !ranked.length && NAHB_QUERY_PATTERN.test(p.query)
+    ? "NAHB 建筑商信心指数（HMI）为 NAHB 专有付费指标，FRED 未开放免费历史序列；可使用站内公开替代指标：建筑许可（fred:PERMIT）、单户新屋开工（fred:HOUST1F）、新屋销售（fred:HSN1F）、30Y 房贷利率（fred:MORTGAGE30US）、FHFA 房价指数（fred:HPIPONM226S）与 Case-Shiller 房价（fred:CSUSHPINSA）。"
+    : undefined;
   return {
     ...(housingRequest && !ranked.length && {
       scopeNote: `站内未找到符合「${housingRequest.label}」口径的指标。${alternative
         ? `可另查 ${alternative.id}（${alternative.label}）作为不同口径的参考，结果中须说明差异。`
         : ""}`,
     }),
+    ...(!housingRequest && nahbNote && { scopeNote: nahbNote }),
     indicators: await Promise.all(ranked.slice(0, p.limit).map(async ({ indicator }) => ({ ...indicator, ...await indicatorCoverage(indicator.indicatorId) }))),
     truncated: ranked.length > p.limit,
     note: "只返回数据库已登记的宏观序列；不将现货替换为期货。未知字段为 null。",

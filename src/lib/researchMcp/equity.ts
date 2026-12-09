@@ -178,12 +178,13 @@ export async function getStockDisclosures(symbol: string) {
 export async function getStockGuidance(symbol: string) {
   const row = await security(symbol);
   const data = await loadManagementGuidance(row.symbol, row.cik, { maxFilings: 24, includeDelivery: false });
-  const guidance = data.series.map(s => s.latest).sort((a, b) => b.disclosedOn.localeCompare(a.disclosedOn));
+  const ordered = [...data.series].sort((a, b) => b.latest.disclosedOn.localeCompare(a.latest.disclosedOn));
   return {
     symbol: row.symbol, asOf: data.asOf, coverage: data.coverage,
-    truncated: data.coverage.truncated || guidance.length > 20,
-    guidance: guidance.slice(0, 20).map(g => ({
+    truncated: data.coverage.truncated || ordered.length > 20,
+    guidance: ordered.slice(0, 20).map(({ latest: g, change }) => ({
       metric: g.metric, basis: g.basis, target: g.target, value: g.value, status: g.status,
+      guidanceAction: g.action ?? null, change,
       disclosedOn: g.disclosedOn, dateBasis: g.dateBasis, sourceUrl: safeFilingUrl(g.sourceUrl),
       evidence: g.evidence.slice(0, 500),
     })),

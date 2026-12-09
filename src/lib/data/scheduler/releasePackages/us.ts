@@ -379,6 +379,19 @@ export const US_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
       fredSeriesIds: ["CSUSHPINSA"],
     },
   }),
+  pkg("us.fhfa.hpi", "美国 FHFA 房价指数", {
+    labelEn: "FHFA House Price Index",
+    granularity: "MONTHLY",
+    sortOrder: 151,
+    calendar: {
+      countryCodes: ["US"],
+      keywords: ["fhfa house price", "house price index", "housing price index"],
+      excludeKeywords: ["case-shiller"],
+    },
+    members: {
+      fredSeriesIds: ["HPIPONM226S", "USSTHPI"],
+    },
+  }),
   pkg("us.fed.m2", "美国 H.6 货币供应量与准备金", {
     granularity: "MONTHLY",
     sortOrder: 160,

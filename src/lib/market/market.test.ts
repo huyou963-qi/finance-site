@@ -495,6 +495,7 @@ test("P1-1: resample-before-limit and 5000-point Pro scalar cap break the 1000-p
     quantile: 0.5,
   });
   assert.equal(q50.validSamples, weekdays.length);
+  assert.ok("sampleRange" in q50);
   assert.equal(q50.sampleRange?.from, "2016-01-04");
   assert.equal(q50.sampleRange?.to, "2025-12-31");
   assert.equal("sampleDates" in q50, false);
@@ -513,4 +514,54 @@ test("P1-1: resample-before-limit and 5000-point Pro scalar cap break the 1000-p
   assert.ok(qYoy.points[0]!.value != null && qYoy.points[0]!.value > 0);
   assert.equal(qYoy.lookback?.startDate, "2019-04-01");
   assert.equal(qYoy.lookback?.endDate, "2019-06-30");
+});
+
+test("P1-4: FHFA HPI discovery, EXHOSLUSM495S historyNote, NAHB scopeNote, and event-series release package linkage", async t => {
+  fixture(t);
+  const [indicators] = await market;
+  const { inferReleasePackagesForEvent, releasePackagesForMacroKey } = await import("../researchMcp/content");
+
+  const fhfaMonthly = {
+    ...wti,
+    id: "44444444-4444-4444-8444-444444444444",
+    code: "sched_fred_HPIPONM226S",
+    fredSeriesId: "HPIPONM226S",
+    name: "FHFA 购房房价指数（季调）",
+    freqLabel: "月",
+    unit: "指数(1991-01=100)",
+    metadata: { countryCode: "US" },
+  } as unknown as Instrument;
+  const exHome = {
+    ...wti,
+    id: "55555555-5555-4555-8555-555555555555",
+    code: "sched_fred_EXHOSLUSM495S",
+    fredSeriesId: "EXHOSLUSM495S",
+    name: "成屋销售",
+    freqLabel: "月",
+    unit: "套(SAAR)",
+    metadata: { countryCode: "US" },
+  } as unknown as Instrument;
+
+  t.mock.method(prisma.instrument, "findMany", async () => [fhfaMonthly, exHome]);
+
+  // 1. FHFA HPI is discoverable via English/Chinese aliases
+  for (const q of ["FHFA", "美国FHFA房价", "HPIPONM226S"]) {
+    const res = await indicators.searchMarketIndicators({ query: q });
+    assert.equal(res.indicators[0]?.catalogKey, "fred:HPIPONM226S", q);
+  }
+
+  // 2. EXHOSLUSM495S carries explicit NAR historyNote
+  const exDesc = indicators.describeIndicator(exHome);
+  assert.match(exDesc.historyNote ?? "", /NAR.*HSN1F/);
+
+  // 3. NAHB search returns clear proprietary scopeNote pointing to public alternatives
+  const nahb = await indicators.searchMarketIndicators({ query: "美国NAHB建筑商信心" });
+  assert.equal(nahb.indicators.length, 0);
+  assert.match(nahb.scopeNote ?? "", /NAHB.*HPIPONM226S/);
+
+  // 4. Bidirectional event <-> macro release package linkage
+  const inferred = inferReleasePackagesForEvent("美国 FHFA 房价指数月率公布", []);
+  assert.ok(inferred.some(p => p.id === "us.fhfa.hpi"));
+  const reverse = releasePackagesForMacroKey("fred:HPIPONM226S");
+  assert.ok(reverse.some(p => p.id === "us.fhfa.hpi"));
 });

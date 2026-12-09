@@ -50,7 +50,7 @@ import {
   ownershipMonitorInput, prepareOwnershipMonitor, prepareScreener, prepareSearchSecurities, quarterlyFinancialsInput,
   screenStocks, screenStocksAdmin, searchSecuritiesAdminInput, searchSecuritiesInput, stockEvidence,
 } from "./equity";
-import { contentFeatures, getResearchContent, searchResearchContent, type ResearchContent } from "./content";
+import { contentFeatures, getResearchContent, releasePackagesForMacroKey, searchResearchContent, type ResearchContent } from "./content";
 import { forecastFeatures, getForecastSummary } from "./forecasts";
 import {
   factorResearchInput, getMyQuantReport, listMyQuantReports, prepareFactorResearch, prepareRegime, quantReportFeatures,
@@ -195,9 +195,12 @@ function prepareStockQuery(input: z.infer<typeof stockQuery>) {
 }
 
 function publicMacro(i: ReturnType<typeof describeIndicator>) {
+  const releasePackageId = releasePackagesForMacroKey(i.catalogKey)[0]?.id ?? null;
   return {
-    indicatorId: i.indicatorId, name: i.name, nameEn: i.nameEn, frequency: i.frequency,
+    indicatorId: i.indicatorId, catalogKey: i.catalogKey, name: i.name, nameEn: i.nameEn, frequency: i.frequency,
     unit: i.unit, currency: i.currency, instrumentType: i.instrumentType, location: i.location, basis: i.basis,
+    releasePackageId,
+    ...(i.historyNote ? { historyNote: i.historyNote } : {}),
     lastUpdatedAt: i.lastUpdatedAt, websiteUrl: absoluteUrl("/macro"),
   };
 }
@@ -522,11 +525,17 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
     .filter(kind => user.enabledFeatures.includes(contentFeatures[kind]));
   if (contentKinds.length) {
     const kind = z.enum(contentKinds);
-    const contentSearch = search.extend({ kind, offset: z.number().int().min(0).max(100).default(0) });
+    const contentSearch = z.object({
+      kind,
+      query: z.string().trim().min(1).max(100).optional().describe("检索关键词；当 kind=event 且提供了 macroKey 时可省略。"),
+      macroKey: z.string().trim().min(1).max(100).optional().describe("仅 kind=event 可用：按宏观指标 ID 或 catalogKey（如 fred:HPIPONM226S）反查关联发布事件。"),
+      limit: z.number().int().min(1).max(20).default(10),
+      offset: z.number().int().min(0).max(100).default(0),
+    }).strict();
     const contentGet = z.object({ kind, id: z.string().min(1).max(120), offset: z.number().int().min(0).max(1_000_000).default(0) }).strict();
-    register("search_research", "按类型检索已发布专题文章、周报或公开市场事件，返回可供读取的 ID。", contentSearch, undefined,
-      input => ({ cost: 2, run: () => searchResearchContent(input.kind, input.query, input.limit, input.offset) }));
-    register("get_research", "按搜索返回的类型和 ID 读取正文或事件内容。按 nextOffset 翻页。", contentGet, undefined,
+    register("search_research", "按类型检索已发布专题文章、周报或公开市场事件，返回可供读取的 ID；event 类型返回关联宏观指标并支持按 macroKey 反查事件。", contentSearch, undefined,
+      input => ({ cost: 2, run: () => searchResearchContent(input.kind, input.query, input.limit, input.offset, { macroKey: input.macroKey }) }));
+    register("get_research", "按搜索返回的类型和 ID 读取正文或事件内容（事件含关联宏观指标与结构化发布字段）。按 nextOffset 翻页。", contentGet, undefined,
       input => ({ cost: 2, run: () => getResearchContent(input.kind, input.id, input.offset) }));
   }
 

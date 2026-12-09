@@ -42,7 +42,13 @@ function housingFredSourceMeta(fredId: string): { source: string; sourceUpdateNo
     return { source: "Census/FRED", sourceUpdateNote: "新屋销售月报（New Residential Sales）" };
   }
   if (fredId === "EXHOSLUSM495S") {
-    return { source: "NAR/FRED", sourceUpdateNote: "成屋销售月报（NAR）" };
+    return { source: "NAR/FRED", sourceUpdateNote: "成屋销售月报（NAR 许可仅滚动提供近 1 年历史，站内持续累积；长周期分析可用 HSN1F/HOUST/PERMIT）" };
+  }
+  if (fredId === "HPIPONM226S") {
+    return { source: "FHFA/FRED", sourceUpdateNote: "FHFA 购房房价指数月报（Purchase-Only，季调，1991 起）" };
+  }
+  if (fredId === "USSTHPI") {
+    return { source: "FHFA/FRED", sourceUpdateNote: "FHFA 全交易房价指数季报（All-Transactions，1975 起）" };
   }
   if (fredId === "MORTGAGE30US" || fredId === "MORTGAGE15US") {
     return { source: "Freddie Mac/FRED", sourceUpdateNote: "PMMS 周度（每周四）" };
@@ -113,7 +119,7 @@ export function buildHousingInstrumentMetadata(
   return next;
 }
 
-/** 本维度新 seed 的 10 条 FRED 序列 */
+/** 本维度新 seed 的 12 条 FRED 序列 */
 export const HOUSING_FRED_SERIES: readonly HousingFredSeedRow[] = [
   housingFredRow("PERMIT", "建筑许可", "固定资产与地产", "月", "MONTHLY", "千套(SAAR)", "calendar", "us.bls.housing_starts"),
   housingFredRow("HOUST1F", "单户新屋开工", "固定资产与地产", "月", "MONTHLY", "千套(SAAR)", "calendar", "us.bls.housing_starts"),
@@ -121,6 +127,8 @@ export const HOUSING_FRED_SERIES: readonly HousingFredSeedRow[] = [
   housingFredRow("HSN1F", "新屋销售", "固定资产与地产", "月", "MONTHLY", "千套(SAAR)", "calendar", "us.census.new_home_sales"),
   housingFredRow("MSACSR", "新屋可售月数", "固定资产与地产", "月", "MONTHLY", "月", "calendar", "us.census.new_home_sales"),
   housingFredRow("EXHOSLUSM495S", "成屋销售", "固定资产与地产", "月", "MONTHLY", "套(SAAR)", "calendar", "us.nar.existing_home_sales"),
+  housingFredRow("HPIPONM226S", "FHFA 购房房价指数（季调）", "固定资产与地产", "月", "MONTHLY", "指数(1991-01=100)", "calendar", "us.fhfa.hpi"),
+  housingFredRow("USSTHPI", "FHFA 全交易房价指数", "固定资产与地产", "季", "QUARTERLY", "指数(1980Q1=100)", "probe", "us.fhfa.hpi"),
   housingFredRow("MORTGAGE30US", "30Y 抵押利率", "固定资产与地产", "周", "WEEKLY", "%", "probe", "us.freddiemac.pmms"),
   housingFredRow("MORTGAGE15US", "15Y 抵押利率", "固定资产与地产", "周", "WEEKLY", "%", "probe", "us.freddiemac.pmms"),
   housingFredRow("RHORUSQ156N", "自有住房率", "固定资产与地产", "季", "QUARTERLY", "%", "probe", "us.census.homeownership"),

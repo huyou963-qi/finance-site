@@ -160,3 +160,49 @@ test("delivery never revives superseded, conflicting or withdrawn guidance; igno
   assert.equal(buildGuidanceDeliveries([a, b, withdrawal], [actual]).length, 0);
   assert.equal(buildGuidanceDeliveries([a, b, { ...withdrawal, disclosedOn: "2026-10-05" }], [actual])[0].outcome, "below");
 });
+
+test("P1-3 v5: parses approximate ranges, trailing comparisons, homebuilder phrasing, reaffirming, and multi-metric period sentences", () => {
+  // 1. Approximate range + home sales qualifier + trailing comparison clause (LEN real-world Exhibit 99.1 style)
+  const len = parse("For the fourth quarter of 2026, we expect gross margin on home sales of approximately 15.5% to 16.0%, compared to 18.2% in the prior year.");
+  assert.equal(len.length, 1);
+  assert.equal(len[0].status, "active");
+  assert.equal(len[0].target.key, "Y2026Q4");
+  assert.deepEqual(len[0].value, { low: 15.5, high: 16.0, point: null, unit: "percent", qualifier: "range" });
+
+  // 2. Reaffirming verb + adjusted gross margin + action detection
+  const reaf = parse("The company is reaffirming full-year 2026 adjusted gross margin of 26.1% versus 25.8% previously.");
+  assert.equal(reaf.length, 1);
+  assert.equal(reaf[0].status, "active");
+  assert.equal(reaf[0].basis, "nonGaap");
+  assert.equal(reaf[0].target.key, "Y2026");
+  assert.equal(reaf[0].value?.point, 26.1);
+  assert.equal(reaf[0].action, "reaffirm");
+
+  // 3. Multi-metric single-period sentence with period inside sentence
+  const multi = parse("We expect fourth quarter of 2026 revenue of $8.0 billion to $8.5 billion and gross margin of approximately 15.5% to 16.0%.");
+  assert.equal(multi.length, 2);
+  assert.equal(multi[0].metric, "revenue");
+  assert.equal(multi[0].value?.low, 8e9);
+  assert.equal(multi[0].value?.high, 8.5e9);
+  assert.equal(multi[1].metric, "grossMargin");
+  assert.equal(multi[1].value?.low, 15.5);
+  assert.equal(multi[1].value?.high, 16.0);
+
+  // 4. Quarter without explicit year inherits fiscal year from Outlook heading; compact 4Q26 / FY26 Q4 supported
+  const inherited = parse("Fiscal 2026 Outlook\nSecond quarter gross margin is expected to be 15.5% to 16.0%.");
+  assert.equal(inherited.length, 1);
+  assert.equal(inherited[0].target.key, "FY2026Q2");
+  assert.equal(inherited[0].status, "active");
+  assert.equal(parseGuidanceTarget("FY26 Q4 Guidance")?.key, "FY2026Q4");
+  assert.equal(parseGuidanceTarget("4Q26 Outlook")?.key, "Y2026Q4");
+
+  // 5. Series-level guidanceAction tracks initiate / raise / lower / reaffirm / withdraw
+  const init = version("We expect GAAP revenue of $28 to $30 billion for Q3 FY2026.", "2026-03-01", "v1");
+  const raised = version("We expect GAAP revenue of $30 to $32 billion for Q3 FY2026.", "2026-05-01", "v2");
+  const lowered = version("We expect GAAP revenue of $26 to $28 billion for Q3 FY2026.", "2026-07-01", "v3");
+  const reaffirmed = version("We expect GAAP revenue of $26 to $28 billion for Q3 FY2026.", "2026-08-01", "v4");
+  assert.equal(buildGuidanceSeries([init])[0].latest.action, "initiate");
+  assert.equal(buildGuidanceSeries([init, raised])[0].latest.action, "raise");
+  assert.equal(buildGuidanceSeries([init, raised, lowered])[0].latest.action, "lower");
+  assert.equal(buildGuidanceSeries([lowered, reaffirmed])[0].latest.action, "reaffirm");
+});

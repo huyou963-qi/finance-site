@@ -1,7 +1,8 @@
 /** Company-issued outlook only. Pure parser/projections; never analyst consensus or model estimates. */
-export const GUIDANCE_PARSER_VERSION = 4;
+export const GUIDANCE_PARSER_VERSION = 5;
 export type GuidanceMetric = "revenue" | "grossMargin" | "eps" | "operatingExpenses" | "operatingIncome" | "capex" | "ocf" | "fcf" | "netLeverage";
 export type GuidanceBasis = "gaap" | "nonGaap" | "company" | "unspecified";
+export type GuidanceAction = "raise" | "lower" | "reaffirm" | "initiate" | "withdraw" | "update";
 export type GuidanceTarget = {
   key: string; label: string; horizon: "quarter" | "year" | "unknown";
   endDate: string | null;
@@ -14,6 +15,7 @@ export type GuidanceValue = {
 export type GuidanceRecord = {
   metric: GuidanceMetric; basis: GuidanceBasis; target: GuidanceTarget; value: GuidanceValue | null;
   status: "active" | "withdrawn" | "unparsed";
+  action?: GuidanceAction | null;
   sourceUrl: string; evidence: string;
 };
 export type GuidanceVersion = GuidanceRecord & {
@@ -35,17 +37,28 @@ const METRICS: [GuidanceMetric, RegExp][] = [
   ["capex", /\b(?:capital\s+expenditures?|capex)\b/i], ["ocf", /\b(?:operating\s+cash\s+flow|cash\s+flow\s+from\s+operations)\b/i],
   ["fcf", /\bfree\s+cash\s+flow\b/i], ["netLeverage", /\b(?:net\s+leverage|net\s+debt\s+to\s+(?:adjusted\s+)?EBITDA)\b/i], ["revenue", /\brevenues?\b/i],
 ];
-const FORWARD = /\b(?:expect(?:s|ed)?|outlook|guidance|forecast|anticipate[sd]?|project(?:s|ed)?|target(?:s|ing)?|plan(?:s|ned)?)\b/i;
+const FORWARD = /\b(?:expect(?:s|ed|ing)?|outlook|guidance|forecast(?:s|ed|ing)?|anticipate[sd]?|anticipating|project(?:s|ed|ing)?|target(?:s|ed|ing)?|plan(?:s|ned|ning)?|reaffirm(?:s|ed|ing)?|reiterate[sd]?|reiterating|maintain(?:s|ed|ing)?|rais(?:e[sd]?|ing)|lower(?:s|ed|ing)?|updat(?:e[sd]?|ing)|revis(?:e[sd]?|ing)|initiat(?:e[sd]?|ing)|confirm(?:s|ed|ing)?)\b/i;
 const WITHDRAW = /\b(?:withdraw(?:s|n|ing)?|suspend(?:s|ed|ing)?|no\s+longer\s+(?:providing|provide))\b/i;
 const FORECAST_NOUN = /\b(?:guidance|outlook|forecast)\b/i;
 const ACCOUNTING_PREFIX = /\b(?:non[- ]GAAP|GAAP|adjusted)\s*$/i;
 const TABLE_UNITS = /^\(in (millions|billions)(?:, except [^)]+)?\)$/i;
 
+export function detectGuidanceAction(text: string, status: GuidanceRecord["status"]): GuidanceAction | null {
+  if (status === "withdrawn") return "withdraw";
+  if (/\b(?:reaffirm(?:s|ed|ing)?|reiterate[sd]?|reiterating|maintain(?:s|ed|ing)?|confirm(?:s|ed|ing)?)\b/i.test(text)) return "reaffirm";
+  if (/\b(?:rais(?:e[sd]?|ing)|lift(?:s|ed|ing)?|increas(?:e[sd]?|ing)\s+(?:our\s+|its\s+|the\s+)?(?:full[- ]year\s+|fiscal\s+|20\d{2}\s+|FY\d{2,4}\s+|Q[1-4]\s+)?(?:financial\s+)?(?:guidance|outlook|forecast|target|range))\b/i.test(text)) return "raise";
+  if (/\b(?:lower(?:s|ed|ing)?|cut(?:s|ting)?\s+(?:our\s+|its\s+|the\s+)?(?:full[- ]year\s+|fiscal\s+|20\d{2}\s+|FY\d{2,4}\s+|Q[1-4]\s+)?(?:financial\s+)?(?:guidance|outlook|forecast|target|range)|reduc(?:e[sd]?|ing)\s+(?:our\s+|its\s+|the\s+)?(?:full[- ]year\s+|fiscal\s+|20\d{2}\s+|FY\d{2,4}\s+|Q[1-4]\s+)?(?:financial\s+)?(?:guidance|outlook|forecast|target|range))\b/i.test(text)) return "lower";
+  if (/\b(?:initiat(?:e[sd]?|ing)|introduc(?:e[sd]?|ing))\b/i.test(text)) return "initiate";
+  if (/\b(?:updat(?:e[sd]?|ing)|revis(?:e[sd]?|ing))\b/i.test(text)) return "update";
+  return null;
+}
+
 function tableMetric(label: string): GuidanceMetric | undefined {
   return METRICS.find(([, pattern]) => {
     const match = pattern.exec(label);
-    return match && (!match.index || ACCOUNTING_PREFIX.test(label.slice(0, match.index)))
-      && /^[\s%*]*$/.test(label.slice(match.index + match[0].length));
+    return match
+      && (!match.index || ACCOUNTING_PREFIX.test(label.slice(0, match.index)) || /^(?:home\s+sales|homebuilding)\s*$/i.test(label.slice(0, match.index).trim()))
+      && /^(?:\s*(?:on\s+home\s+sales|from\s+home\s+sales))?[\s%*]*$/i.test(label.slice(match.index + match[0].length));
   })?.[0];
 }
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
@@ -57,7 +70,7 @@ function endDate(text: string): string | null {
   return /^20\d{2}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0, 10) === day ? day : null;
 }
 /** Explicit fiscal labels stay fiscal labels; never map them to calendar quarters. */
-export function parseGuidanceTarget(text: string): GuidanceTarget | null {
+export function parseGuidanceTarget(text: string, scope?: GuidanceTarget | null): GuidanceTarget | null {
   const end = endDate(text);
   const q = text.match(/\b(first|second|third|fourth|[1-4](?:st|nd|rd|th))\s+quarter\s+(?:of\s+)?(?:(fiscal|calendar)\s+(?:year\s+)?)?(20\d{2})\b/i)
     ?? text.match(/\b(first|second|third|fourth|[1-4](?:st|nd|rd|th))\s+(fiscal|calendar)\s+quarter\s+(?:of\s+)?(20\d{2})\b/i)
@@ -67,11 +80,38 @@ export function parseGuidanceTarget(text: string): GuidanceTarget | null {
     const basis = /^(?:fiscal|FY)$/i.test(q[2] ?? "") ? "FY" : /^(?:calendar|CY)$/i.test(q[2] ?? "") ? "CY" : "Y";
     return { key: `${basis}${q[3]}Q${number}`, label: `${basis === "Y" ? "" : basis}${q[3]} Q${number}`, horizon: "quarter", endDate: end };
   }
+  const fyQ = text.match(/\b(FY|CY)\s*(20\d{2}|\d{2})\s*Q([1-4])\b/i);
+  if (fyQ) {
+    const basis = /^FY$/i.test(fyQ[1]) ? "FY" : "CY";
+    const yr = fyQ[2].length === 2 ? `20${fyQ[2]}` : fyQ[2];
+    return { key: `${basis}${yr}Q${fyQ[3]}`, label: `${basis}${yr} Q${fyQ[3]}`, horizon: "quarter", endDate: end };
+  }
+  const compactQ = text.match(/\b([1-4])Q\s*(FY|CY)?\s*(20\d{2}|\d{2})\b/i) ?? text.match(/\bQ([1-4])\s*(FY|CY)?\s*'?(\d{2})\b/i);
+  if (compactQ) {
+    const basis = /^FY$/i.test(compactQ[2] ?? "") ? "FY" : /^CY$/i.test(compactQ[2] ?? "") ? "CY" : "Y";
+    const yr = compactQ[3].length === 2 ? `20${compactQ[3]}` : compactQ[3];
+    return { key: `${basis}${yr}Q${compactQ[1]}`, label: `${basis === "Y" ? "" : basis}${yr} Q${compactQ[1]}`, horizon: "quarter", endDate: end };
+  }
+  // 无显式年份的季度（如 "second quarter" / "Q4"），仅当外层 Outlook 标题已声明明确年份时继承
+  if (scope) {
+    const scopeYear = scope.key.match(/^(FY|CY|Y)(20\d{2})(?:Q[1-4])?$/);
+    const bareQ = text.match(/\b(first|second|third|fourth|[1-4](?:st|nd|rd|th))\s+(?:(fiscal|calendar)\s+)?quarter\b/i)
+      ?? text.match(/\bQ([1-4])\b/);
+    if (scopeYear && bareQ && !/\b20\d{2}\b|\b(?:prior|previous|last|next|following)\s+quarter\b/i.test(text)) {
+      const number = ({ first: "1", second: "2", third: "3", fourth: "4" } as Record<string, string>)[bareQ[1].toLowerCase()] ?? bareQ[1][0];
+      const basis = /^(?:fiscal)$/i.test(bareQ[2] ?? "") ? "FY" : /^(?:calendar)$/i.test(bareQ[2] ?? "") ? "CY" : scopeYear[1];
+      return { key: `${basis}${scopeYear[2]}Q${number}`, label: `${basis === "Y" ? "" : basis}${scopeYear[2]} Q${number}`, horizon: "quarter", endDate: end };
+    }
+  }
   const year = text.match(/\b(fiscal\s+(?:year\s+)?|FY\s*|calendar\s+year\s+|full[- ]year\s+)(20\d{2})\b/i)
-    ?? text.match(/\b(FY)\s*(\d{2})\b/i);
-  if (year && !/\bquarter\b|\bQ[1-4]\b/i.test(text)) {
-    const basis = /fiscal|FY/i.test(year[1]) ? "FY" : /calendar/i.test(year[1]) ? "CY" : "Y";
-    const number = year[2].length === 2 ? `20${year[2]}` : year[2];
+    ?? text.match(/\b(FY)\s*(\d{2})\b/i)
+    ?? text.match(/\b(for\s+|in\s+)(20\d{2})\b/i)
+    ?? text.match(/\b(20\d{2})\s+(?:financial\s+)?(?:guidance|outlook|forecast)\b/i);
+  if (year && !/\bquarter\b|\bQ[1-4]\b|\b[1-4]Q\d{2,4}\b/i.test(text)) {
+    const rawPrefix = year[2] ? year[1] : "";
+    const rawNum = year[2] ?? year[1];
+    const basis = /fiscal|FY/i.test(rawPrefix) ? "FY" : /calendar/i.test(rawPrefix) ? "CY" : "Y";
+    const number = rawNum.length === 2 ? `20${rawNum}` : rawNum;
     return { key: `${basis}${number}`, label: `${basis === "Y" ? "" : basis}${number} 全年`, horizon: "year", endDate: end };
   }
   if (end) return { key: `${/\bquarter\b/i.test(text) ? "Q" : "FY"}:${end}`, label: `截至 ${end} 的${/\bquarter\b/i.test(text) ? "季度" : "全年"}`, endDate: end, horizon: /\bquarter\b/i.test(text) ? "quarter" : "year" };
@@ -87,17 +127,27 @@ const MONEY = new RegExp(`^\\$?\\s*(${NUM})\\s*(billion|million|bn|[BM])?\\b`, "
 const scale = (unit?: string) => /^(billion|bn|b)$/i.test(unit ?? "") ? 1e9 : /^(million|m)$/i.test(unit ?? "") ? 1e6 : 1;
 /** Deliberately narrow grammar. Ambiguous growth, currencies, multiple metrics or negative EPS remain quotes. */
 export function parseGuidanceValue(after: string, metric: GuidanceMetric, tableUsdScale?: number): GuidanceValue | null {
-  if (/growth|increase|decrease|decline|versus|compared|respectively|€|£|\b(?:EUR|GBP|CAD|AUD)\b/i.test(after)) return null;
-  let text = after.replace(/^\s*(?:\|\s*)?/, "").replace(/^(?:(?:is|are|will\s+be)\s+)?(?:(?:now\s+)?(?:expected|anticipated|forecast|projected)\s+(?:to\s+be\s+|at\s+)?)?(?:in\s+the\s+range\s+of\s+|between\s+|of\s+|to\s+be\s+|to\s+)?/i, "").trim();
-  const qualifierMatch = text.match(/^(approximately|about|around|at\s+least|at\s+most|no\s+more\s+than|exceed|above|over|below|under)\s+/i);
+  // 截断句尾对比子句（如 ", compared to 18.2% in the prior year" / "versus 25.8% previously" / ", an increase of 5%"），避免误杀前置明确数值
+  const cleaned = after
+    .replace(/;\s*.*$/, "")
+    .replace(/,\s+(?:(?:as\s+)?compared\s+(?:to|with)|versus|vs\.?|an?\s+(?:increase|decrease|decline|growth)\s+of|(?:up|down)\s+[\d.]+%|\bprior\s+(?:guidance|outlook|year)\b|\bprevious(?:ly)?\s+(?:guidance|outlook|expected)\b).*$/i, "")
+    .replace(/(\d(?:\.\d+)?\s*(?:%|billion|million|bn|x|times|[BM])?)\s+(?:(?:as\s+)?compared\s+(?:to|with)|versus|vs\.?)\b.*$/i, "$1");
+  if (/growth|increase|decrease|decline|versus|compared|respectively|€|£|\b(?:EUR|GBP|CAD|AUD)\b/i.test(cleaned)) return null;
+  let text = cleaned
+    .replace(/^\s*(?:\|\s*)?/, "")
+    .replace(metric === "grossMargin" ? /^(?:(?:on|from)\s+home\s+sales\s+|percentage\s+|rate\s+)?/i : metric === "eps" ? /^(?:per\s+(?:diluted\s+)?share\s+)?/i : /^/, "")
+    .replace(/^(?:(?:guidance|outlook|forecast|target|range)\s+)?/i, "")
+    .replace(/^(?:(?:is|are|will\s+be)\s+)?(?:(?:now\s+)?(?:expected|anticipated|forecast|projected|reaffirmed|reiterated|maintained|raised|lowered|updated|revised)\s+(?:to\s+be\s+|to\s+|at\s+)?)?(?:in\s+the\s+range\s+of\s+|in\s+a\s+range\s+of\s+|between\s+|from\s+|of\s+|to\s+be\s+|to\s+|at\s+)?/i, "")
+    .trim();
+  const qualifierMatch = text.match(/^(approximately|about|around|roughly|nearly|at\s+least|at\s+most|no\s+more\s+than|exceed|above|over|below|under)\s+/i);
   const q = qualifierMatch?.[1]?.toLowerCase();
   if (qualifierMatch) text = text.slice(qualifierMatch[0].length);
-  const qualifier: GuidanceValue["qualifier"] = q && /approximately|about|around/.test(q) ? "approximate" : q === "at least" ? "atLeast" : q && /at most|no more/.test(q) ? "atMost" : q && /exceed|above|over/.test(q) ? "above" : q ? "below" : "point";
+  const qualifier: GuidanceValue["qualifier"] = q && /approximately|about|around|roughly|nearly/.test(q) ? "approximate" : q === "at least" ? "atLeast" : q && /at most|no more/.test(q) ? "atMost" : q && /exceed|above|over/.test(q) ? "above" : q ? "below" : "point";
   const unit = metric === "grossMargin" ? "percent" : metric === "netLeverage" ? "multiple" : metric === "eps" ? "USD/share" : "USD";
   const first = text.match(MONEY);
   if (!first) return null;
   const rest = text.slice(first[0].length);
-  const range = rest.match(new RegExp(`^\\s*(?:%|x|times)?\\s*(?:to|and|[-–—])\\s*\\$?\\s*(${NUM})\\s*(billion|million|bn|[BM])?`, "i"));
+  const range = rest.match(new RegExp(`^\\s*(?:%|x|times)?\\s*(?:to|and|[-–—])\\s*(?:(?:approximately|about|around|roughly)\\s+)?\\$?\\s*(${NUM})\\s*(billion|million|bn|[BM])?`, "i"));
   const number = Number(first[1].replace(/,/g, ""));
   const moneyScale = first[2] ?? range?.[2];
   const low = number * (unit === "USD" ? moneyScale ? scale(moneyScale) : tableUsdScale ?? 1 : 1);
@@ -108,7 +158,7 @@ export function parseGuidanceValue(after: string, metric: GuidanceMetric, tableU
   if (!Number.isFinite(low)) return null;
   if (range) {
     const high = Number(range[1].replace(/,/g, "")) * (unit === "USD" ? moneyScale ? scale(range[2] ?? first[2]) : tableUsdScale ?? 1 : 1);
-    if (!Number.isFinite(high) || high < low || qualifier !== "point") return null;
+    if (!Number.isFinite(high) || high < low || (qualifier !== "point" && qualifier !== "approximate")) return null;
     return { low, high, point: null, unit, qualifier: "range" };
   }
   const tolerance = rest.match(/(?:±|\+\s*\/?\s*-|plus\s+or\s+minus)\s*(\d+(?:\.\d+)?)\s*(%|percent|basis\s+points)/i);
@@ -145,26 +195,30 @@ function withdrawalScope(line: string): string | null {
   return null;
 }
 
-/** Partition a coordinated forecast only when each metric has its own value. */
+/** Partition a coordinated forecast only when each metric has its own value under one unambiguous period. */
 function coordinatedValues(line: string, target: GuidanceTarget): Pick<GuidanceRecord, "metric" | "basis" | "value">[] {
   if (target.horizon === "unknown") return [];
-  const lead = line.match(/\b(?:we|the company)\s+(?:expect|expects|anticipate|anticipates|forecast|forecasts)\s+/i);
-  if (!lead || /\b(?:not|if|would|could|unless)\b/i.test(line)) return [];
-  const body = line.slice(lead.index! + lead[0].length)
+  if (/\b(?:not|if|would|could|unless|prior|previous|reported|actual)\b/i.test(line)) return [];
+  const body = line
     .replace(/,\s*(?:up|down)\s+[\d.]+%?\s+and\s+[\d.]+\s*(?:%|percent)\s+year[- ]over[- ]year,?\s+respectively[.!?"”]*$/i, "");
-  if (/\b(?:quarter|fiscal|full[- ]year|Q[1-4]|FY\d{2,4}|prior|previous|reported|actual)\b/i.test(body)) return [];
   const metrics = METRICS.flatMap(([metric, pattern]) => {
     const match = pattern.exec(body);
     if (!match) return [];
     const prefix = ACCOUNTING_PREFIX.exec(body.slice(0, match.index));
     return [{ metric, start: prefix?.index ?? match.index, end: match.index + match[0].length, basis: basisOf(prefix?.[0] ?? "", metric) }];
   }).sort((a, b) => a.start - b.start);
-  if (metrics.length < 2 || body.slice(0, metrics[0].start).trim()) return [];
+  if (metrics.length < 2) return [];
+  // 若中间区间出现另一个不同的明确财报期，则拒绝整句拆分以免错配期间
+  for (let i = 0; i < metrics.length; i++) {
+    const span = body.slice(metrics[i].end, metrics[i + 1]?.start);
+    const spanTarget = parseGuidanceTarget(span);
+    if (spanTarget && spanTarget.key !== target.key) return [];
+  }
   const values = metrics.map(({ metric, basis, end }, i) => {
     const next = metrics[i + 1];
     const span = body.slice(end, next?.start);
-    if (next && !/(?:,|\band|\bwith)\s*$/i.test(span)) return { metric, basis, value: null };
-    return { metric, basis, value: parseGuidanceValue(span.replace(/(?:,|\band|\bwith)[\s,]*$/i, ""), metric) };
+    if (next && !/(?:,|;|\band|\bwith)\s*$/i.test(span)) return { metric, basis, value: null };
+    return { metric, basis, value: parseGuidanceValue(span.replace(/(?:,|;|\band|\bwith)[\s,]*$/i, ""), metric) };
   });
   return values.every(row => row.value !== null) ? values : [];
 }
@@ -192,11 +246,11 @@ export function extractManagementGuidance(attachments: { text: string; url: stri
         // A withdrawal must identify both the covered metric(s) and period to affect a version.
         if (metrics.length !== 1 && /non[- ]GAAP|adjusted|\bGAAP\b/i.test(object)) continue;
         if (target) for (const [metric] of metrics) {
-          records.push({ metric, basis: basisOf(object, metric), target, value: null, status: "withdrawn", sourceUrl: attachment.url, evidence });
+          records.push({ metric, basis: basisOf(object, metric), target, value: null, status: "withdrawn", action: "withdraw", sourceUrl: attachment.url, evidence });
         }
         continue;
       }
-      const ownTarget = parseGuidanceTarget(line);
+      const ownTarget = parseGuidanceTarget(line, inOutlook ? scope : null);
       const cells = evidence.split("|").map(cell => cell.trim()).filter(Boolean);
       if (inOutlook && scope && cells.length >= 2) {
         const units = cells[0].match(TABLE_UNITS);
@@ -209,7 +263,7 @@ export function extractManagementGuidance(attachments: { text: string; url: stri
           const metric = tableMetric(cells[0]);
           if (metric && /^[\s$\d,.%–—-]+$/.test(cells[1])) {
             const value = parseGuidanceValue(cells[1], metric, tableUsdScale);
-            if (value) records.push({ metric, basis: basisOf(cells[0], metric), target: scope, value, status: "active", sourceUrl: attachment.url, evidence });
+            if (value) records.push({ metric, basis: basisOf(cells[0], metric), target: scope, value, status: "active", action: detectGuidanceAction(line, "active"), sourceUrl: attachment.url, evidence });
             if (value) continue;
           }
           tableUsdScale = undefined;
@@ -230,7 +284,8 @@ export function extractManagementGuidance(attachments: { text: string; url: stri
       if (hits.length > 1) {
         const values = coordinatedValues(line, target);
         if (values.length) {
-          records.push(...values.map(value => ({ ...value, target, status: "active" as const, sourceUrl: attachment.url, evidence })));
+          const lineAction = detectGuidanceAction(line, "active");
+          records.push(...values.map(value => ({ ...value, target, status: "active" as const, action: lineAction, sourceUrl: attachment.url, evidence })));
           continue;
         }
       }
@@ -242,18 +297,21 @@ export function extractManagementGuidance(attachments: { text: string; url: stri
           for (const [basis, part] of [["gaap", pair[1]], ["nonGaap", pair[2]]] as const) {
             const prefix = basis === "nonGaap" && /approximately|about|around/i.test(pair[1]) ? "approximately " : "";
             const value = parseGuidanceValue(`${prefix}${part.trim()}${pair[3]}`, metric);
-            records.push({ metric, basis, target, value, status: value ? "active" : "unparsed", sourceUrl: attachment.url, evidence: evidence.slice(0, 1800) });
+            const status = value ? "active" : "unparsed";
+            records.push({ metric, basis, target, value, status, action: detectGuidanceAction(line, status), sourceUrl: attachment.url, evidence: evidence.slice(0, 1800) });
           }
           continue;
         }
         if (hits.length === 1 && /\bGAAP\s+and\s+non[- ]GAAP/i.test(line) && !/\band\b|respectively/i.test(after) && target.horizon !== "unknown") {
           const value = parseGuidanceValue(after, metric);
-          for (const basis of ["gaap", "nonGaap"] as const) records.push({ metric, basis, target, value, status: value ? "active" : "unparsed", sourceUrl: attachment.url, evidence: evidence.slice(0, 1800) });
+          const status = value ? "active" : "unparsed";
+          for (const basis of ["gaap", "nonGaap"] as const) records.push({ metric, basis, target, value, status, action: detectGuidanceAction(line, status), sourceUrl: attachment.url, evidence: evidence.slice(0, 1800) });
           continue;
         }
         const value = mixed || target.horizon === "unknown" ? null : parseGuidanceValue(after, metric);
+        const status = value ? "active" : "unparsed";
         records.push({ metric, basis: mixed ? "unspecified" : basisOf(line, metric), target, value,
-          status: value ? "active" : "unparsed", sourceUrl: attachment.url, evidence: evidence.slice(0, 1800) });
+          status, action: detectGuidanceAction(line, status), sourceUrl: attachment.url, evidence: evidence.slice(0, 1800) });
       }
     }
   }
@@ -302,7 +360,13 @@ export function buildGuidanceSeries(versions: GuidanceVersion[]): GuidanceSeries
     const change = comparable ? { delta: latest.value!.unit === "percent" ? curr - prev : prev > 0 ? (curr / prev - 1) * 100 : curr - prev,
       kind: latest.value!.unit === "percent" ? "pp" as const : prev > 0 ? "percent" as const : "absolute" as const } : null;
     const completeHistory = withdrawal ? [withdrawal, ...history.filter(h => h.accession !== withdrawal.accession)] : history;
-    return { latest: conflict && latest.status !== "withdrawn" ? { ...latest, value: null, status: "unparsed" as const } : latest, history: completeHistory, change };
+    const resolvedLatest = conflict && latest.status !== "withdrawn" ? { ...latest, value: null, status: "unparsed" as const } : latest;
+    const inferredAction: GuidanceAction | null = resolvedLatest.status === "withdrawn"
+      ? "withdraw"
+      : comparable
+        ? (curr! > prev! + 1e-9 ? "raise" : curr! < prev! - 1e-9 ? "lower" : "reaffirm")
+        : (resolvedLatest.action ?? (!prior && resolvedLatest.status === "active" ? "initiate" : null));
+    return { latest: { ...resolvedLatest, action: inferredAction }, history: completeHistory, change };
   }).sort((a, b) => b.latest.disclosedOn.localeCompare(a.latest.disclosedOn) || a.latest.metric.localeCompare(b.latest.metric));
 }
 
