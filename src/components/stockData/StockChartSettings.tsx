@@ -8,9 +8,7 @@ import {
   isStockChartMetric,
   MAX_STOCK_CHART_DERIVED,
   MAX_STOCK_CHART_SYMBOLS,
-  STOCK_CHART_LAYOUTS,
   STOCK_CHART_TRANSFORMS,
-  STOCK_CHART_YEARS,
   stockChartFrequencies,
   type StockChart,
   type StockChartBoard,
@@ -20,7 +18,6 @@ import {
   type StockChartLegendPosition,
   type StockChartMetric,
   type StockChartTransform,
-  type StockChartYears,
 } from "@/lib/equity/stockData/chartConfig";
 import { chartWindow, chartWithMetric, recentFiscalQuarter } from "@/lib/equity/stockData/chartSeries";
 import {
@@ -52,7 +49,7 @@ export const STOCK_CHART_LAYOUT_LABELS: Record<StockChartLayout, string> = {
 };
 
 export type StockChartSideTab = "settings" | "indicators" | "stocks";
-export type StockChartPropsSubTab = "global" | "single";
+export type StockChartPropsSubTab = "global" | "single" | "axis";
 
 const field =
   "mt-1 block min-h-9 w-full min-w-0 rounded-md border border-fs-border bg-fs-bg px-2 text-xs text-fs-text focus:border-fs-accent focus:outline-none";
@@ -61,6 +58,12 @@ function legendOverrideValue(chart: StockChart): "inherit" | "bottom" | "top" | 
   if (chart.showLegend === false) return "hide";
   if (chart.legendPosition === "bottom") return "bottom";
   if (chart.legendPosition === "top") return "top";
+  return "inherit";
+}
+
+function endLabelOverrideValue(chart: StockChart): "inherit" | "show" | "hide" {
+  if (chart.showEndLabel === true) return "show";
+  if (chart.showEndLabel === false) return "hide";
   return "inherit";
 }
 
@@ -85,15 +88,6 @@ function metricKey(indicatorId: string, transform?: StockChartTransform): string
   return transform ? `${indicatorId}::${transform}` : indicatorId;
 }
 
-function parseMetricKey(value: string): Pick<StockChartMetric, "indicatorId" | "transform"> {
-  const sep = value.indexOf("::");
-  if (sep < 0) return { indicatorId: value };
-  return {
-    indicatorId: value.slice(0, sep),
-    transform: value.slice(sep + 2) as StockChartTransform,
-  };
-}
-
 function uniqueDerivedMetrics(
   derived: readonly StockChartDerivedMetric[] | undefined,
   charts: readonly StockChart[],
@@ -113,7 +107,11 @@ function uniqueDerivedMetrics(
         const key = metricKey(m.indicatorId, m.transform);
         if (!seen.has(key) && isStockChartMetric(m.indicatorId)) {
           seen.add(key);
-          list.push({ id: `auto_${key.replace(/[^a-zA-Z0-9_-]/g, "_")}`, sourceIndicatorId: m.indicatorId, transform: m.transform });
+          list.push({
+            id: `auto_${key.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+            sourceIndicatorId: m.indicatorId,
+            transform: m.transform,
+          });
         }
       }
     }
@@ -121,57 +119,86 @@ function uniqueDerivedMetrics(
   return list;
 }
 
+function SlotSwitcher({
+  charts,
+  activeIndex,
+  effectiveLayout,
+  onSelectSlot,
+}: {
+  charts: readonly StockChart[];
+  activeIndex: number;
+  effectiveLayout: StockChartLayout;
+  onSelectSlot: (slotIndex: number) => void;
+}) {
+  const tr = useTr();
+  if (effectiveLayout <= 1 && charts.length <= 1) return null;
+  const count = Math.max(effectiveLayout, charts.length);
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between text-[11px]">
+        <span className="font-semibold text-fs-text">{tr("当前编辑")}</span>
+        <span className="text-[10px] text-fs-muted">{tr("点图卡也可切换")}</span>
+      </div>
+      <div className="grid grid-cols-3 gap-1">
+        {Array.from({ length: count }, (_, idx) => {
+          const item = charts[idx];
+          const active = idx === activeIndex;
+          return (
+            <button
+              key={item?.id ?? `slot-${idx}`}
+              type="button"
+              onClick={() => onSelectSlot(idx)}
+              className={`min-w-0 truncate rounded-md border px-2 py-1 text-left transition ${
+                active
+                  ? "border-fs-accent bg-fs-accent-soft text-fs-accent-text"
+                  : "border-fs-border bg-fs-bg text-fs-secondary hover:bg-fs-elevated"
+              }`}
+            >
+              <span className="block text-[10px] opacity-75">{tr("图 {n}", { n: idx + 1 })}</span>
+              <span className="block truncate text-[11px] font-medium">
+                {item ? stockChartTitle(item, tr) : tr("空槽位")}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function StockChartSettings({
   chart,
   charts,
-  metricIds,
-  derivedMetrics,
-  symbols,
-  palette,
-  onSelectChart,
+  activeIndex,
+  effectiveLayout,
+  onSelectSlot,
+  onMoveChart,
   onChange,
   onRemove,
   onOpenIndicators,
 }: {
   chart: StockChart;
   charts: readonly StockChart[];
-  metricIds: readonly string[];
-  derivedMetrics: readonly StockChartDerivedMetric[];
-  symbols: readonly string[];
-  palette: readonly string[];
-  onSelectChart: (id: string) => void;
+  activeIndex: number;
+  effectiveLayout: StockChartLayout;
+  onSelectSlot: (slotIndex: number) => void;
+  onMoveChart: (fromIndex: number, toIndex: number) => void;
   onChange: (chart: StockChart) => void;
   onRemove: () => void;
   onOpenIndicators: (axis: "primary" | "secondary") => void;
 }) {
   const tr = useTr();
   const primary = getIndicator(chart.primary.indicatorId)!;
-  const primaryKey = metricKey(chart.primary.indicatorId, chart.primary.transform);
-  const secondaryKey = chart.secondary
-    ? metricKey(chart.secondary.indicatorId, chart.secondary.transform)
-    : "";
   const today = new Date().toISOString().slice(0, 10);
   const fiscal = chart.fiscalQuarter ?? recentFiscalQuarter(today);
   const frequencies = stockChartFrequencies(primary.id);
-  const secondaryRawCandidates = metricIds.filter(
-    (id) => metricKey(id) !== primaryKey && stockChartFrequencies(id).includes(chart.frequency),
-  );
-  const secondaryDerivedCandidates = derivedMetrics.filter(
-    (item) =>
-      metricKey(item.sourceIndicatorId, item.transform) !== primaryKey &&
-      stockChartFrequencies(item.sourceIndicatorId).includes(chart.frequency),
-  );
-  const hasSecondaryCandidates = secondaryRawCandidates.length + secondaryDerivedCandidates.length > 0;
   const changeMetric = (axis: "primary" | "secondary", metric: StockChartMetric) =>
     onChange({ ...chart, [axis]: metric });
   const history = chart.mode === "history";
-  const hasPrice =
-    (primary.id === "px.close" && !chart.primary.transform) ||
-    (chart.secondary?.indicatorId === "px.close" && !chart.secondary.transform);
   const range = chart.primary.range ?? { kind: "preset", preset: "ytd" };
   const custom = range.kind === "custom" ? range : { kind: "custom" as const, ...chartWindow(today, 1) };
 
-  const label = (id: string) => tr(getIndicator(id)?.label ?? id);
+  const autoTitle = stockChartTitle({ ...chart, title: undefined }, tr);
 
   const metricParameters = (axis: "primary" | "secondary", metric: StockChartMetric) => {
     const def = getIndicator(metric.indicatorId)!;
@@ -213,134 +240,82 @@ export function StockChartSettings({
 
   return (
     <div className="space-y-3 text-fs-secondary">
-      {/* 当前编辑图卡切换 */}
-      {charts.length > 1 ? (
-        <div>
-          <div className="mb-1.5 flex items-center justify-between text-[11px]">
-            <span className="font-semibold text-fs-text">{tr("当前编辑")}</span>
-            <span className="text-[10px] text-fs-muted">{tr("点图卡也可切换")}</span>
-          </div>
-          <div className="grid grid-cols-3 gap-1">
-            {charts.map((item, idx) => {
-              const active = item.id === chart.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectChart(item.id)}
-                  className={`min-w-0 truncate rounded-md border px-2 py-1 text-left transition ${
-                    active
-                      ? "border-fs-accent bg-fs-accent-soft text-fs-accent-text"
-                      : "border-fs-border bg-fs-bg text-fs-secondary hover:bg-fs-elevated"
-                  }`}
-                >
-                  <span className="block text-[10px] opacity-75">{tr("图 {n}", { n: idx + 1 })}</span>
-                  <span className="block truncate text-[11px] font-medium">{stockChartTitle(item, tr)}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      ) : null}
+      <SlotSwitcher
+        charts={charts}
+        activeIndex={activeIndex}
+        effectiveLayout={effectiveLayout}
+        onSelectSlot={onSelectSlot}
+      />
 
-      {/* 指标卡片（仅从表格已选指标中挑选） */}
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="font-semibold text-fs-text">{tr("图表指标")}</span>
+      {/* 当前已绑定指标摘要（指标增删与双轴统一在「指标」页维护） */}
+      <div className="rounded-md border border-fs-border bg-fs-elevated/35 p-2">
+        <div className="mb-1 flex items-center justify-between text-[11px]">
+          <span className="font-semibold text-fs-text">{tr("已选指标")}</span>
           <button
             type="button"
             onClick={() => onOpenIndicators("primary")}
             className="text-[11px] font-medium text-fs-accent-text hover:underline"
           >
-            {tr("按表格指标勾选")}
+            {tr("去「指标」页修改")}
           </button>
         </div>
-        <label className="block text-[11px] text-fs-muted">
-          {tr("左轴主指标")}
-          <select
-            className={field}
-            value={primaryKey}
-            onChange={(e) => onChange(chartWithMetric(chart, parseMetricKey(e.target.value)))}
-          >
-            {derivedMetrics.length ? (
-              <>
-                <optgroup label={tr("表格指标")}>
-                  {metricIds.map((id) => (
-                    <option value={id} key={id}>
-                      {label(id)}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label={tr("计算指标")}>
-                  {derivedMetrics.map((item) => {
-                    const key = metricKey(item.sourceIndicatorId, item.transform);
-                    return (
-                      <option value={key} key={item.id}>
-                        {stockChartMetricLabel({ indicatorId: item.sourceIndicatorId, transform: item.transform }, tr)}
-                      </option>
-                    );
-                  })}
-                </optgroup>
-              </>
-            ) : (
-              metricIds.map((id) => (
-                <option value={id} key={id}>
-                  {label(id)}
-                </option>
-              ))
-            )}
-          </select>
-        </label>
-        {history && hasSecondaryCandidates ? (
-          <div className="flex items-end gap-1.5">
-            <label className="min-w-0 flex-1 text-[11px] text-fs-muted">
-              {tr("右轴指标")}
-              <select
-                className={field}
-                value={secondaryKey}
-                onChange={(e) =>
-                  onChange({
-                    ...chart,
-                    secondary: e.target.value ? parseMetricKey(e.target.value) : undefined,
-                  })
-                }
+        <div className="space-y-1 text-xs text-fs-text">
+          <div className="flex items-center gap-1.5">
+            <span className="shrink-0 rounded bg-fs-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-fs-accent-text">
+              {tr("左轴")}
+            </span>
+            <span className="min-w-0 flex-1 truncate">{stockChartMetricLabel(chart.primary, tr)}</span>
+          </div>
+          {chart.secondary ? (
+            <div className="flex items-center gap-1.5">
+              <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                {tr("右轴")}
+              </span>
+              <span className="min-w-0 flex-1 truncate">{stockChartMetricLabel(chart.secondary, tr)}</span>
+              <button
+                type="button"
+                aria-label={tr("移除右轴指标")}
+                onClick={() => onChange({ ...chart, secondary: undefined })}
+                className="shrink-0 rounded px-1 text-fs-muted hover:bg-fs-elevated hover:text-fs-text"
               >
-                <option value="">{tr("无")}</option>
-                {secondaryDerivedCandidates.length ? (
-                  <>
-                    <optgroup label={tr("表格指标")}>
-                      {secondaryRawCandidates.map((id) => (
-                        <option key={id} value={id}>
-                          {label(id)}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label={tr("计算指标")}>
-                      {secondaryDerivedCandidates.map((item) => {
-                        const key = metricKey(item.sourceIndicatorId, item.transform);
-                        return (
-                          <option key={item.id} value={key}>
-                            {stockChartMetricLabel({ indicatorId: item.sourceIndicatorId, transform: item.transform }, tr)}
-                          </option>
-                        );
-                      })}
-                    </optgroup>
-                  </>
-                ) : (
-                  secondaryRawCandidates.map((id) => (
-                    <option key={id} value={id}>
-                      {label(id)}
-                    </option>
-                  ))
-                )}
-              </select>
-            </label>
+                ×
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {/* 自定义标题 + 排序 */}
+      <div className="space-y-2">
+        <label className="block text-[11px] text-fs-muted">
+          {tr("自定义标题")}
+          <input
+            type="text"
+            maxLength={60}
+            value={chart.title ?? ""}
+            placeholder={autoTitle}
+            onChange={(e) => onChange({ ...chart, title: e.target.value || undefined })}
+            className={field}
+          />
+        </label>
+        {charts.length > 1 ? (
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] text-fs-muted">{tr("位置排序")}</span>
             <button
               type="button"
-              onClick={() => onOpenIndicators("secondary")}
-              className="min-h-9 shrink-0 rounded-md border border-dashed border-fs-border px-2 text-[11px] text-fs-accent-text hover:bg-fs-accent-soft/50"
+              disabled={activeIndex <= 0}
+              onClick={() => onMoveChart(activeIndex, activeIndex - 1)}
+              className="ml-auto min-h-7 rounded border border-fs-border bg-fs-bg px-2 text-[11px] text-fs-text hover:bg-fs-elevated disabled:opacity-40"
             >
-              {tr("挑选")}
+              {tr("前移")}
+            </button>
+            <button
+              type="button"
+              disabled={activeIndex >= charts.length - 1}
+              onClick={() => onMoveChart(activeIndex, activeIndex + 1)}
+              className="min-h-7 rounded border border-fs-border bg-fs-bg px-2 text-[11px] text-fs-text hover:bg-fs-elevated disabled:opacity-40"
+            >
+              {tr("后移")}
             </button>
           </div>
         ) : null}
@@ -377,28 +352,28 @@ export function StockChartSettings({
         </div>
       </div>
 
-      {/* 比较方式 / 频率 / 区间 / 图例 */}
+      {/* 比较方式 / 图例位置 */}
       <div className="grid grid-cols-2 gap-2">
         <label className="min-w-0 text-[11px] text-fs-muted">
           {tr("比较方式")}
           <select
             className={field}
             value={chart.mode}
-              onChange={(e) => {
-                const mode = e.target.value === "history" ? "history" : "snapshot";
-                onChange(
-                  mode === "history"
-                    ? { ...chart, mode, frequency: defaultStockChartFrequency(primary.id), style: "line" }
-                    : {
-                        ...chart,
-                        mode,
-                        primary: { ...chart.primary, transform: undefined },
-                        secondary: undefined,
-                        rebase: false,
-                        style: "bar",
-                      },
-                );
-              }}
+            onChange={(e) => {
+              const mode = e.target.value === "history" ? "history" : "snapshot";
+              onChange(
+                mode === "history"
+                  ? { ...chart, mode, frequency: defaultStockChartFrequency(primary.id), style: "line" }
+                  : {
+                      ...chart,
+                      mode,
+                      primary: { ...chart.primary, transform: undefined },
+                      secondary: undefined,
+                      rebase: false,
+                      style: "bar",
+                    },
+              );
+            }}
           >
             <option value="history" disabled={!frequencies.length}>
               {tr("历史走势")}
@@ -431,65 +406,30 @@ export function StockChartSettings({
       </div>
 
       {history ? (
-        <>
-          <div className="grid grid-cols-2 gap-2">
-            <label className="min-w-0 text-[11px] text-fs-muted">
-              {tr("图表频率")}
-              <select
-                className={field}
-                value={chart.frequency}
-                onChange={(e) => {
-                  const frequency = e.target.value as StockChartFrequency;
-                  onChange({
-                    ...chart,
-                    frequency,
-                    secondary:
-                      chart.secondary && stockChartFrequencies(chart.secondary.indicatorId).includes(frequency)
-                        ? chart.secondary
-                        : undefined,
-                  });
-                }}
-              >
-                {frequencies.map((item) => (
-                  <option key={item} value={item}>
-                    {tr(STOCK_CHART_FREQUENCY_LABELS[item])}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="min-w-0 text-[11px] text-fs-muted">
-              {tr("时间范围")}
-              <select
-                className={field}
-                value={chart.years ?? ""}
-                onChange={(e) =>
-                  onChange({
-                    ...chart,
-                    years: e.target.value ? (Number(e.target.value) as StockChartYears) : undefined,
-                  })
-                }
-              >
-                <option value="">{tr("跟随模板")}</option>
-                {STOCK_CHART_YEARS.map((years) => (
-                  <option key={years} value={years}>
-                    {tr("近 {years} 年", { years })}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {hasPrice ? (
-            <label className="flex min-h-8 items-center gap-2 text-xs text-fs-text">
-              <input
-                type="checkbox"
-                className="accent-fs-accent"
-                checked={!!chart.rebase}
-                onChange={(e) => onChange({ ...chart, rebase: e.target.checked })}
-              />
-              {tr("股价统一起点为 100")}
-            </label>
-          ) : null}
-        </>
+        <label className="block text-[11px] text-fs-muted">
+          {tr("图表频率")}
+          <select
+            className={field}
+            value={chart.frequency}
+            onChange={(e) => {
+              const frequency = e.target.value as StockChartFrequency;
+              onChange({
+                ...chart,
+                frequency,
+                secondary:
+                  chart.secondary && stockChartFrequencies(chart.secondary.indicatorId).includes(frequency)
+                    ? chart.secondary
+                    : undefined,
+              });
+            }}
+          >
+            {frequencies.map((item) => (
+              <option key={item} value={item}>
+                {tr(STOCK_CHART_FREQUENCY_LABELS[item])}
+              </option>
+            ))}
+          </select>
+        </label>
       ) : primary.params.includes("period") ? (
         <fieldset>
           <legend className="text-[11px] text-fs-muted">{tr("对比财季")}</legend>
@@ -596,32 +536,6 @@ export function StockChartSettings({
         {chart.secondary ? metricParameters("secondary", chart.secondary) : null}
       </div>
 
-      {history && symbols.length ? (
-        <div className="rounded-md border border-fs-border bg-fs-elevated/35 p-2">
-          <div className="mb-1.5 text-[11px] font-medium text-fs-muted">{tr("曲线配色")}</div>
-          <div className="flex flex-wrap gap-2">
-            {symbols.map((symbol) => (
-              <label key={symbol} className="inline-flex min-h-7 items-center gap-1.5 text-[11px] text-fs-text">
-                <input
-                  type="color"
-                  aria-label={tr("{symbol} 的图表颜色", { symbol })}
-                  className="h-5 w-6 cursor-pointer rounded border border-fs-border"
-                  value={stockChartColor(symbol, palette, chart.colors)}
-                  onChange={(e) => {
-                    const colors = { ...chart.colors, [symbol]: e.target.value };
-                    if (Object.keys(colors).length > MAX_STOCK_CHART_SYMBOLS) {
-                      for (const key of Object.keys(colors)) if (!symbols.includes(key)) delete colors[key];
-                    }
-                    onChange({ ...chart, colors });
-                  }}
-                />
-                {symbol}
-              </label>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
       <button
         type="button"
         className="min-h-8 w-full rounded-md border border-fs-border px-2.5 text-xs text-fs-negative transition hover:bg-red-50"
@@ -638,18 +552,18 @@ export function StockChartSidePanel({
   propsSubTab,
   board,
   effectiveLayout,
-  showRecessionShading,
-  onShowRecessionShadingChange,
   tableColumns,
   stocks,
   symbols,
   palette,
+  activeSlotIndex,
   activeChart,
   indicatorAxis,
   onIndicatorAxisChange,
-  onSelectChart,
+  onSelectSlot,
+  onMoveChart,
   onBoardChange,
-  onAddChartWithMetric,
+  onAssignMetricToSlot,
   onRemoveChart,
   onOpenIndicators,
   onPickStocks,
@@ -659,18 +573,18 @@ export function StockChartSidePanel({
   propsSubTab: StockChartPropsSubTab;
   board: StockChartBoard;
   effectiveLayout: StockChartLayout;
-  showRecessionShading: boolean;
-  onShowRecessionShadingChange: (next: boolean) => void;
   tableColumns: readonly ColumnSpec[];
   stocks: readonly PickedStock[];
   symbols: readonly string[];
   palette: readonly string[];
+  activeSlotIndex: number;
   activeChart: StockChart | undefined;
   indicatorAxis: "primary" | "secondary";
   onIndicatorAxisChange: (axis: "primary" | "secondary") => void;
-  onSelectChart: (id: string) => void;
+  onSelectSlot: (slotIndex: number) => void;
+  onMoveChart: (fromIndex: number, toIndex: number) => void;
   onBoardChange: (board: StockChartBoard) => void;
-  onAddChartWithMetric: (metric: StockChartMetric) => void;
+  onAssignMetricToSlot: (slotIndex: number, metric: StockChartMetric, axis: "primary" | "secondary") => void;
   onRemoveChart: (id: string) => void;
   onOpenIndicators: (axis: "primary" | "secondary") => void;
   onPickStocks: () => void;
@@ -713,29 +627,11 @@ export function StockChartSidePanel({
   if (sideTab === "settings" && propsSubTab === "global") {
     const showLegend = board.showLegend ?? true;
     const legendPosition: StockChartLegendPosition = board.legendPosition ?? "bottom";
+    const showEndLabel = board.showEndLabel ?? false;
     return (
       <div className="space-y-3 text-fs-secondary">
         <div className="rounded-lg border border-fs-border bg-fs-elevated/35 p-2.5">
-          <label className="block text-[11px] font-semibold text-fs-text">
-            {tr("图表布局")}
-            <select
-              value={effectiveLayout}
-              onChange={(e) =>
-                onBoardChange({ ...board, layout: Number(e.target.value) as StockChartLayout })
-              }
-              className={field}
-            >
-              {STOCK_CHART_LAYOUTS.map((n) => (
-                <option key={n} value={n}>
-                  {tr(STOCK_CHART_LAYOUT_LABELS[n])}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        <div className="rounded-lg border border-fs-border bg-fs-elevated/35 p-2.5">
-          <div className="mb-2 text-[11px] font-semibold text-fs-text">{tr("图例与交互")}</div>
+          <div className="mb-2 text-[11px] font-semibold text-fs-text">{tr("图例与标注")}</div>
           <div className="space-y-2 text-xs">
             <label className="flex items-center gap-2 text-fs-text">
               <input
@@ -764,16 +660,115 @@ export function StockChartSidePanel({
               <input
                 type="checkbox"
                 className="accent-fs-accent"
-                checked={showRecessionShading}
-                onChange={(e) => onShowRecessionShadingChange(e.target.checked)}
+                checked={showEndLabel}
+                onChange={(e) => onBoardChange({ ...board, showEndLabel: e.target.checked })}
               />
-              {tr("美国衰退")}
+              {tr("显示末值标签")}
             </label>
           </div>
         </div>
 
         <div className="rounded-md border border-fs-border/90 bg-fs-elevated/70 p-2 text-[10.5px] leading-relaxed text-fs-muted">
-          {tr("财季按各公司财年对齐，悬停查看实际财季截止日。单图可在「单图设置」中单独覆盖图例位置与时间范围。")}
+          {tr("财季按各公司财年对齐，悬停查看实际财季截止日。股票配色在「股票」页统一调整，全图同步生效。")}
+        </div>
+      </div>
+    );
+  }
+
+  if (sideTab === "settings" && propsSubTab === "axis") {
+    if (!activeChart) {
+      return (
+        <div className="space-y-3 text-fs-secondary">
+          <SlotSwitcher
+            charts={board.charts}
+            activeIndex={activeSlotIndex}
+            effectiveLayout={effectiveLayout}
+            onSelectSlot={onSelectSlot}
+          />
+          <div className="rounded-lg border border-dashed border-fs-border p-4 text-center text-xs text-fs-muted">
+            {tr("此槽位暂无指标，请先在「指标」页分配指标。")}
+          </div>
+        </div>
+      );
+    }
+    const parseNum = (raw: string): number | undefined => {
+      if (!raw.trim()) return undefined;
+      const n = Number(raw);
+      return Number.isFinite(n) ? n : undefined;
+    };
+    return (
+      <div className="space-y-3 text-fs-secondary">
+        <SlotSwitcher
+          charts={board.charts}
+          activeIndex={activeSlotIndex}
+          effectiveLayout={effectiveLayout}
+          onSelectSlot={onSelectSlot}
+        />
+        <div className="rounded-lg border border-fs-border bg-fs-elevated/35 p-2.5 space-y-2.5">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-semibold text-fs-text">{tr("左轴刻度范围")}</span>
+            {activeChart.yMin != null || activeChart.yMax != null ? (
+              <button
+                type="button"
+                onClick={() => updateChart({ ...activeChart, yMin: undefined, yMax: undefined })}
+                className="text-[11px] text-fs-accent-text hover:underline"
+              >
+                {tr("恢复自动")}
+              </button>
+            ) : null}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="min-w-0 text-[11px] text-fs-muted">
+              {tr("最小值")}
+              <input
+                type="number"
+                step="any"
+                placeholder={tr("自动")}
+                value={activeChart.yMin ?? ""}
+                onChange={(e) => updateChart({ ...activeChart, yMin: parseNum(e.target.value) })}
+                className={field}
+              />
+            </label>
+            <label className="min-w-0 text-[11px] text-fs-muted">
+              {tr("最大值")}
+              <input
+                type="number"
+                step="any"
+                placeholder={tr("自动")}
+                value={activeChart.yMax ?? ""}
+                onChange={(e) => updateChart({ ...activeChart, yMax: parseNum(e.target.value) })}
+                className={field}
+              />
+            </label>
+          </div>
+          <label className="flex items-center gap-2 text-xs text-fs-text">
+            <input
+              type="checkbox"
+              className="accent-fs-accent"
+              disabled={activeChart.style === "bar"}
+              checked={Boolean(activeChart.yLog)}
+              onChange={(e) => updateChart({ ...activeChart, yLog: e.target.checked || undefined })}
+            />
+            {tr("对数坐标（仅正值折线/面积图）")}
+          </label>
+          <label className="flex items-center justify-between gap-2 text-xs text-fs-muted">
+            <span>{tr("末值标签")}</span>
+            <select
+              value={endLabelOverrideValue(activeChart)}
+              onChange={(e) => {
+                const v = e.target.value;
+                updateChart({
+                  ...activeChart,
+                  showEndLabel: v === "inherit" ? undefined : v === "show",
+                });
+              }}
+              className="min-h-7 rounded border border-fs-border bg-fs-bg px-2 text-xs text-fs-text"
+            >
+              <option value="inherit">{tr("跟随全图")}</option>
+              <option value="show">{tr("显示")}</option>
+              <option value="hide">{tr("隐藏")}</option>
+            </select>
+          </label>
         </div>
       </div>
     );
@@ -782,8 +777,23 @@ export function StockChartSidePanel({
   if (sideTab === "settings") {
     if (!activeChart) {
       return (
-        <div className="rounded-lg border border-dashed border-fs-border p-4 text-center text-xs text-fs-muted">
-          {tr("点击任意图表卡片，或先添加一张图表。")}
+        <div className="space-y-3 text-fs-secondary">
+          <SlotSwitcher
+            charts={board.charts}
+            activeIndex={activeSlotIndex}
+            effectiveLayout={effectiveLayout}
+            onSelectSlot={onSelectSlot}
+          />
+          <div className="rounded-lg border border-dashed border-fs-border p-4 text-center text-xs text-fs-muted">
+            <p>{tr("此槽位暂无指标，请先在「指标」页分配指标。")}</p>
+            <button
+              type="button"
+              onClick={() => onOpenIndicators("primary")}
+              className="mt-2 min-h-8 rounded-md border border-fs-border bg-fs-bg px-3 text-xs font-medium text-fs-text hover:bg-fs-elevated"
+            >
+              {tr("去「指标」页分配")}
+            </button>
+          </div>
         </div>
       );
     }
@@ -791,11 +801,10 @@ export function StockChartSidePanel({
       <StockChartSettings
         chart={activeChart}
         charts={board.charts}
-        metricIds={metricIds}
-        derivedMetrics={derivedMetrics}
-        symbols={symbols}
-        palette={palette}
-        onSelectChart={onSelectChart}
+        activeIndex={activeSlotIndex}
+        effectiveLayout={effectiveLayout}
+        onSelectSlot={onSelectSlot}
+        onMoveChart={onMoveChart}
         onChange={updateChart}
         onRemove={() => onRemoveChart(activeChart.id)}
         onOpenIndicators={onOpenIndicators}
@@ -804,8 +813,9 @@ export function StockChartSidePanel({
   }
 
   if (sideTab === "indicators") {
-    const target = activeChart ?? board.charts[0];
-    const targetIdx = target ? board.charts.findIndex((c) => c.id === target.id) + 1 : 0;
+    const slotCount = Math.max(effectiveLayout, board.charts.length);
+    const safeSlot = Math.min(Math.max(0, activeSlotIndex), slotCount - 1);
+    const target = board.charts[safeSlot];
     const canRight = !!target && target.mode === "history";
     const effAxis = canRight ? indicatorAxis : "primary";
     const targetPrimaryKey = target ? metricKey(target.primary.indicatorId, target.primary.transform) : "";
@@ -830,22 +840,7 @@ export function StockChartSidePanel({
     });
 
     const handlePick = (indicatorId: string, transform?: StockChartTransform) => {
-      const pickedKey = metricKey(indicatorId, transform);
-      if (!target) {
-        onAddChartWithMetric({ indicatorId, ...(transform ? { transform } : {}) });
-        return;
-      }
-      if (effAxis === "secondary") {
-        if (targetSecondaryKey === pickedKey) {
-          updateChart({ ...target, secondary: undefined });
-          return;
-        }
-        if (pickedKey === targetPrimaryKey) return;
-        if (!stockChartFrequencies(indicatorId).includes(target.frequency)) return;
-        updateChart({ ...target, secondary: { indicatorId, ...(transform ? { transform } : {}) } });
-      } else {
-        updateChart(chartWithMetric(target, { indicatorId, ...(transform ? { transform } : {}) }));
-      }
+      onAssignMetricToSlot(safeSlot, { indicatorId, ...(transform ? { transform } : {}) }, effAxis);
     };
 
     const toggleDerived = (sourceIndicatorId: string, transform: StockChartTransform) => {
@@ -902,53 +897,52 @@ export function StockChartSidePanel({
           </button>
         </div>
 
-        {target ? (
-          <div className="flex items-center gap-1.5">
-            <select
-              aria-label={tr("目标图表")}
-              value={target.id}
-              onChange={(e) => onSelectChart(e.target.value)}
-              className="min-h-8 min-w-0 flex-1 rounded-md border border-fs-border bg-fs-bg px-2 text-xs text-fs-text"
-            >
-              {board.charts.map((c, idx) => (
-                <option key={c.id} value={c.id}>
-                  {tr("图 {n}", { n: idx + 1 })} · {stockChartTitle(c, tr)}
+        <div className="flex items-center gap-1.5">
+          <select
+            aria-label={tr("目标图表")}
+            value={safeSlot}
+            onChange={(e) => onSelectSlot(Number(e.target.value))}
+            className="min-h-8 min-w-0 flex-1 rounded-md border border-fs-border bg-fs-bg px-2 text-xs text-fs-text"
+          >
+            {Array.from({ length: slotCount }, (_, idx) => {
+              const c = board.charts[idx];
+              return (
+                <option key={c?.id ?? `slot-${idx}`} value={idx}>
+                  {tr("图 {n}", { n: idx + 1 })} · {c ? stockChartTitle(c, tr) : tr("空槽位")}
                 </option>
-              ))}
-            </select>
-            <div className="flex shrink-0 gap-0.5 rounded-md border border-fs-border bg-fs-elevated p-0.5">
-              <button
-                type="button"
-                onClick={() => onIndicatorAxisChange("primary")}
-                className={`rounded px-2 py-1 text-[11px] font-medium ${
-                  effAxis === "primary"
-                    ? "bg-fs-accent-soft text-fs-accent-text"
-                    : "text-fs-muted hover:text-fs-text"
-                }`}
-              >
-                {tr("左轴")}
-              </button>
-              <button
-                type="button"
-                disabled={!canRight}
-                onClick={() => onIndicatorAxisChange("secondary")}
-                className={`rounded px-2 py-1 text-[11px] font-medium disabled:opacity-40 ${
-                  effAxis === "secondary"
-                    ? "bg-fs-accent-soft text-fs-accent-text"
-                    : "text-fs-muted hover:text-fs-text"
-                }`}
-              >
-                {tr("右轴")}
-              </button>
-            </div>
+              );
+            })}
+          </select>
+          <div className="flex shrink-0 gap-0.5 rounded-md border border-fs-border bg-fs-elevated p-0.5">
+            <button
+              type="button"
+              onClick={() => onIndicatorAxisChange("primary")}
+              className={`rounded px-2 py-1 text-[11px] font-medium ${
+                effAxis === "primary"
+                  ? "bg-fs-accent-soft text-fs-accent-text"
+                  : "text-fs-muted hover:text-fs-text"
+              }`}
+            >
+              {tr("左轴")}
+            </button>
+            <button
+              type="button"
+              disabled={!canRight}
+              onClick={() => onIndicatorAxisChange("secondary")}
+              className={`rounded px-2 py-1 text-[11px] font-medium disabled:opacity-40 ${
+                effAxis === "secondary"
+                  ? "bg-fs-accent-soft text-fs-accent-text"
+                  : "text-fs-muted hover:text-fs-text"
+              }`}
+            >
+              {tr("右轴")}
+            </button>
           </div>
-        ) : (
-          <p className="text-[11px] text-fs-muted">{tr("点击下方任意指标即可新建图表。")}</p>
-        )}
+        </div>
 
         {target && effAxis === "secondary" ? (
           <p className="text-[10.5px] text-fs-muted">
-            {tr("已按「图 {n}」当前频率过滤兼容的右轴指标。", { n: targetIdx })}
+            {tr("已按「图 {n}」当前频率过滤兼容的右轴指标。", { n: safeSlot + 1 })}
           </p>
         ) : null}
 
@@ -1050,7 +1044,7 @@ export function StockChartSidePanel({
           </div>
         )}
 
-        {/* 计算指标分组：先通过行内 fx 生成，再自由分配到任意图 */}
+        {/* 计算指标分组 */}
         <div className="pt-1">
           <div className="mb-1.5 flex items-center justify-between text-[11px]">
             <span className="font-semibold text-fs-text">
@@ -1122,13 +1116,28 @@ export function StockChartSidePanel({
     );
   }
 
-  // sideTab === "stocks"（仅从表格已添加股票中勾选）
+  // sideTab === "stocks"（表格已添加股票勾选 + 全局曲线配色）
   const toggleSymbol = (symbol: string) => {
     if (symbols.includes(symbol)) {
       onBoardChange({ ...board, symbols: symbols.filter((item) => item !== symbol) });
     } else if (symbols.length < MAX_STOCK_CHART_SYMBOLS) {
       onBoardChange({ ...board, symbols: [...symbols, symbol] });
     }
+  };
+
+  const setGlobalColor = (symbol: string, color: string) => {
+    const colors = { ...board.colors, [symbol]: color };
+    if (Object.keys(colors).length > MAX_STOCK_CHART_SYMBOLS) {
+      for (const key of Object.keys(colors)) if (!symbols.includes(key)) delete colors[key];
+    }
+    // Clear any legacy per-chart override for this symbol so global color applies uniformly.
+    const nextCharts = board.charts.map((c) => {
+      if (!c.colors || !Object.hasOwn(c.colors, symbol)) return c;
+      const rest = { ...c.colors };
+      delete rest[symbol];
+      return { ...c, colors: Object.keys(rest).length ? rest : undefined };
+    });
+    onBoardChange({ ...board, colors, charts: nextCharts });
   };
 
   return (
@@ -1150,38 +1159,45 @@ export function StockChartSidePanel({
           {stocks.map(({ symbol, name }) => {
             const checked = symbols.includes(symbol);
             const disabled = !checked && symbols.length >= MAX_STOCK_CHART_SYMBOLS;
+            const color = stockChartColor(symbol, palette, undefined, board.colors);
             return (
-              <button
+              <div
                 key={symbol}
-                type="button"
-                disabled={disabled}
-                onClick={() => toggleSymbol(symbol)}
-                className={`flex w-full items-center gap-2 px-2.5 py-2 text-left text-xs transition disabled:opacity-45 ${
-                  checked ? "bg-fs-accent-soft/50 text-fs-text" : "text-fs-text hover:bg-fs-elevated"
+                className={`flex items-center gap-1 pr-2 transition ${
+                  checked ? "bg-fs-accent-soft/50" : "hover:bg-fs-elevated"
                 }`}
               >
-                <input
-                  type="checkbox"
-                  readOnly
-                  tabIndex={-1}
-                  checked={checked}
-                  className="pointer-events-none accent-fs-accent"
-                />
-                <i
-                  aria-hidden="true"
-                  className="size-2.5 shrink-0 rounded-full"
-                  style={{
-                    backgroundColor: checked ? stockChartColor(symbol, palette) : "transparent",
-                    border: checked ? "none" : "1px solid var(--fs-border)",
-                  }}
-                />
-                <span className="font-semibold text-fs-text">{symbol}</span>
-                {name !== symbol ? (
-                  <span className="min-w-0 flex-1 truncate text-[11px] text-fs-muted">{name}</span>
-                ) : (
-                  <span className="flex-1" />
-                )}
-              </button>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => toggleSymbol(symbol)}
+                  className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left text-xs text-fs-text disabled:opacity-45"
+                >
+                  <input
+                    type="checkbox"
+                    readOnly
+                    tabIndex={-1}
+                    checked={checked}
+                    className="pointer-events-none accent-fs-accent"
+                  />
+                  <span className="font-semibold text-fs-text">{symbol}</span>
+                  {name !== symbol ? (
+                    <span className="min-w-0 flex-1 truncate text-[11px] text-fs-muted">{name}</span>
+                  ) : (
+                    <span className="flex-1" />
+                  )}
+                </button>
+                {checked ? (
+                  <input
+                    type="color"
+                    aria-label={tr("{symbol} 的图表颜色", { symbol })}
+                    title={tr("调整 {symbol} 全局曲线颜色", { symbol })}
+                    value={color}
+                    onChange={(e) => setGlobalColor(symbol, e.target.value)}
+                    className="h-5 w-6 shrink-0 cursor-pointer rounded border border-fs-border bg-transparent"
+                  />
+                ) : null}
+              </div>
             );
           })}
         </div>

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import { useVisibleFeatures } from "@/hooks/useVisibleFeatures";
 import { useMacroPageSync } from "@/hooks/useMacroPageSync";
 import { MacroChartDateRangeControl } from "@/components/macro/MacroChartDateRangeControl";
+import { copyElementScreenshotToClipboard } from "@/lib/copyElementScreenshot";
 import { STOCK_DATA_CHARTS_FEATURE_ID } from "@/lib/access/featureCatalog";
 import { randomUUID } from "@/lib/randomId";
 import { applyBatchPeriods, BATCH_PERIOD_MODES, type BatchTarget } from "@/lib/equity/stockData/batchPeriods";
@@ -126,6 +127,8 @@ export function StockDataWorkspace() {
   const [chartEditing, setChartEditing] = useState<string | null>(null);
   const [chartRecessionShading, setChartRecessionShading] = useState(false);
   const [chartMobileSheetOpen, setChartMobileSheetOpen] = useState(false);
+  const [chartScreenshotBusy, setChartScreenshotBusy] = useState(false);
+  const chartCaptureRef = useRef<HTMLDivElement | null>(null);
   const [chartTimelineBounds, setChartTimelineBounds] = useState<StockChartTimelineBounds>({
     min: null,
     max: null,
@@ -771,17 +774,22 @@ export function StockDataWorkspace() {
   const chartEffectiveLayout: StockChartLayout =
     chartBoard.layout ??
     (chartCount <= 1 ? 1 : chartCount === 2 ? 2 : chartCount === 3 ? 3 : chartCount === 4 ? 4 : chartCount === 5 ? 5 : 6);
-  const addChartCard = () => {
-    if (chartBoard.charts.length >= MAX_STOCK_CHARTS) return;
-    const firstCol = draft.columns.find((col) => isStockChartMetric(col.indicatorId));
-    const metric = firstCol ? stockMetricFromColumn(firstCol) : { indicatorId: "px.close" };
-    const chart = newStockChart(newKey(), metric);
-    updateChartBoard({ ...chartBoard, charts: [...chartBoard.charts, chart] });
-    setChartEditing(chart.id);
-  };
   const handleChartDateRangeChange = useCallback((from: string, to: string) => {
     setChartDateRangeOverride((prev) => ({ from, to, version: (prev?.version ?? 0) + 1 }));
   }, []);
+  const handleChartScreenshot = useCallback(async () => {
+    const el = chartCaptureRef.current;
+    if (!el || chartScreenshotBusy) return;
+    setChartScreenshotBusy(true);
+    try {
+      await copyElementScreenshotToClipboard(el, { backgroundColor: "#ffffff" });
+      showToast(tr("已复制图表截图到剪贴板"));
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : tr("截图失败"));
+    } finally {
+      setChartScreenshotBusy(false);
+    }
+  }, [chartScreenshotBusy, showToast, tr]);
 
   return (
     <div className={`flex min-h-[560px] flex-1 flex-col text-fs-text ${showCharts ? "md:min-h-0 md:overflow-hidden" : ""}`}>
@@ -913,11 +921,11 @@ export function StockDataWorkspace() {
               </button>
               <button
                 type="button"
-                disabled={chartBoard.charts.length >= MAX_STOCK_CHARTS}
-                onClick={addChartCard}
-                className="h-9 shrink-0 whitespace-nowrap rounded-md bg-fs-accent px-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-40 md:h-auto md:py-1 md:text-xs"
+                disabled={chartScreenshotBusy || !chartBoard.charts.length}
+                onClick={() => void handleChartScreenshot()}
+                className="hidden h-auto shrink-0 whitespace-nowrap rounded-md border border-fs-border bg-fs-bg px-2.5 py-1 text-xs font-medium text-fs-text transition hover:bg-fs-elevated disabled:opacity-40 md:inline-flex"
               >
-                + {tr("添加图表")}
+                {chartScreenshotBusy ? tr("截图中…") : tr("导出图片")}
               </button>
             </div>
           </div>
@@ -982,8 +990,8 @@ export function StockDataWorkspace() {
           stocks={draft.stocks}
           tableColumns={draft.columns}
           editing={chartEditing}
+          chartCaptureRef={chartCaptureRef}
           showRecessionShading={chartRecessionShading}
-          onShowRecessionShadingChange={setChartRecessionShading}
           pageSyncEnabled={pageSyncEnabled}
           remoteCrosshairTimeLabel={remoteCrosshairTimeLabel}
           remoteCrosshairVersion={remoteCrosshairVersion}

@@ -151,16 +151,18 @@ test("stock charts share the stock pool, edit both axes and save with a template
   const amdRow = panel.getByRole("button", { name: /\bAMD\b/ });
   await amdRow.click();
   await expect(amdRow.locator("input[type=checkbox]")).not.toBeChecked();
-  await panel.getByRole("button", { name: "图形设置", exact: true }).click();
-  await panel.getByRole("button", { name: "单图设置", exact: true }).click();
-  await panel.getByRole("button", { name: /营业收入/ }).click();
+  await panel.getByLabel("NVDA 的图表颜色").fill("#5353a0");
+  await panel.getByRole("button", { name: "指标", exact: true }).click();
+  await panel.getByLabel("目标图表").selectOption("0");
+  await panel.getByRole("button", { name: "右轴", exact: true }).click();
   const [dual] = await Promise.all([
     page.waitForRequest((req) => req.url().endsWith("/stock-data/charts") && req.postDataJSON()?.chart.secondary?.indicatorId === "fs.grossMargin"),
-    panel.getByLabel("右轴指标").selectOption("fs.grossMargin"),
+    panel.getByRole("button", { name: /毛利率/ }).click(),
   ]);
   expect(dual.postDataJSON().symbols).toEqual(["NVDA", "AVGO"]);
+  await panel.getByRole("button", { name: "图形设置", exact: true }).click();
+  await panel.getByRole("button", { name: "单图设置", exact: true }).click();
   await panel.getByRole("button", { name: "面积图", exact: true }).click();
-  await panel.getByLabel("NVDA 的图表颜色").fill("#5353a0");
   if (mobile) {
     await panel.getByRole("button", { name: "完成", exact: true }).click();
   }
@@ -178,8 +180,8 @@ test("stock charts share the stock pool, edit both axes and save with a template
   ]);
   const request = saved.postDataJSON();
   expect(request.charts.symbols).toEqual(["NVDA", "AVGO"]);
+  expect(request.charts.colors).toEqual({ NVDA: "#5353a0" });
   expect(request.charts.charts[0]).toMatchObject({
     frequency: "quarter", style: "area", primary: { indicatorId: "fs.revenue" }, secondary: { indicatorId: "fs.grossMargin" },
-    colors: { NVDA: "#5353a0" },
   });
 });

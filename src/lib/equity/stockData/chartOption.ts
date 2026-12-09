@@ -11,8 +11,14 @@ import { getIndicator, UNIT_LABELS } from "./indicatorRegistry";
 const COLORS = ["#2563c9", "#008271", "#b66113", "#7955b5", "#b0446e", "#377a4b", "#087c9e", "#725843"];
 const axisNumber = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
 
-export function stockChartColor(symbol: string | undefined, symbols: readonly string[], colors?: StockChart["colors"]): string {
+export function stockChartColor(
+  symbol: string | undefined,
+  symbols: readonly string[],
+  colors?: StockChart["colors"],
+  boardColors?: StockChart["colors"],
+): string {
   if (symbol && colors && Object.hasOwn(colors, symbol)) return colors[symbol]!;
+  if (symbol && boardColors && Object.hasOwn(boardColors, symbol)) return boardColors[symbol]!;
   return COLORS[Math.max(0, symbols.indexOf(symbol ?? "")) % COLORS.length]!;
 }
 
@@ -33,6 +39,8 @@ export function stockChartMetricLabel(
 }
 
 export function stockChartTitle(chart: StockChart, tr: Tr = identityTr): string {
+  const custom = chart.title?.trim();
+  if (custom) return custom;
   const label = stockChartMetricLabel(chart.primary, tr);
   return chart.secondary ? label + " / " + stockChartMetricLabel(chart.secondary, tr) : label;
 }
@@ -56,6 +64,8 @@ export function stockChartValue(point: StockChartPoint, unit: StockChartSeries["
 export type StockChartDisplayOptions = {
   showLegend?: boolean;
   legendPosition?: StockChartLegendPosition;
+  showEndLabel?: boolean;
+  boardColors?: StockChart["colors"];
   showRecessionShading?: boolean;
   recessionBands?: readonly NberRecessionBand[];
 };
@@ -71,14 +81,20 @@ export function stockChartOption(
   const bothAxes = data.series.some(({ axis }) => axis === "right");
   const showLegend = chart.showLegend ?? display?.showLegend ?? true;
   const legendPosition: StockChartLegendPosition = chart.legendPosition ?? display?.legendPosition ?? "bottom";
+  const showEndLabel = chart.showEndLabel ?? display?.showEndLabel ?? false;
   const names = data.series.map((series) => {
     const metric = stockChartMetricLabel(series, tr);
     return series.symbol ? (bothAxes ? `${series.symbol} · ${metric}` : series.symbol) : metric;
   });
   const visual: MacroSeriesVisualConfigMap = Object.fromEntries(data.series.map((series) => [
     series.key, {
-      axis: series.axis, chartType: series.axis === "right" ? "dashedLine" : chart.style,
-      color: stockChartColor(series.symbol, symbols, chart.colors), connectNulls: false, smooth: false, showSymbol: false,
+      axis: series.axis,
+      chartType: series.axis === "right" ? "dashedLine" : chart.style,
+      color: stockChartColor(series.symbol, symbols, chart.colors, display?.boardColors),
+      connectNulls: false,
+      smooth: false,
+      showSymbol: false,
+      showEndLabel,
     },
   ]));
   const option = macroPayloadToChartOption({
@@ -147,8 +163,23 @@ export function stockChartOption(
       // A truncated bar baseline changes the apparent magnitude.
       const clampMin = leftBars && typeof axis.min === "number" && axis.min > 0 ? { min: 0 } : {};
       const clampMax = leftBars && typeof axis.max === "number" && axis.max < 0 ? { max: 0 } : {};
+      const manualMin = i === 0 && typeof chart.yMin === "number" ? { min: chart.yMin } : {};
+      const manualMax = i === 0 && typeof chart.yMax === "number" ? { max: chart.yMax } : {};
+      const useLog =
+        i === 0 &&
+        Boolean(chart.yLog) &&
+        !leftBars &&
+        data.series
+          .filter((s) => s.axis === "left")
+          .every((s) => s.points.every((p) => p.value == null || p.value > 0));
       return {
-        ...axis, ...clampMin, ...clampMax, name: undefined,
+        ...axis,
+        ...clampMin,
+        ...clampMax,
+        ...manualMin,
+        ...manualMax,
+        ...(useLog ? { type: "log" as const } : {}),
+        name: undefined,
         axisLabel: {
           color: "#6b6b66",
           fontSize: 9.5,

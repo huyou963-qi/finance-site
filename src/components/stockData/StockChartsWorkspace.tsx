@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type RefObject,
+} from "react";
 import type { EChartsType } from "echarts";
 import ReactEChartsCore from "echarts-for-react/lib/core";
 import { ChartCardFrame } from "@/components/chart/ChartCardFrame";
@@ -15,8 +23,8 @@ import { macroEcharts } from "@/lib/chart/macroEcharts";
 import { usrecSeriesToBands, type NberRecessionBand } from "@/lib/data/nberRecessionBands";
 import { randomUUID } from "@/lib/randomId";
 import {
-  MAX_STOCK_CHARTS,
   newStockChart,
+  stockChartFrequencies,
   type StockChart,
   type StockChartBoard,
   type StockChartLayout,
@@ -29,7 +37,7 @@ import {
   stockChartUnit,
   type StockChartDisplayOptions,
 } from "@/lib/equity/stockData/chartOption";
-import type { StockChartResult } from "@/lib/equity/stockData/chartSeries";
+import { chartWithMetric, type StockChartResult } from "@/lib/equity/stockData/chartSeries";
 import type { ColumnSpec } from "@/lib/equity/stockData/types";
 import type { PickedStock } from "./StockPoolPanel";
 import {
@@ -51,8 +59,8 @@ type Props = {
   stocks: readonly PickedStock[];
   tableColumns: readonly ColumnSpec[];
   editing: string | null;
+  chartCaptureRef?: RefObject<HTMLDivElement | null>;
   showRecessionShading: boolean;
-  onShowRecessionShadingChange: (next: boolean) => void;
   pageSyncEnabled: boolean;
   remoteCrosshairTimeLabel: string | null;
   remoteCrosshairVersion: number;
@@ -205,15 +213,20 @@ function StockChartCard({
   const chartInstanceRef = useRef<EChartsType | null>(null);
   const suppressingRemoteRef = useRef(false);
 
-  // Chart styling & legend layout are local concerns and never rerun a market-data query.
+  // Local presentation/axis/title settings never rerun a market-data query.
   const request = JSON.stringify({
     symbols,
     years: chart.years ?? years,
     chart: {
       ...chart,
+      title: undefined,
       colors: undefined,
       showLegend: undefined,
       legendPosition: undefined,
+      yMin: undefined,
+      yMax: undefined,
+      yLog: undefined,
+      showEndLabel: undefined,
       style: chart.mode === "history" ? "line" : "bar",
     },
   });
@@ -260,7 +273,6 @@ function StockChartCard({
     [rawResult, chart.mode, visibleFrom, visibleTo],
   );
 
-  // Sync remote crosshair (from Macro page or another Stock Data tab) when Page Sync is on.
   useEffect(() => {
     if (!pageSyncEnabled || !remoteCrosshairVersion) return;
     const inst = chartInstanceRef.current;
@@ -387,8 +399,8 @@ export default function StockChartsWorkspace({
   stocks,
   tableColumns,
   editing,
+  chartCaptureRef,
   showRecessionShading,
-  onShowRecessionShadingChange,
   pageSyncEnabled,
   remoteCrosshairTimeLabel,
   remoteCrosshairVersion,
@@ -412,11 +424,11 @@ export default function StockChartsWorkspace({
   const [sideTab, setSideTab] = useState<StockChartSideTab>("settings");
   const [propsSubTab, setPropsSubTab] = useState<StockChartPropsSubTab>("single");
   const [indicatorAxis, setIndicatorAxis] = useState<"primary" | "secondary">("primary");
+  const [selectedEmptySlot, setSelectedEmptySlot] = useState<number | null>(null);
   const [recessionBands, setRecessionBands] = useState<NberRecessionBand[]>([]);
   const [datesByChart, setDatesByChart] = useState<Record<string, string[]>>({});
   const [rangePct, setRangePct] = useState<{ start: number; end: number }>({ start: 0, end: 100 });
 
-  // Crosshair linking is always enabled by default across all visible stock charts.
   useEffect(() => {
     macroEcharts.connect(LINK_GROUP);
     return () => {
@@ -424,7 +436,6 @@ export default function StockChartsWorkspace({
     };
   }, []);
 
-  // Lazily load NBER US recession bands (FRED USREC) when「美国衰退」is enabled.
   useEffect(() => {
     if (!showRecessionShading || recessionBands.length > 0) return;
     let cancelled = false;
@@ -447,22 +458,33 @@ export default function StockChartsWorkspace({
   const handleCategoriesLoaded = useCallback((chartId: string, dates: string[]) => {
     setDatesByChart((prev) => {
       const existing = prev[chartId];
-      if (existing && existing.length === dates.length && existing[0] === dates[0] && existing[existing.length - 1] === dates[dates.length - 1]) {
+      if (
+        existing &&
+        existing.length === dates.length &&
+        existing[0] === dates[0] &&
+        existing[existing.length - 1] === dates[dates.length - 1]
+      ) {
         return prev;
       }
       return { ...prev, [chartId]: dates };
     });
   }, []);
 
+  const effectiveLayout = resolveStockChartLayout(board);
+  const visibleCharts = useMemo(
+    () => board.charts.slice(0, effectiveLayout),
+    [board.charts, effectiveLayout],
+  );
+
   const timelineDates = useMemo(() => {
-    const activeIds = new Set(board.charts.map((c) => c.id));
+    const activeIds = new Set(visibleCharts.map((c) => c.id));
     const all = new Set<string>();
     for (const [id, dates] of Object.entries(datesByChart)) {
       if (!activeIds.has(id)) continue;
       for (const d of dates) all.add(d);
     }
     return [...all].sort();
-  }, [board.charts, datesByChart]);
+  }, [visibleCharts, datesByChart]);
 
   const visibleBounds = useMemo<StockChartTimelineBounds>(() => {
     const n = timelineDates.length;
@@ -499,7 +521,6 @@ export default function StockChartsWorkspace({
     [pageSyncEnabled, timelineDates, onLocalVisibleRange],
   );
 
-  // Apply toolbar date-range picker overrides.
   const lastOverrideRef = useRef(0);
   useEffect(() => {
     if (!dateRangeOverride || dateRangeOverride.version === lastOverrideRef.current) return;
@@ -508,13 +529,16 @@ export default function StockChartsWorkspace({
     if (next) handleRangePctChange(next);
   }, [dateRangeOverride, timelineDates, handleRangePctChange]);
 
-  // Apply remote visible-range sync from Macro page or another tab.
   const lastRemoteRangeRef = useRef(0);
   useEffect(() => {
     if (!pageSyncEnabled || !remoteVisibleRange || remoteVisibleRangeVersion === lastRemoteRangeRef.current) return;
     lastRemoteRangeRef.current = remoteVisibleRangeVersion;
-    const fromIso = remoteVisibleRange.fromLabel ? categoryToIsoDate(remoteVisibleRange.fromLabel) ?? remoteVisibleRange.fromLabel : null;
-    const toIso = remoteVisibleRange.toLabel ? categoryToIsoDate(remoteVisibleRange.toLabel) ?? remoteVisibleRange.toLabel : null;
+    const fromIso = remoteVisibleRange.fromLabel
+      ? (categoryToIsoDate(remoteVisibleRange.fromLabel) ?? remoteVisibleRange.fromLabel)
+      : null;
+    const toIso = remoteVisibleRange.toLabel
+      ? (categoryToIsoDate(remoteVisibleRange.toLabel) ?? remoteVisibleRange.toLabel)
+      : null;
     const byDate = dateRangeToPct(timelineDates, fromIso, toIso);
     setRangePct(byDate ?? { start: remoteVisibleRange.startPct, end: remoteVisibleRange.endPct });
   }, [pageSyncEnabled, remoteVisibleRange, remoteVisibleRangeVersion, timelineDates]);
@@ -524,19 +548,26 @@ export default function StockChartsWorkspace({
     () => (board.symbols ? palette.filter((symbol) => board.symbols!.includes(symbol)) : palette.slice(0, 3)),
     [board.symbols, palette],
   );
-  const effectiveLayout = resolveStockChartLayout(board);
-  const activeChart = useMemo(
-    () => board.charts.find((c) => c.id === editing) ?? board.charts[0],
-    [board.charts, editing],
-  );
+
+  const editingIndex = editing ? board.charts.findIndex((c) => c.id === editing) : -1;
+  const activeSlotIndex =
+    selectedEmptySlot != null && selectedEmptySlot < effectiveLayout
+      ? selectedEmptySlot
+      : editingIndex >= 0
+        ? editingIndex
+        : 0;
+  const activeChart = board.charts[activeSlotIndex];
+
   const boardDisplay = useMemo<StockChartDisplayOptions>(
     () => ({
       showLegend: board.showLegend ?? true,
       legendPosition: board.legendPosition ?? "bottom",
+      showEndLabel: board.showEndLabel ?? false,
+      boardColors: board.colors,
       showRecessionShading,
       recessionBands,
     }),
-    [board.showLegend, board.legendPosition, showRecessionShading, recessionBands],
+    [board.showLegend, board.legendPosition, board.showEndLabel, board.colors, showRecessionShading, recessionBands],
   );
 
   const isTrimmed = rangePct.start > 0.1 || rangePct.end < 99.9;
@@ -562,30 +593,92 @@ export default function StockChartsWorkspace({
     [sideWidthPx],
   );
 
-  const addChartWithMetric = (metric: StockChartMetric = { indicatorId: "px.close" }) => {
-    if (board.charts.length >= MAX_STOCK_CHARTS) return;
-    const chart = newStockChart(randomUUID().slice(0, 8), metric);
-    onChange({ ...board, charts: [...board.charts, chart] });
-    onEdit(chart.id);
-    setSideTab("settings");
-    setPropsSubTab("single");
-    setSideOpen(true);
+  const handleSelectSlot = (slotIndex: number) => {
+    const existing = board.charts[slotIndex];
+    if (existing) {
+      setSelectedEmptySlot(null);
+      onEdit(existing.id);
+    } else {
+      setSelectedEmptySlot(slotIndex);
+      onEdit(null);
+    }
+  };
+
+  const handleAssignMetricToSlot = (
+    slotIndex: number,
+    metric: StockChartMetric,
+    axis: "primary" | "secondary",
+  ) => {
+    const target = board.charts[slotIndex];
+    if (!target) {
+      const created = newStockChart(randomUUID().slice(0, 8), metric);
+      onChange({ ...board, charts: [...board.charts, created] });
+      setSelectedEmptySlot(null);
+      onEdit(created.id);
+      return;
+    }
+    if (axis === "secondary") {
+      const sameSecondary =
+        target.secondary?.indicatorId === metric.indicatorId &&
+        (target.secondary?.transform ?? "none") === (metric.transform ?? "none");
+      if (sameSecondary) {
+        onChange({
+          ...board,
+          charts: board.charts.map((c) => (c.id === target.id ? { ...c, secondary: undefined } : c)),
+        });
+        return;
+      }
+      const samePrimary =
+        target.primary.indicatorId === metric.indicatorId &&
+        (target.primary.transform ?? "none") === (metric.transform ?? "none");
+      if (samePrimary || !stockChartFrequencies(metric.indicatorId).includes(target.frequency)) return;
+      onChange({
+        ...board,
+        charts: board.charts.map((c) => (c.id === target.id ? { ...c, secondary: metric } : c)),
+      });
+      return;
+    }
+    const updated = chartWithMetric(target, metric);
+    onChange({
+      ...board,
+      charts: board.charts.map((c) => (c.id === target.id ? updated : c)),
+    });
+  };
+
+  const handleMoveChart = (fromIndex: number, toIndex: number) => {
+    if (fromIndex < 0 || toIndex < 0 || fromIndex >= board.charts.length || toIndex >= board.charts.length) return;
+    const next = [...board.charts];
+    const [moved] = next.splice(fromIndex, 1);
+    if (!moved) return;
+    next.splice(toIndex, 0, moved);
+    onChange({ ...board, charts: next });
+    onEdit(moved.id);
   };
 
   const removeChart = (id: string) => {
     const remaining = board.charts.filter((c) => c.id !== id);
     onChange({ ...board, charts: remaining });
+    setSelectedEmptySlot(null);
     onEdit(remaining[0]?.id ?? null);
   };
 
   const handleSelectCard = (id: string, openDrawerOnMobile = false) => {
+    setSelectedEmptySlot(null);
     onEdit(id);
-    if (sideTab === "settings") setPropsSubTab("single");
+    if (sideTab === "settings" && propsSubTab === "global") setPropsSubTab("single");
     if (openDrawerOnMobile) {
       setSideTab("settings");
       setPropsSubTab("single");
       onMobileSheetOpenChange(true);
     }
+  };
+
+  const handleSelectEmptySlot = (slotIndex: number) => {
+    setSelectedEmptySlot(slotIndex);
+    onEdit(null);
+    setSideTab("indicators");
+    setSideOpen(true);
+    onMobileSheetOpenChange(true);
   };
 
   const openSideTab = (tab: StockChartSideTab) => {
@@ -627,6 +720,7 @@ export default function StockChartsWorkspace({
           [
             { id: "global" as const, label: tr("全图设置") },
             { id: "single" as const, label: tr("单图设置") },
+            { id: "axis" as const, label: tr("轴设置") },
           ] as const
         ).map(({ id, label }) => (
           <button
@@ -651,18 +745,18 @@ export default function StockChartsWorkspace({
       propsSubTab={propsSubTab}
       board={board}
       effectiveLayout={effectiveLayout}
-      showRecessionShading={showRecessionShading}
-      onShowRecessionShadingChange={onShowRecessionShadingChange}
       tableColumns={tableColumns}
       stocks={stocks}
       symbols={symbols}
       palette={palette}
+      activeSlotIndex={activeSlotIndex}
       activeChart={activeChart}
       indicatorAxis={indicatorAxis}
       onIndicatorAxisChange={setIndicatorAxis}
-      onSelectChart={(id) => onEdit(id)}
+      onSelectSlot={handleSelectSlot}
+      onMoveChart={handleMoveChart}
       onBoardChange={onChange}
-      onAddChartWithMetric={addChartWithMetric}
+      onAssignMetricToSlot={handleAssignMetricToSlot}
       onRemoveChart={removeChart}
       onOpenIndicators={openIndicatorsForAxis}
       onPickStocks={onPickStocks}
@@ -676,7 +770,10 @@ export default function StockChartsWorkspace({
       className="flex min-h-0 flex-1 flex-col bg-fs-bg text-fs-text md:overflow-hidden"
     >
       <div className="flex min-h-0 flex-1 flex-row items-stretch md:overflow-hidden">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-y-auto bg-fs-bg/40 p-1.5 sm:p-2 md:overflow-hidden">
+        <div
+          ref={chartCaptureRef}
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-y-auto bg-fs-bg/40 p-1.5 sm:p-2 md:overflow-hidden"
+        >
           {board.charts.length === 0 ? (
             <div className="flex min-h-[260px] flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-fs-border bg-fs-bg p-5 text-center">
               <p className="text-sm font-medium text-fs-text">{tr("用当前股票画图，或从半导体模板开始。")}</p>
@@ -691,26 +788,46 @@ export default function StockChartsWorkspace({
           ) : (
             <>
               <div className={`${chartGridClass(effectiveLayout)} md:overflow-hidden`}>
-                {board.charts.map((chart, index) => (
-                  <StockChartCard
-                    key={chart.id}
-                    index={index}
-                    chart={chart}
-                    years={board.years}
-                    symbols={symbols}
-                    palette={palette}
-                    display={boardDisplay}
-                    visibleFrom={visibleFrom}
-                    visibleTo={visibleTo}
-                    selected={activeChart?.id === chart.id}
-                    pageSyncEnabled={pageSyncEnabled}
-                    remoteCrosshairTimeLabel={remoteCrosshairTimeLabel}
-                    remoteCrosshairVersion={remoteCrosshairVersion}
-                    onLocalCrosshairTimeLabel={onLocalCrosshairTimeLabel}
-                    onCategoriesLoaded={handleCategoriesLoaded}
-                    onSelect={() => handleSelectCard(chart.id, true)}
-                  />
-                ))}
+                {Array.from({ length: effectiveLayout }, (_, slotIndex) => {
+                  const chart = board.charts[slotIndex];
+                  if (!chart) {
+                    return (
+                      <ChartCardFrame
+                        key={`empty-slot-${slotIndex}`}
+                        title={tr("空槽位")}
+                        badge={tr("图 {n}", { n: slotIndex + 1 })}
+                        selected={activeSlotIndex === slotIndex}
+                        onSelect={() => handleSelectEmptySlot(slotIndex)}
+                        className="h-[245px] border-dashed md:h-full md:min-h-0"
+                      >
+                        <div className="flex h-full min-h-0 flex-col items-center justify-center gap-1 px-3 text-center text-xs text-fs-muted">
+                          <span>{tr("此图暂无指标")}</span>
+                          <span className="text-[11px] text-fs-accent-text">{tr("点击前往「指标」页分配")}</span>
+                        </div>
+                      </ChartCardFrame>
+                    );
+                  }
+                  return (
+                    <StockChartCard
+                      key={chart.id}
+                      index={slotIndex}
+                      chart={chart}
+                      years={board.years}
+                      symbols={symbols}
+                      palette={palette}
+                      display={boardDisplay}
+                      visibleFrom={visibleFrom}
+                      visibleTo={visibleTo}
+                      selected={activeSlotIndex === slotIndex}
+                      pageSyncEnabled={pageSyncEnabled}
+                      remoteCrosshairTimeLabel={remoteCrosshairTimeLabel}
+                      remoteCrosshairVersion={remoteCrosshairVersion}
+                      onLocalCrosshairTimeLabel={onLocalCrosshairTimeLabel}
+                      onCategoriesLoaded={handleCategoriesLoaded}
+                      onSelect={() => handleSelectCard(chart.id, true)}
+                    />
+                  );
+                })}
               </div>
               {timelineDates.length > 1 ? (
                 <MacroTimeRangeNavigator
