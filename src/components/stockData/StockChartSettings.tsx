@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useTr } from "@/i18n/TextProvider";
 import {
   defaultStockChartFrequency,
@@ -19,8 +19,8 @@ import {
 } from "@/lib/equity/stockData/chartConfig";
 import { chartWindow, chartWithMetric, recentFiscalQuarter } from "@/lib/equity/stockData/chartSeries";
 import { stockChartColor, stockChartTitle } from "@/lib/equity/stockData/chartOption";
-import { getIndicator, INDICATORS, RANGE_PRESET_LABELS } from "@/lib/equity/stockData/indicatorRegistry";
-import { RANGE_PRESETS, type RangePreset } from "@/lib/equity/stockData/types";
+import { getIndicator, RANGE_PRESET_LABELS } from "@/lib/equity/stockData/indicatorRegistry";
+import { RANGE_PRESETS, type ColumnSpec, type RangePreset } from "@/lib/equity/stockData/types";
 import type { PickedStock } from "./StockPoolPanel";
 
 export const STOCK_CHART_FREQUENCY_LABELS: Record<StockChartFrequency, string> = {
@@ -38,9 +38,6 @@ export type StockChartPropsSubTab = "global" | "single";
 const field =
   "mt-1 block min-h-9 w-full min-w-0 rounded-md border border-fs-border bg-fs-bg px-2 text-xs text-fs-text focus:border-fs-accent focus:outline-none";
 
-const eligible = INDICATORS.filter(({ id }) => isStockChartMetric(id));
-const categories = [...new Set(eligible.map(({ path }) => path[0]!))];
-
 function legendOverrideValue(chart: StockChart): "inherit" | "bottom" | "top" | "hide" {
   if (chart.showLegend === false) return "hide";
   if (chart.legendPosition === "bottom") return "bottom";
@@ -48,9 +45,27 @@ function legendOverrideValue(chart: StockChart): "inherit" | "bottom" | "top" | 
   return "inherit";
 }
 
+function uniqueTableMetricIds(columns: readonly ColumnSpec[], charts: readonly StockChart[]): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  const push = (id: string) => {
+    if (!seen.has(id) && isStockChartMetric(id)) {
+      seen.add(id);
+      ids.push(id);
+    }
+  };
+  for (const col of columns) push(col.indicatorId);
+  for (const c of charts) {
+    push(c.primary.indicatorId);
+    if (c.secondary) push(c.secondary.indicatorId);
+  }
+  return ids;
+}
+
 export function StockChartSettings({
   chart,
   charts,
+  metricIds,
   symbols,
   palette,
   onSelectChart,
@@ -60,6 +75,7 @@ export function StockChartSettings({
 }: {
   chart: StockChart;
   charts: readonly StockChart[];
+  metricIds: readonly string[];
   symbols: readonly string[];
   palette: readonly string[];
   onSelectChart: (id: string) => void;
@@ -72,8 +88,8 @@ export function StockChartSettings({
   const today = new Date().toISOString().slice(0, 10);
   const fiscal = chart.fiscalQuarter ?? recentFiscalQuarter(today);
   const frequencies = stockChartFrequencies(primary.id);
-  const secondaryCandidates = eligible.filter(
-    ({ id }) => id !== primary.id && stockChartFrequencies(id).includes(chart.frequency),
+  const secondaryCandidates = metricIds.filter(
+    (id) => id !== primary.id && stockChartFrequencies(id).includes(chart.frequency),
   );
   const changeMetric = (axis: "primary" | "secondary", metric: StockChartMetric) =>
     onChange({ ...chart, [axis]: metric });
@@ -83,17 +99,6 @@ export function StockChartSettings({
   const custom = range.kind === "custom" ? range : { kind: "custom" as const, ...chartWindow(today, 1) };
 
   const label = (id: string) => tr(getIndicator(id)?.label ?? id);
-  const optionGroups = categories.map((category) => (
-    <optgroup key={category} label={tr(category)}>
-      {eligible
-        .filter(({ path }) => path[0] === category)
-        .map(({ id }) => (
-          <option value={id} key={id}>
-            {label(id)}
-          </option>
-        ))}
-    </optgroup>
-  ));
 
   const metricParameters = (axis: "primary" | "secondary", metric: StockChartMetric) => {
     const def = getIndicator(metric.indicatorId)!;
@@ -165,7 +170,7 @@ export function StockChartSettings({
         </div>
       ) : null}
 
-      {/* 指标卡片 */}
+      {/* 指标卡片（仅从表格已选指标中挑选） */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-[11px]">
           <span className="font-semibold text-fs-text">{tr("图表指标")}</span>
@@ -174,7 +179,7 @@ export function StockChartSettings({
             onClick={() => onOpenIndicators("primary")}
             className="text-[11px] font-medium text-fs-accent-text hover:underline"
           >
-            {tr("从指标树选择")}
+            {tr("按表格指标勾选")}
           </button>
         </div>
         <label className="block text-[11px] text-fs-muted">
@@ -184,7 +189,11 @@ export function StockChartSettings({
             value={primary.id}
             onChange={(e) => onChange(chartWithMetric(chart, { indicatorId: e.target.value }))}
           >
-            {optionGroups}
+            {metricIds.map((id) => (
+              <option value={id} key={id}>
+                {label(id)}
+              </option>
+            ))}
           </select>
         </label>
         {history && secondaryCandidates.length ? (
@@ -202,7 +211,7 @@ export function StockChartSettings({
                 }
               >
                 <option value="">{tr("无")}</option>
-                {secondaryCandidates.map(({ id }) => (
+                {secondaryCandidates.map((id) => (
                   <option key={id} value={id}>
                     {label(id)}
                   </option>
@@ -507,6 +516,7 @@ export function StockChartSidePanel({
   effectiveLayout,
   linkCrosshair,
   onLinkCrosshairChange,
+  tableColumns,
   stocks,
   symbols,
   palette,
@@ -519,6 +529,7 @@ export function StockChartSidePanel({
   onRemoveChart,
   onOpenIndicators,
   onPickStocks,
+  onPickIndicators,
 }: {
   sideTab: StockChartSideTab;
   propsSubTab: StockChartPropsSubTab;
@@ -526,6 +537,7 @@ export function StockChartSidePanel({
   effectiveLayout: StockChartLayout;
   linkCrosshair: boolean;
   onLinkCrosshairChange: (next: boolean) => void;
+  tableColumns: readonly ColumnSpec[];
   stocks: readonly PickedStock[];
   symbols: readonly string[];
   palette: readonly string[];
@@ -538,10 +550,14 @@ export function StockChartSidePanel({
   onRemoveChart: (id: string) => void;
   onOpenIndicators: (axis: "primary" | "secondary") => void;
   onPickStocks: () => void;
+  onPickIndicators: () => void;
 }) {
   const tr = useTr();
-  const [query, setQuery] = useState("");
-  const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
+
+  const metricIds = useMemo(
+    () => uniqueTableMetricIds(tableColumns, board.charts),
+    [tableColumns, board.charts],
+  );
 
   const assignedMap = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -586,7 +602,7 @@ export function StockChartSidePanel({
               </button>
             ))}
           </div>
-          <div className="mt-2.5 mb-1 text-[11px] font-semibold text-fs-text">{tr("模板区间")}</div>
+          <div className="mb-1 mt-2.5 text-[11px] font-semibold text-fs-text">{tr("模板区间")}</div>
           <div className="grid grid-cols-3 gap-1">
             {STOCK_CHART_YEARS.map((y) => (
               <button
@@ -662,6 +678,7 @@ export function StockChartSidePanel({
       <StockChartSettings
         chart={activeChart}
         charts={board.charts}
+        metricIds={metricIds}
         symbols={symbols}
         palette={palette}
         onSelectChart={onSelectChart}
@@ -673,11 +690,18 @@ export function StockChartSidePanel({
   }
 
   if (sideTab === "indicators") {
-    const q = query.trim().toLowerCase();
     const target = activeChart ?? board.charts[0];
     const targetIdx = target ? board.charts.findIndex((c) => c.id === target.id) + 1 : 0;
     const canRight = !!target && target.mode === "history";
     const effAxis = canRight ? indicatorAxis : "primary";
+
+    const visibleMetricIds = metricIds.filter((id) => {
+      if (effAxis === "secondary" && target) {
+        if (id === target.primary.indicatorId) return false;
+        if (!stockChartFrequencies(id).includes(target.frequency)) return false;
+      }
+      return true;
+    });
 
     const handlePick = (indicatorId: string) => {
       if (!target) {
@@ -690,8 +714,7 @@ export function StockChartSidePanel({
           return;
         }
         if (indicatorId === target.primary.indicatorId) return;
-        const compat = stockChartFrequencies(indicatorId).includes(target.frequency);
-        if (!compat) return;
+        if (!stockChartFrequencies(indicatorId).includes(target.frequency)) return;
         updateChart({ ...target, secondary: { indicatorId } });
       } else {
         updateChart(chartWithMetric(target, { indicatorId }));
@@ -700,14 +723,19 @@ export function StockChartSidePanel({
 
     return (
       <div className="space-y-2.5 text-fs-secondary">
-        <input
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={tr("搜索指标…")}
-          aria-label={tr("搜索指标")}
-          className="min-h-8 w-full rounded-md border border-fs-border bg-fs-bg px-2.5 text-xs text-fs-text placeholder:text-fs-muted/70 focus:border-fs-accent focus:outline-none"
-        />
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="font-semibold text-fs-text">
+            {tr("表格已选指标")} ({visibleMetricIds.length})
+          </span>
+          <button
+            type="button"
+            onClick={onPickIndicators}
+            className="text-[11px] font-medium text-fs-accent-text hover:underline"
+          >
+            {tr("去表格增删")}
+          </button>
+        </div>
+
         {target ? (
           <div className="flex items-center gap-1.5">
             <select
@@ -751,177 +779,145 @@ export function StockChartSidePanel({
         ) : (
           <p className="text-[11px] text-fs-muted">{tr("点击下方任意指标即可新建图表。")}</p>
         )}
+
         {target && effAxis === "secondary" ? (
           <p className="text-[10.5px] text-fs-muted">
             {tr("已按「图 {n}」当前频率过滤兼容的右轴指标。", { n: targetIdx })}
           </p>
         ) : null}
 
-        <div className="space-y-1">
-          {categories.map((cat) => {
-            const items = eligible.filter((ind) => {
-              if (ind.path[0] !== cat) return false;
-              if (effAxis === "secondary" && target) {
-                if (ind.id === target.primary.indicatorId) return false;
-                if (!stockChartFrequencies(ind.id).includes(target.frequency)) return false;
-              }
-              if (!q) return true;
-              const zh = ind.label.toLowerCase();
-              const translated = tr(ind.label).toLowerCase();
-              return zh.includes(q) || translated.includes(q) || ind.id.toLowerCase().includes(q);
-            });
-            if (!items.length) return null;
-            const collapsed = !q && !!collapsedCats[cat];
-            return (
-              <div key={cat}>
-                <button
-                  type="button"
-                  onClick={() => setCollapsedCats((prev) => ({ ...prev, [cat]: !prev[cat] }))}
-                  className="flex w-full items-center gap-1.5 rounded px-1 py-1 text-left text-[11px] font-semibold text-fs-text hover:bg-fs-elevated"
-                >
-                  <span className="text-[9px] text-fs-muted">{collapsed ? "▸" : "▾"}</span>
-                  <span>{tr(cat)}</span>
-                  <span className="ml-auto text-[10px] font-normal text-fs-muted">{items.length}</span>
-                </button>
-                {!collapsed ? (
-                  <div className="space-y-0.5 pl-2">
-                    {items.map((ind) => {
-                      const tags = assignedMap.get(ind.id) ?? [];
-                      const checked =
-                        !!target &&
-                        (effAxis === "secondary"
-                          ? target.secondary?.indicatorId === ind.id
-                          : target.primary.indicatorId === ind.id);
-                      return (
-                        <button
-                          key={ind.id}
-                          type="button"
-                          onClick={() => handlePick(ind.id)}
-                          className={`flex w-full items-center gap-2 rounded px-1.5 py-1 text-left text-xs transition ${
-                            checked
-                              ? "bg-fs-accent-soft/70 font-medium text-fs-accent-text"
-                              : "text-fs-text hover:bg-fs-elevated"
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            readOnly
-                            tabIndex={-1}
-                            checked={checked}
-                            className="pointer-events-none accent-fs-accent"
-                          />
-                          <span className="min-w-0 flex-1 truncate">{tr(ind.label)}</span>
-                          {tags.map((tag) => (
-                            <span
-                              key={tag}
-                              className="shrink-0 rounded bg-fs-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-fs-accent-text"
-                            >
-                              {tag}
-                            </span>
-                          ))}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    );
-  }
-
-  // sideTab === "stocks"
-  const available = stocks.filter((item) => !symbols.includes(item.symbol));
-  const bySymbol = new Map(stocks.map((s) => [s.symbol, s]));
-  return (
-    <div className="space-y-3 text-fs-secondary">
-      <div>
-        <div className="mb-1.5 flex items-center justify-between text-[11px]">
-          <span className="font-semibold text-fs-text">
-            {tr("图表股票")} ({symbols.length}/{MAX_STOCK_CHART_SYMBOLS})
-          </span>
-          <button
-            type="button"
-            onClick={onPickStocks}
-            className="text-[11px] font-medium text-fs-accent-text hover:underline"
-          >
-            {tr("管理股票池")}
-          </button>
-        </div>
-        {symbols.length ? (
+        {visibleMetricIds.length ? (
           <div className="divide-y divide-fs-border/70 rounded-md border border-fs-border bg-fs-bg">
-            {symbols.map((symbol) => {
-              const info = bySymbol.get(symbol);
+            {visibleMetricIds.map((id) => {
+              const def = getIndicator(id);
+              const tags = assignedMap.get(id) ?? [];
+              const checked =
+                !!target &&
+                (effAxis === "secondary"
+                  ? target.secondary?.indicatorId === id
+                  : target.primary.indicatorId === id);
               return (
-                <div key={symbol} className="flex items-center gap-2 px-2.5 py-1.5 text-xs">
-                  <i
-                    aria-hidden="true"
-                    className="size-2.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: stockChartColor(symbol, palette) }}
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => handlePick(id)}
+                  className={`flex w-full items-center gap-2 px-2.5 py-2 text-left text-xs transition ${
+                    checked
+                      ? "bg-fs-accent-soft/70 font-medium text-fs-accent-text"
+                      : "text-fs-text hover:bg-fs-elevated"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    readOnly
+                    tabIndex={-1}
+                    checked={checked}
+                    className="pointer-events-none accent-fs-accent"
                   />
-                  <span className="font-semibold text-fs-text">{symbol}</span>
-                  {info && info.name !== symbol ? (
-                    <span className="min-w-0 flex-1 truncate text-[11px] text-fs-muted">{info.name}</span>
-                  ) : (
-                    <span className="flex-1" />
-                  )}
-                  <button
-                    type="button"
-                    aria-label={tr("移除股票 {symbol}", { symbol })}
-                    onClick={() =>
-                      onBoardChange({ ...board, symbols: symbols.filter((item) => item !== symbol) })
-                    }
-                    className="rounded px-1.5 py-0.5 text-fs-muted hover:bg-fs-elevated hover:text-fs-text"
-                  >
-                    ×
-                  </button>
-                </div>
+                  <span className="min-w-0 flex-1 truncate">{tr(def?.label ?? id)}</span>
+                  {tags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="shrink-0 rounded bg-fs-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-fs-accent-text"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </button>
               );
             })}
           </div>
         ) : (
           <div className="rounded-md border border-dashed border-fs-border p-3 text-center text-xs text-fs-muted">
-            {tr("请选择要画图的股票")}
+            <p>{tr("表格中暂无可用于画图的指标。")}</p>
+            <button
+              type="button"
+              onClick={onPickIndicators}
+              className="mt-2 min-h-8 rounded-md border border-fs-border bg-fs-bg px-3 text-xs font-medium text-fs-text hover:bg-fs-elevated"
+            >
+              {tr("去表格添加指标")}
+            </button>
           </div>
         )}
       </div>
+    );
+  }
 
-      {available.length ? (
-        <div>
-          <div className="mb-1.5 text-[11px] font-semibold text-fs-text">{tr("从股票池加入")}</div>
-          <div className="divide-y divide-fs-border/70 rounded-md border border-fs-border bg-fs-bg">
-            {available.map(({ symbol, name }) => (
+  // sideTab === "stocks"（仅从表格已添加股票中勾选）
+  const toggleSymbol = (symbol: string) => {
+    if (symbols.includes(symbol)) {
+      onBoardChange({ ...board, symbols: symbols.filter((item) => item !== symbol) });
+    } else if (symbols.length < MAX_STOCK_CHART_SYMBOLS) {
+      onBoardChange({ ...board, symbols: [...symbols, symbol] });
+    }
+  };
+
+  return (
+    <div className="space-y-2.5 text-fs-secondary">
+      <div className="flex items-center justify-between text-[11px]">
+        <span className="font-semibold text-fs-text">
+          {tr("表格已选股票")} ({symbols.length}/{MAX_STOCK_CHART_SYMBOLS})
+        </span>
+        <button
+          type="button"
+          onClick={onPickStocks}
+          className="text-[11px] font-medium text-fs-accent-text hover:underline"
+        >
+          {tr("去表格增删")}
+        </button>
+      </div>
+      {stocks.length ? (
+        <div className="divide-y divide-fs-border/70 rounded-md border border-fs-border bg-fs-bg">
+          {stocks.map(({ symbol, name }) => {
+            const checked = symbols.includes(symbol);
+            const disabled = !checked && symbols.length >= MAX_STOCK_CHART_SYMBOLS;
+            return (
               <button
                 key={symbol}
                 type="button"
-                disabled={symbols.length >= MAX_STOCK_CHART_SYMBOLS}
-                onClick={() => onBoardChange({ ...board, symbols: [...symbols, symbol] })}
-                className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs transition hover:bg-fs-elevated disabled:opacity-45"
+                disabled={disabled}
+                onClick={() => toggleSymbol(symbol)}
+                className={`flex w-full items-center gap-2 px-2.5 py-2 text-left text-xs transition disabled:opacity-45 ${
+                  checked ? "bg-fs-accent-soft/50 text-fs-text" : "text-fs-text hover:bg-fs-elevated"
+                }`}
               >
+                <input
+                  type="checkbox"
+                  readOnly
+                  tabIndex={-1}
+                  checked={checked}
+                  className="pointer-events-none accent-fs-accent"
+                />
+                <i
+                  aria-hidden="true"
+                  className="size-2.5 shrink-0 rounded-full"
+                  style={{
+                    backgroundColor: checked ? stockChartColor(symbol, palette) : "transparent",
+                    border: checked ? "none" : "1px solid var(--fs-border)",
+                  }}
+                />
                 <span className="font-semibold text-fs-text">{symbol}</span>
                 {name !== symbol ? (
                   <span className="min-w-0 flex-1 truncate text-[11px] text-fs-muted">{name}</span>
                 ) : (
                   <span className="flex-1" />
                 )}
-                <span className="text-xs font-semibold text-fs-accent-text">+</span>
               </button>
-            ))}
-          </div>
+            );
+          })}
         </div>
-      ) : null}
-
-      {!stocks.length ? (
-        <button
-          type="button"
-          onClick={onPickStocks}
-          className="min-h-9 w-full rounded-md border border-fs-border bg-fs-bg px-3 text-xs font-medium text-fs-text hover:bg-fs-elevated"
-        >
-          {tr("添加股票")}
-        </button>
-      ) : null}
+      ) : (
+        <div className="rounded-md border border-dashed border-fs-border p-3 text-center text-xs text-fs-muted">
+          <p>{tr("表格中暂无已添加的股票。")}</p>
+          <button
+            type="button"
+            onClick={onPickStocks}
+            className="mt-2 min-h-8 rounded-md border border-fs-border bg-fs-bg px-3 text-xs font-medium text-fs-text hover:bg-fs-elevated"
+          >
+            {tr("去表格选股")}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

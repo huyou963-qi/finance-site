@@ -1961,5 +1961,15 @@
   "{years}年": "{years}Y",
   "图表配置面板": "Chart settings panel",
   "展开指标": "Expand metrics",
-  "展开股票": "Expand stocks"
+  "展开股票": "Expand stocks",
+  "按表格指标勾选": "Pick from table metrics",
+  "表格已选指标": "Table metrics",
+  "去表格增删": "Edit in table",
+  "表格中暂无可用于画图的指标。": "No chartable metrics added in the table yet.",
+  "去表格添加指标": "Add metrics in table",
+  "表格已选股票": "Table stocks",
+  "表格中暂无已添加的股票。": "No stocks added in the table yet.",
+  "去表格选股": "Pick stocks in table",
+  "折叠图表配置": "Collapse chart panel",
+  "展开图表配置": "Expand chart panel"
 }

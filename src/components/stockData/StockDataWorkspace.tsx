@@ -8,7 +8,7 @@ import { STOCK_DATA_CHARTS_FEATURE_ID } from "@/lib/access/featureCatalog";
 import { randomUUID } from "@/lib/randomId";
 import { applyBatchPeriods, BATCH_PERIOD_MODES, type BatchTarget } from "@/lib/equity/stockData/batchPeriods";
 import { buildColumns, columnCountAfterEdit, editColumns, expandToGroups, multiPeriodCount } from "@/lib/equity/stockData/columns";
-import { EMPTY_STOCK_CHART_BOARD, isStockChartMetric, MAX_STOCK_CHARTS, MAX_STOCK_CHART_SYMBOLS, newStockChart, readStockChartBoard, stockMetricFromColumn, type StockChartBoard } from "@/lib/equity/stockData/chartConfig";
+import { EMPTY_STOCK_CHART_BOARD, isStockChartMetric, MAX_STOCK_CHARTS, MAX_STOCK_CHART_SYMBOLS, newStockChart, readStockChartBoard, STOCK_CHART_LAYOUTS, STOCK_CHART_YEARS, stockMetricFromColumn, type StockChartBoard } from "@/lib/equity/stockData/chartConfig";
 import { buildCsv, buildSheetData, formatCellValue, sortRows, type SortState } from "@/lib/equity/stockData/display";
 import { computeGroupStats } from "@/lib/equity/stockData/groupStats";
 import {
@@ -120,6 +120,8 @@ export function StockDataWorkspace() {
   const [batchEditorOpen, setBatchEditorOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>("table");
   const [chartEditing, setChartEditing] = useState<string | null>(null);
+  const [chartLinkCrosshair, setChartLinkCrosshair] = useState(true);
+  const [chartMobileSheetOpen, setChartMobileSheetOpen] = useState(false);
   const [leftTab, setLeftTab] = useState<LeftTab>("indicators");
   const [myTemplates, setMyTemplates] = useState<StockDataTemplate[] | null>(null);
   const [templateError, setTemplateError] = useState("");
@@ -739,8 +741,19 @@ export function StockDataWorkspace() {
     </div>
   );
 
+  const chartBoard = draft.charts ?? EMPTY_STOCK_CHART_BOARD;
+  const chartEffectiveLayout = chartBoard.layout ?? (chartBoard.charts.length <= 1 ? 1 : chartBoard.charts.length === 2 ? 2 : chartBoard.charts.length <= 4 ? 4 : 6);
+  const addChartCard = () => {
+    if (chartBoard.charts.length >= MAX_STOCK_CHARTS) return;
+    const firstCol = draft.columns.find((col) => isStockChartMetric(col.indicatorId));
+    const metric = firstCol ? stockMetricFromColumn(firstCol) : { indicatorId: "px.close" };
+    const chart = newStockChart(newKey(), metric);
+    updateChartBoard({ ...chartBoard, charts: [...chartBoard.charts, chart] });
+    setChartEditing(chart.id);
+  };
+
   return (
-    <div className="flex min-h-[560px] flex-1 flex-col text-fs-text">
+    <div className={`flex min-h-[560px] flex-1 flex-col text-fs-text ${showCharts ? "md:min-h-0 md:overflow-hidden" : ""}`}>
       {/* 工具条：电脑版严格单行，不占多余高度 */}
       <div className="flex flex-wrap items-center gap-1.5 border-b border-fs-border px-3 py-2 md:flex-nowrap md:py-1 md:px-4">
         <h1 className="sr-only">{tr("股票数据")}</h1>
@@ -790,7 +803,77 @@ export function StockDataWorkspace() {
             {saveAction.label}
           </button>
         </div>
-        {showCharts ? null : (
+        {showCharts ? (
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
+            {draft.chartName ? (
+              <span className="hidden max-w-36 truncate text-xs font-semibold text-fs-text sm:inline" title={draft.chartName}>
+                {draft.chartName}
+              </span>
+            ) : null}
+            <div className="hidden shrink-0 items-center gap-1 md:flex">
+              <span className="text-[11px] text-fs-muted">{tr("布局")}</span>
+              <div role="group" aria-label={tr("布局")} className="flex gap-0.5 rounded-md border border-fs-border/90 bg-fs-elevated p-0.5">
+                {STOCK_CHART_LAYOUTS.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    aria-pressed={chartEffectiveLayout === n}
+                    onClick={() => updateChartBoard({ ...chartBoard, layout: n })}
+                    className={`rounded px-1.5 py-0.5 text-[11px] font-medium transition ${
+                      chartEffectiveLayout === n ? "bg-fs-bg text-fs-accent-text shadow-xs" : "text-fs-muted hover:text-fs-text"
+                    }`}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <span className="hidden text-[11px] text-fs-muted lg:inline">{tr("区间")}</span>
+              <div role="group" aria-label={tr("模板区间")} className="flex gap-0.5 rounded-md border border-fs-border/90 bg-fs-elevated p-0.5">
+                {STOCK_CHART_YEARS.map((y) => (
+                  <button
+                    key={y}
+                    type="button"
+                    aria-pressed={chartBoard.years === y}
+                    onClick={() => updateChartBoard({ ...chartBoard, years: y })}
+                    className={`rounded px-1.5 py-0.5 text-[11px] font-medium transition ${
+                      chartBoard.years === y ? "bg-fs-bg text-fs-accent-text shadow-xs" : "text-fs-muted hover:text-fs-text"
+                    }`}
+                  >
+                    {tr("{years}年", { years: y })}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="hidden shrink-0 cursor-pointer items-center gap-1 text-[11px] text-fs-secondary lg:inline-flex">
+              <input
+                type="checkbox"
+                className="accent-fs-accent"
+                checked={chartLinkCrosshair}
+                onChange={(e) => setChartLinkCrosshair(e.target.checked)}
+              />
+              {tr("十字线联动")}
+            </label>
+            <div className="ml-auto flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setChartMobileSheetOpen(true)}
+                className="h-9 rounded-md border border-fs-border bg-fs-bg px-2.5 text-sm font-medium text-fs-text hover:bg-fs-elevated md:hidden"
+              >
+                {tr("设置")}
+              </button>
+              <button
+                type="button"
+                disabled={chartBoard.charts.length >= MAX_STOCK_CHARTS}
+                onClick={addChartCard}
+                className="h-9 shrink-0 whitespace-nowrap rounded-md bg-fs-accent px-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-40 md:h-auto md:py-1 md:text-xs"
+              >
+                + {tr("添加图表")}
+              </button>
+            </div>
+          </div>
+        ) : (
           <div className="hidden min-w-0 flex-1 items-center gap-0.5 overflow-x-auto md:flex">
             {actions.map((a) => (
               <button key={a.label} type="button" onClick={a.run} disabled={a.disabled} className={toolBtn}>
@@ -846,8 +929,21 @@ export function StockDataWorkspace() {
       </div>
 
       {showCharts ? (
-        <StockChartsWorkspace board={draft.charts ?? EMPTY_STOCK_CHART_BOARD} title={draft.chartName} stocks={draft.stocks}
-          editing={chartEditing} onEdit={setChartEditing} onChange={updateChartBoard} onSample={applyChartSample} onPickStocks={() => setMobileTab("stocks")} />
+        <StockChartsWorkspace
+          board={chartBoard}
+          stocks={draft.stocks}
+          tableColumns={draft.columns}
+          editing={chartEditing}
+          linkCrosshair={chartLinkCrosshair}
+          onLinkCrosshairChange={setChartLinkCrosshair}
+          mobileSheetOpen={chartMobileSheetOpen}
+          onMobileSheetOpenChange={setChartMobileSheetOpen}
+          onEdit={setChartEditing}
+          onChange={updateChartBoard}
+          onSample={applyChartSample}
+          onPickStocks={() => setMobileTab("stocks")}
+          onPickIndicators={() => setMobileTab("indicators")}
+        />
       ) : <div className="flex min-h-0 flex-1">
         {/* 电脑：左栏上下两块（可拖宽）；手机：按标签只显示其一 */}
         <aside
