@@ -5,8 +5,11 @@ import { RANGE_PRESETS, type ColumnSpec } from "./types";
 
 export const MAX_STOCK_CHARTS = 6;
 export const MAX_STOCK_CHART_SYMBOLS = 5;
+export const MAX_STOCK_CHART_DERIVED = 24;
 export const STOCK_CHART_FREQUENCIES = ["quarter", "year", "day", "week", "month", "calendarQuarter"] as const;
 export type StockChartFrequency = typeof STOCK_CHART_FREQUENCIES[number];
+export const STOCK_CHART_TRANSFORMS = ["yoy", "pop", "yoyDiff", "popDiff", "index100"] as const;
+export type StockChartTransform = typeof STOCK_CHART_TRANSFORMS[number];
 export const STOCK_CHART_YEARS = [1, 2, 3] as const;
 export type StockChartYears = typeof STOCK_CHART_YEARS[number];
 export const STOCK_CHART_LAYOUTS = [1, 2, 4, 6] as const;
@@ -22,12 +25,19 @@ const chartColors = z.record(chartSymbol, z.string().regex(/^#[0-9a-f]{6}$/i)).r
 
 export const stockChartMetricSchema = z.object({
   indicatorId: z.string().min(1).max(80),
+  transform: z.enum(STOCK_CHART_TRANSFORMS).optional(),
   basis: z.enum(["single", "ttm"]).optional(),
   adjust: z.enum(["forward", "none"]).optional(),
   range: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("preset"), preset: z.enum(RANGE_PRESETS) }).strict(),
     z.object({ kind: z.literal("custom"), from: z.iso.date(), to: z.iso.date() }).strict(),
   ]).optional(),
+}).strict();
+
+export const stockChartDerivedMetricSchema = z.object({
+  id: z.string().regex(/^[a-zA-Z0-9_-]{1,40}$/),
+  sourceIndicatorId: z.string().min(1).max(80),
+  transform: z.enum(STOCK_CHART_TRANSFORMS),
 }).strict();
 
 export const stockChartSchema = z.object({
@@ -50,6 +60,7 @@ export const stockChartBoardSchema = z.object({
   years: yearsSchema,
   symbols: z.array(chartSymbol).max(MAX_STOCK_CHART_SYMBOLS).optional(),
   charts: z.array(stockChartSchema).max(MAX_STOCK_CHARTS),
+  derivedMetrics: z.array(stockChartDerivedMetricSchema).max(MAX_STOCK_CHART_DERIVED).optional(),
   layout: layoutSchema.optional(),
   showLegend: z.boolean().optional(),
   legendPosition: legendPositionSchema.optional(),
@@ -57,6 +68,7 @@ export const stockChartBoardSchema = z.object({
 
 export type StockChart = z.infer<typeof stockChartSchema>;
 export type StockChartMetric = z.infer<typeof stockChartMetricSchema>;
+export type StockChartDerivedMetric = z.infer<typeof stockChartDerivedMetricSchema>;
 export type StockChartBoard = z.infer<typeof stockChartBoardSchema>;
 
 export const EMPTY_STOCK_CHART_BOARD: StockChartBoard = { years: 2, charts: [] };
@@ -101,12 +113,19 @@ export function newStockChart(id: string, primary: StockChartMetric): StockChart
 
 export function validStockChart(chart: StockChart): boolean {
   if (!isStockChartMetric(chart.primary.indicatorId)) return false;
-  if (chart.mode === "snapshot") return !chart.secondary && chart.style === "bar" && !chart.rebase;
+  if (chart.mode === "snapshot") {
+    return !chart.secondary && !chart.primary.transform && chart.style === "bar" && !chart.rebase;
+  }
   const primary = stockChartFrequencies(chart.primary.indicatorId);
   const secondary = chart.secondary;
-  return primary.includes(chart.frequency) && (!secondary || (
-    secondary.indicatorId !== chart.primary.indicatorId && stockChartFrequencies(secondary.indicatorId).includes(chart.frequency)
-  ));
+  const sameMetricAndTransform =
+    !!secondary &&
+    secondary.indicatorId === chart.primary.indicatorId &&
+    (secondary.transform ?? "none") === (chart.primary.transform ?? "none");
+  return (
+    primary.includes(chart.frequency) &&
+    (!secondary || (!sameMetricAndTransform && stockChartFrequencies(secondary.indicatorId).includes(chart.frequency)))
+  );
 }
 
 export function parseStockChartBoard(value: unknown): StockChartBoard {
@@ -127,7 +146,10 @@ export function readStockChartBoard(value: unknown): StockChartBoard | undefined
     seen.add(chart.id);
     return true;
   });
-  return { ...parsed.data, charts };
+  const derivedMetrics = parsed.data.derivedMetrics?.filter(
+    (item) => isStockChartMetric(item.sourceIndicatorId) && stockChartFrequencies(item.sourceIndicatorId).length > 0,
+  );
+  return { ...parsed.data, charts, ...(derivedMetrics ? { derivedMetrics } : {}) };
 }
 
 export function parseStockChartSymbols(input: unknown): string[] {

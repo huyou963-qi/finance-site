@@ -18,6 +18,7 @@ import {
   type StockChart,
   type StockChartBoard,
   type StockChartLayout,
+  type StockChartMetric,
   type StockChartYears,
 } from "@/lib/equity/stockData/chartConfig";
 import {
@@ -282,9 +283,9 @@ export default function StockChartsWorkspace({
     [sideWidthPx],
   );
 
-  const addChartWithMetric = (indicatorId = "px.close") => {
+  const addChartWithMetric = (metric: StockChartMetric = { indicatorId: "px.close" }) => {
     if (board.charts.length >= MAX_STOCK_CHARTS) return;
-    const chart = newStockChart(randomUUID().slice(0, 8), { indicatorId });
+    const chart = newStockChart(randomUUID().slice(0, 8), metric);
     onChange({ ...board, charts: [...board.charts, chart] });
     onEdit(chart.id);
     setSideTab("settings");

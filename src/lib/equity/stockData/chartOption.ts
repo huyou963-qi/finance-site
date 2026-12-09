@@ -2,7 +2,7 @@ import type { EChartsOption } from "echarts";
 import { identityTr, type Tr } from "@/i18n/text";
 import { DEFAULT_MACRO_CHART_DISPLAY_CONFIG, type MacroSeriesVisualConfigMap } from "@/lib/macroChart/shared";
 import { macroPayloadToChartOption } from "@/lib/macroChart/timeSeries";
-import type { StockChart, StockChartLegendPosition } from "./chartConfig";
+import type { StockChart, StockChartLegendPosition, StockChartMetric, StockChartTransform } from "./chartConfig";
 import type { StockChartPoint, StockChartResult, StockChartSeries } from "./chartSeries";
 import { formatCellValue } from "./display";
 import { getIndicator, UNIT_LABELS } from "./indicatorRegistry";
@@ -15,16 +15,40 @@ export function stockChartColor(symbol: string | undefined, symbols: readonly st
   return COLORS[Math.max(0, symbols.indexOf(symbol ?? "")) % COLORS.length]!;
 }
 
+export const STOCK_CHART_TRANSFORM_LABELS: Record<StockChartTransform, string> = {
+  yoy: "同比 %",
+  pop: "环比 %",
+  yoyDiff: "同比变化",
+  popDiff: "环比变化",
+  index100: "起点 = 100",
+};
+
+export function stockChartMetricLabel(
+  metric: Pick<StockChartMetric, "indicatorId" | "transform">,
+  tr: Tr = identityTr,
+): string {
+  const base = tr(getIndicator(metric.indicatorId)?.label ?? metric.indicatorId);
+  return metric.transform ? `${base} · ${tr(STOCK_CHART_TRANSFORM_LABELS[metric.transform])}` : base;
+}
+
 export function stockChartTitle(chart: StockChart, tr: Tr = identityTr): string {
-  const label = tr(getIndicator(chart.primary.indicatorId)?.label ?? chart.primary.indicatorId);
-  return chart.secondary ? label + " / " + tr(getIndicator(chart.secondary.indicatorId)?.label ?? chart.secondary.indicatorId) : label;
+  const label = stockChartMetricLabel(chart.primary, tr);
+  return chart.secondary ? label + " / " + stockChartMetricLabel(chart.secondary, tr) : label;
 }
 
 export function stockChartUnit(unit: StockChartSeries["unit"], tr: Tr = identityTr): string {
-  return unit === "index" ? tr("基期 = 100") : tr(UNIT_LABELS[unit]);
+  if (unit === "index") return tr("基期 = 100");
+  if (unit === "pp") return tr("百分点 (pp)");
+  return tr(UNIT_LABELS[unit]);
 }
 
 export function stockChartValue(point: StockChartPoint, unit: StockChartSeries["unit"], tr: Tr = identityTr): string {
+  if (unit === "pp") {
+    if (point.value == null) return formatCellValue("pct", { v: null, s: point.status }, undefined, tr).text;
+    const pp = point.value * 100;
+    const sign = pp > 0 ? "+" : "";
+    return `${sign}${pp.toFixed(2)} pp`;
+  }
   return formatCellValue(unit === "index" ? "number" : unit, { v: point.value, s: point.status }, undefined, tr).text;
 }
 
@@ -45,7 +69,7 @@ export function stockChartOption(
   const showLegend = chart.showLegend ?? display?.showLegend ?? true;
   const legendPosition: StockChartLegendPosition = chart.legendPosition ?? display?.legendPosition ?? "bottom";
   const names = data.series.map((series) => {
-    const metric = tr(getIndicator(series.indicatorId)?.label ?? series.indicatorId);
+    const metric = stockChartMetricLabel(series, tr);
     return series.symbol ? (bothAxes ? `${series.symbol} · ${metric}` : series.symbol) : metric;
   });
   const visual: MacroSeriesVisualConfigMap = Object.fromEntries(data.series.map((series) => [
@@ -118,7 +142,17 @@ export function stockChartOption(
       const clampMax = leftBars && typeof axis.max === "number" && axis.max < 0 ? { max: 0 } : {};
       return {
         ...axis, ...clampMin, ...clampMax, name: undefined,
-        axisLabel: { color: "#6b6b66", fontSize: 9.5, margin: 5, formatter: (value: number) => unit === "pct" ? axisNumber.format(value * 100) + "%" : axisNumber.format(value) },
+        axisLabel: {
+          color: "#6b6b66",
+          fontSize: 9.5,
+          margin: 5,
+          formatter: (value: number) =>
+            unit === "pct"
+              ? axisNumber.format(value * 100) + "%"
+              : unit === "pp"
+                ? axisNumber.format(value * 100) + " pp"
+                : axisNumber.format(value),
+        },
         splitLine: { show: i === 0, lineStyle: { color: "#f0f0ed" } },
       };
     });

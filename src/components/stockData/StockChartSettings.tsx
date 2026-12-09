@@ -1,24 +1,34 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useTr } from "@/i18n/TextProvider";
+import { randomUUID } from "@/lib/randomId";
 import {
   defaultStockChartFrequency,
   isStockChartMetric,
+  MAX_STOCK_CHART_DERIVED,
   MAX_STOCK_CHART_SYMBOLS,
   STOCK_CHART_LAYOUTS,
+  STOCK_CHART_TRANSFORMS,
   STOCK_CHART_YEARS,
   stockChartFrequencies,
   type StockChart,
   type StockChartBoard,
+  type StockChartDerivedMetric,
   type StockChartFrequency,
   type StockChartLayout,
   type StockChartLegendPosition,
   type StockChartMetric,
+  type StockChartTransform,
   type StockChartYears,
 } from "@/lib/equity/stockData/chartConfig";
 import { chartWindow, chartWithMetric, recentFiscalQuarter } from "@/lib/equity/stockData/chartSeries";
-import { stockChartColor, stockChartTitle } from "@/lib/equity/stockData/chartOption";
+import {
+  STOCK_CHART_TRANSFORM_LABELS,
+  stockChartColor,
+  stockChartMetricLabel,
+  stockChartTitle,
+} from "@/lib/equity/stockData/chartOption";
 import { getIndicator, RANGE_PRESET_LABELS } from "@/lib/equity/stockData/indicatorRegistry";
 import { RANGE_PRESETS, type ColumnSpec, type RangePreset } from "@/lib/equity/stockData/types";
 import type { PickedStock } from "./StockPoolPanel";
@@ -62,10 +72,51 @@ function uniqueTableMetricIds(columns: readonly ColumnSpec[], charts: readonly S
   return ids;
 }
 
+function metricKey(indicatorId: string, transform?: StockChartTransform): string {
+  return transform ? `${indicatorId}::${transform}` : indicatorId;
+}
+
+function parseMetricKey(value: string): Pick<StockChartMetric, "indicatorId" | "transform"> {
+  const sep = value.indexOf("::");
+  if (sep < 0) return { indicatorId: value };
+  return {
+    indicatorId: value.slice(0, sep),
+    transform: value.slice(sep + 2) as StockChartTransform,
+  };
+}
+
+function uniqueDerivedMetrics(
+  derived: readonly StockChartDerivedMetric[] | undefined,
+  charts: readonly StockChart[],
+): StockChartDerivedMetric[] {
+  const list: StockChartDerivedMetric[] = [];
+  const seen = new Set<string>();
+  for (const item of derived ?? []) {
+    const key = metricKey(item.sourceIndicatorId, item.transform);
+    if (!seen.has(key) && isStockChartMetric(item.sourceIndicatorId)) {
+      seen.add(key);
+      list.push(item);
+    }
+  }
+  for (const c of charts) {
+    for (const m of [c.primary, c.secondary]) {
+      if (m?.transform) {
+        const key = metricKey(m.indicatorId, m.transform);
+        if (!seen.has(key) && isStockChartMetric(m.indicatorId)) {
+          seen.add(key);
+          list.push({ id: `auto_${key.replace(/[^a-zA-Z0-9_-]/g, "_")}`, sourceIndicatorId: m.indicatorId, transform: m.transform });
+        }
+      }
+    }
+  }
+  return list;
+}
+
 export function StockChartSettings({
   chart,
   charts,
   metricIds,
+  derivedMetrics,
   symbols,
   palette,
   onSelectChart,
@@ -76,6 +127,7 @@ export function StockChartSettings({
   chart: StockChart;
   charts: readonly StockChart[];
   metricIds: readonly string[];
+  derivedMetrics: readonly StockChartDerivedMetric[];
   symbols: readonly string[];
   palette: readonly string[];
   onSelectChart: (id: string) => void;
@@ -85,16 +137,28 @@ export function StockChartSettings({
 }) {
   const tr = useTr();
   const primary = getIndicator(chart.primary.indicatorId)!;
+  const primaryKey = metricKey(chart.primary.indicatorId, chart.primary.transform);
+  const secondaryKey = chart.secondary
+    ? metricKey(chart.secondary.indicatorId, chart.secondary.transform)
+    : "";
   const today = new Date().toISOString().slice(0, 10);
   const fiscal = chart.fiscalQuarter ?? recentFiscalQuarter(today);
   const frequencies = stockChartFrequencies(primary.id);
-  const secondaryCandidates = metricIds.filter(
-    (id) => id !== primary.id && stockChartFrequencies(id).includes(chart.frequency),
+  const secondaryRawCandidates = metricIds.filter(
+    (id) => metricKey(id) !== primaryKey && stockChartFrequencies(id).includes(chart.frequency),
   );
+  const secondaryDerivedCandidates = derivedMetrics.filter(
+    (item) =>
+      metricKey(item.sourceIndicatorId, item.transform) !== primaryKey &&
+      stockChartFrequencies(item.sourceIndicatorId).includes(chart.frequency),
+  );
+  const hasSecondaryCandidates = secondaryRawCandidates.length + secondaryDerivedCandidates.length > 0;
   const changeMetric = (axis: "primary" | "secondary", metric: StockChartMetric) =>
     onChange({ ...chart, [axis]: metric });
   const history = chart.mode === "history";
-  const hasPrice = primary.id === "px.close" || chart.secondary?.indicatorId === "px.close";
+  const hasPrice =
+    (primary.id === "px.close" && !chart.primary.transform) ||
+    (chart.secondary?.indicatorId === "px.close" && !chart.secondary.transform);
   const range = chart.primary.range ?? { kind: "preset", preset: "ytd" };
   const custom = range.kind === "custom" ? range : { kind: "custom" as const, ...chartWindow(today, 1) };
 
@@ -186,36 +250,80 @@ export function StockChartSettings({
           {tr("左轴主指标")}
           <select
             className={field}
-            value={primary.id}
-            onChange={(e) => onChange(chartWithMetric(chart, { indicatorId: e.target.value }))}
+            value={primaryKey}
+            onChange={(e) => onChange(chartWithMetric(chart, parseMetricKey(e.target.value)))}
           >
-            {metricIds.map((id) => (
-              <option value={id} key={id}>
-                {label(id)}
-              </option>
-            ))}
+            {derivedMetrics.length ? (
+              <>
+                <optgroup label={tr("表格指标")}>
+                  {metricIds.map((id) => (
+                    <option value={id} key={id}>
+                      {label(id)}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label={tr("计算指标")}>
+                  {derivedMetrics.map((item) => {
+                    const key = metricKey(item.sourceIndicatorId, item.transform);
+                    return (
+                      <option value={key} key={item.id}>
+                        {stockChartMetricLabel({ indicatorId: item.sourceIndicatorId, transform: item.transform }, tr)}
+                      </option>
+                    );
+                  })}
+                </optgroup>
+              </>
+            ) : (
+              metricIds.map((id) => (
+                <option value={id} key={id}>
+                  {label(id)}
+                </option>
+              ))
+            )}
           </select>
         </label>
-        {history && secondaryCandidates.length ? (
+        {history && hasSecondaryCandidates ? (
           <div className="flex items-end gap-1.5">
             <label className="min-w-0 flex-1 text-[11px] text-fs-muted">
               {tr("右轴指标")}
               <select
                 className={field}
-                value={chart.secondary?.indicatorId ?? ""}
+                value={secondaryKey}
                 onChange={(e) =>
                   onChange({
                     ...chart,
-                    secondary: e.target.value ? { indicatorId: e.target.value } : undefined,
+                    secondary: e.target.value ? parseMetricKey(e.target.value) : undefined,
                   })
                 }
               >
                 <option value="">{tr("无")}</option>
-                {secondaryCandidates.map((id) => (
-                  <option key={id} value={id}>
-                    {label(id)}
-                  </option>
-                ))}
+                {secondaryDerivedCandidates.length ? (
+                  <>
+                    <optgroup label={tr("表格指标")}>
+                      {secondaryRawCandidates.map((id) => (
+                        <option key={id} value={id}>
+                          {label(id)}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label={tr("计算指标")}>
+                      {secondaryDerivedCandidates.map((item) => {
+                        const key = metricKey(item.sourceIndicatorId, item.transform);
+                        return (
+                          <option key={item.id} value={key}>
+                            {stockChartMetricLabel({ indicatorId: item.sourceIndicatorId, transform: item.transform }, tr)}
+                          </option>
+                        );
+                      })}
+                    </optgroup>
+                  </>
+                ) : (
+                  secondaryRawCandidates.map((id) => (
+                    <option key={id} value={id}>
+                      {label(id)}
+                    </option>
+                  ))
+                )}
               </select>
             </label>
             <button
@@ -267,14 +375,21 @@ export function StockChartSettings({
           <select
             className={field}
             value={chart.mode}
-            onChange={(e) => {
-              const mode = e.target.value === "history" ? "history" : "snapshot";
-              onChange(
-                mode === "history"
-                  ? { ...chart, mode, frequency: defaultStockChartFrequency(primary.id), style: "line" }
-                  : { ...chart, mode, secondary: undefined, rebase: false, style: "bar" },
-              );
-            }}
+              onChange={(e) => {
+                const mode = e.target.value === "history" ? "history" : "snapshot";
+                onChange(
+                  mode === "history"
+                    ? { ...chart, mode, frequency: defaultStockChartFrequency(primary.id), style: "line" }
+                    : {
+                        ...chart,
+                        mode,
+                        primary: { ...chart.primary, transform: undefined },
+                        secondary: undefined,
+                        rebase: false,
+                        style: "bar",
+                      },
+                );
+              }}
           >
             <option value="history" disabled={!frequencies.length}>
               {tr("历史走势")}
@@ -546,28 +661,35 @@ export function StockChartSidePanel({
   onIndicatorAxisChange: (axis: "primary" | "secondary") => void;
   onSelectChart: (id: string) => void;
   onBoardChange: (board: StockChartBoard) => void;
-  onAddChartWithMetric: (indicatorId: string) => void;
+  onAddChartWithMetric: (metric: StockChartMetric) => void;
   onRemoveChart: (id: string) => void;
   onOpenIndicators: (axis: "primary" | "secondary") => void;
   onPickStocks: () => void;
   onPickIndicators: () => void;
 }) {
   const tr = useTr();
+  const [fxOpenId, setFxOpenId] = useState<string | null>(null);
 
   const metricIds = useMemo(
     () => uniqueTableMetricIds(tableColumns, board.charts),
     [tableColumns, board.charts],
+  );
+  const derivedMetrics = useMemo(
+    () => uniqueDerivedMetrics(board.derivedMetrics, board.charts),
+    [board.derivedMetrics, board.charts],
   );
 
   const assignedMap = useMemo(() => {
     const map = new Map<string, string[]>();
     board.charts.forEach((c, i) => {
       const n = i + 1;
+      const pKey = metricKey(c.primary.indicatorId, c.primary.transform);
       const pTag = c.secondary ? tr("图 {n} 左", { n }) : tr("图 {n}", { n });
-      map.set(c.primary.indicatorId, [...(map.get(c.primary.indicatorId) ?? []), pTag]);
+      map.set(pKey, [...(map.get(pKey) ?? []), pTag]);
       if (c.secondary) {
+        const sKey = metricKey(c.secondary.indicatorId, c.secondary.transform);
         const sTag = tr("图 {n} 右", { n });
-        map.set(c.secondary.indicatorId, [...(map.get(c.secondary.indicatorId) ?? []), sTag]);
+        map.set(sKey, [...(map.get(sKey) ?? []), sTag]);
       }
     });
     return map;
@@ -679,6 +801,7 @@ export function StockChartSidePanel({
         chart={activeChart}
         charts={board.charts}
         metricIds={metricIds}
+        derivedMetrics={derivedMetrics}
         symbols={symbols}
         palette={palette}
         onSelectChart={onSelectChart}
@@ -694,31 +817,83 @@ export function StockChartSidePanel({
     const targetIdx = target ? board.charts.findIndex((c) => c.id === target.id) + 1 : 0;
     const canRight = !!target && target.mode === "history";
     const effAxis = canRight ? indicatorAxis : "primary";
+    const targetPrimaryKey = target ? metricKey(target.primary.indicatorId, target.primary.transform) : "";
+    const targetSecondaryKey = target?.secondary
+      ? metricKey(target.secondary.indicatorId, target.secondary.transform)
+      : "";
 
     const visibleMetricIds = metricIds.filter((id) => {
       if (effAxis === "secondary" && target) {
-        if (id === target.primary.indicatorId) return false;
+        if (metricKey(id) === targetPrimaryKey) return false;
         if (!stockChartFrequencies(id).includes(target.frequency)) return false;
       }
       return true;
     });
 
-    const handlePick = (indicatorId: string) => {
+    const visibleDerived = derivedMetrics.filter((item) => {
+      if (effAxis === "secondary" && target) {
+        if (metricKey(item.sourceIndicatorId, item.transform) === targetPrimaryKey) return false;
+        if (!stockChartFrequencies(item.sourceIndicatorId).includes(target.frequency)) return false;
+      }
+      return true;
+    });
+
+    const handlePick = (indicatorId: string, transform?: StockChartTransform) => {
+      const pickedKey = metricKey(indicatorId, transform);
       if (!target) {
-        onAddChartWithMetric(indicatorId);
+        onAddChartWithMetric({ indicatorId, ...(transform ? { transform } : {}) });
         return;
       }
       if (effAxis === "secondary") {
-        if (target.secondary?.indicatorId === indicatorId) {
+        if (targetSecondaryKey === pickedKey) {
           updateChart({ ...target, secondary: undefined });
           return;
         }
-        if (indicatorId === target.primary.indicatorId) return;
+        if (pickedKey === targetPrimaryKey) return;
         if (!stockChartFrequencies(indicatorId).includes(target.frequency)) return;
-        updateChart({ ...target, secondary: { indicatorId } });
+        updateChart({ ...target, secondary: { indicatorId, ...(transform ? { transform } : {}) } });
       } else {
-        updateChart(chartWithMetric(target, { indicatorId }));
+        updateChart(chartWithMetric(target, { indicatorId, ...(transform ? { transform } : {}) }));
       }
+    };
+
+    const toggleDerived = (sourceIndicatorId: string, transform: StockChartTransform) => {
+      const key = metricKey(sourceIndicatorId, transform);
+      const current = board.derivedMetrics ?? [];
+      const exists = current.find((d) => metricKey(d.sourceIndicatorId, d.transform) === key);
+      if (exists) {
+        removeDerived(exists);
+        return;
+      }
+      if (current.length >= MAX_STOCK_CHART_DERIVED) return;
+      const created: StockChartDerivedMetric = {
+        id: `calc_${randomUUID().slice(0, 8)}`,
+        sourceIndicatorId,
+        transform,
+      };
+      onBoardChange({ ...board, derivedMetrics: [...current, created] });
+    };
+
+    const removeDerived = (item: StockChartDerivedMetric) => {
+      const key = metricKey(item.sourceIndicatorId, item.transform);
+      const nextDerived = (board.derivedMetrics ?? []).filter(
+        (d) => metricKey(d.sourceIndicatorId, d.transform) !== key,
+      );
+      const nextCharts = board.charts.map((c) => {
+        let next = c;
+        if (metricKey(next.primary.indicatorId, next.primary.transform) === key) {
+          next = chartWithMetric(next, { ...next.primary, transform: undefined });
+        }
+        if (next.secondary && metricKey(next.secondary.indicatorId, next.secondary.transform) === key) {
+          next = { ...next, secondary: undefined };
+        }
+        return next;
+      });
+      onBoardChange({
+        ...board,
+        charts: nextCharts,
+        derivedMetrics: nextDerived.length ? nextDerived : undefined,
+      });
     };
 
     return (
@@ -790,40 +965,84 @@ export function StockChartSidePanel({
           <div className="divide-y divide-fs-border/70 rounded-md border border-fs-border bg-fs-bg">
             {visibleMetricIds.map((id) => {
               const def = getIndicator(id);
-              const tags = assignedMap.get(id) ?? [];
+              const tags = assignedMap.get(metricKey(id)) ?? [];
               const checked =
-                !!target &&
-                (effAxis === "secondary"
-                  ? target.secondary?.indicatorId === id
-                  : target.primary.indicatorId === id);
+                !!target && (effAxis === "secondary" ? targetSecondaryKey === id : targetPrimaryKey === id);
+              const canDerive = stockChartFrequencies(id).length > 0;
+              const fxOpen = fxOpenId === id;
               return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => handlePick(id)}
-                  className={`flex w-full items-center gap-2 px-2.5 py-2 text-left text-xs transition ${
-                    checked
-                      ? "bg-fs-accent-soft/70 font-medium text-fs-accent-text"
-                      : "text-fs-text hover:bg-fs-elevated"
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    readOnly
-                    tabIndex={-1}
-                    checked={checked}
-                    className="pointer-events-none accent-fs-accent"
-                  />
-                  <span className="min-w-0 flex-1 truncate">{tr(def?.label ?? id)}</span>
-                  {tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="shrink-0 rounded bg-fs-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-fs-accent-text"
+                <div key={id}>
+                  <div
+                    className={`flex items-center gap-1 pr-1.5 transition ${
+                      checked ? "bg-fs-accent-soft/70" : "hover:bg-fs-elevated"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handlePick(id)}
+                      className={`flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left text-xs ${
+                        checked ? "font-medium text-fs-accent-text" : "text-fs-text"
+                      }`}
                     >
-                      {tag}
-                    </span>
-                  ))}
-                </button>
+                      <input
+                        type="checkbox"
+                        readOnly
+                        tabIndex={-1}
+                        checked={checked}
+                        className="pointer-events-none accent-fs-accent"
+                      />
+                      <span className="min-w-0 flex-1 truncate">{tr(def?.label ?? id)}</span>
+                      {tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="shrink-0 rounded bg-fs-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-fs-accent-text"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </button>
+                    {canDerive ? (
+                      <button
+                        type="button"
+                        aria-expanded={fxOpen}
+                        aria-label={tr("基于 {name} 生成计算指标", { name: tr(def?.label ?? id) })}
+                        title={tr("生成同比、环比或变化值指标")}
+                        onClick={() => setFxOpenId(fxOpen ? null : id)}
+                        className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] leading-4 transition ${
+                          fxOpen
+                            ? "border-fs-accent bg-fs-accent-soft font-semibold text-fs-accent-text"
+                            : "border-fs-border bg-fs-bg text-fs-muted hover:border-fs-accent/50 hover:text-fs-accent-text"
+                        }`}
+                      >
+                        fx
+                      </button>
+                    ) : null}
+                  </div>
+                  {fxOpen ? (
+                    <div className="flex flex-wrap gap-1 border-t border-fs-border/60 bg-fs-elevated/55 px-2.5 py-1.5">
+                      {STOCK_CHART_TRANSFORMS.map((op) => {
+                        const added = derivedMetrics.some(
+                          (d) => d.sourceIndicatorId === id && d.transform === op,
+                        );
+                        return (
+                          <button
+                            key={op}
+                            type="button"
+                            onClick={() => toggleDerived(id, op)}
+                            className={`rounded border px-2 py-0.5 text-[10.5px] font-medium transition ${
+                              added
+                                ? "border-fs-accent bg-fs-accent-soft text-fs-accent-text"
+                                : "border-fs-border bg-fs-bg text-fs-secondary hover:border-fs-accent/50 hover:text-fs-text"
+                            }`}
+                          >
+                            {added ? "✓ " : "+ "}
+                            {tr(STOCK_CHART_TRANSFORM_LABELS[op])}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
               );
             })}
           </div>
@@ -839,6 +1058,75 @@ export function StockChartSidePanel({
             </button>
           </div>
         )}
+
+        {/* 计算指标分组：先通过行内 fx 生成，再自由分配到任意图 */}
+        <div className="pt-1">
+          <div className="mb-1.5 flex items-center justify-between text-[11px]">
+            <span className="font-semibold text-fs-text">
+              {tr("计算指标")} ({visibleDerived.length})
+            </span>
+            <span className="text-[10px] text-fs-muted">{tr("可分配到任意图")}</span>
+          </div>
+          {visibleDerived.length ? (
+            <div className="divide-y divide-fs-border/70 rounded-md border border-fs-border bg-fs-bg">
+              {visibleDerived.map((item) => {
+                const key = metricKey(item.sourceIndicatorId, item.transform);
+                const tags = assignedMap.get(key) ?? [];
+                const checked =
+                  !!target && (effAxis === "secondary" ? targetSecondaryKey === key : targetPrimaryKey === key);
+                const name = stockChartMetricLabel(
+                  { indicatorId: item.sourceIndicatorId, transform: item.transform },
+                  tr,
+                );
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex items-center gap-1 pr-1.5 transition ${
+                      checked ? "bg-fs-accent-soft/70" : "hover:bg-fs-elevated"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handlePick(item.sourceIndicatorId, item.transform)}
+                      className={`flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left text-xs ${
+                        checked ? "font-medium text-fs-accent-text" : "text-fs-text"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        readOnly
+                        tabIndex={-1}
+                        checked={checked}
+                        className="pointer-events-none accent-fs-accent"
+                      />
+                      <span className="min-w-0 flex-1 truncate">{name}</span>
+                      {tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="shrink-0 rounded bg-fs-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-fs-accent-text"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={tr("删除计算指标 {name}", { name })}
+                      onClick={() => removeDerived(item)}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-fs-muted hover:bg-fs-elevated hover:text-fs-text"
+                    >
+                      ×
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="rounded-md border border-dashed border-fs-border/90 px-2.5 py-2 text-[11px] text-fs-muted">
+              {tr("点击上方任意指标右侧的 fx 按钮，即可生成同比、环比或变化值指标并分配到任意图。")}
+            </p>
+          )}
+        </div>
       </div>
     );
   }

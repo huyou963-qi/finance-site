@@ -1971,5 +1971,18 @@
   "表格中暂无已添加的股票。": "No stocks added in the table yet.",
   "去表格选股": "Pick stocks in table",
   "折叠图表配置": "Collapse chart panel",
-  "展开图表配置": "Expand chart panel"
+  "展开图表配置": "Expand chart panel",
+  "表格指标": "Table metrics",
+  "计算指标": "Calculated metrics",
+  "基于 {name} 生成计算指标": "Create calculated metric from {name}",
+  "生成同比、环比或变化值指标": "Create YoY, QoQ/PoP or change metric",
+  "可分配到任意图": "Assign to any chart",
+  "删除计算指标 {name}": "Delete calculated metric {name}",
+  "点击上方任意指标右侧的 fx 按钮，即可生成同比、环比或变化值指标并分配到任意图。": "Click fx on any metric above to create YoY, QoQ/PoP or change metrics and assign them to any chart.",
+  "同比 %": "YoY %",
+  "环比 %": "QoQ/PoP %",
+  "同比变化": "YoY change",
+  "环比变化": "QoQ/PoP change",
+  "起点 = 100": "Base = 100",
+  "百分点 (pp)": "pp"
 }

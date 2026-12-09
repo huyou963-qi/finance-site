@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newStockChart, parseStockChartBoard, stockChartFrequencies } from "./chartConfig";
-import { stockChartOption } from "./chartOption";
-import { chartMetricPlan, chartWindow, readStockChartQuery, rebaseChartPrices, resolvedChartSeries, type StockChartSeries } from "./chartSeries";
+import { stockChartOption, stockChartValue } from "./chartOption";
+import { applySeriesTransform, chartMetricPlan, chartWindow, readStockChartQuery, rebaseChartPrices, resolvedChartSeries, type StockChartSeries } from "./chartSeries";
 import { parseTemplateInput } from "./templates";
 
 test("matches financial and market cutoffs without confusing fiscal and calendar quarters", () => {
@@ -65,4 +65,48 @@ test("shared chart options retain actual fiscal dates, units and null gaps", () 
   assert.equal(secondary?.type, "line");
   assert.equal(secondary.lineStyle?.color, "#a02050");
   assert.equal(secondary.showSymbol, true);
+});
+
+test("derived metric transforms pad lookback, guard non-positive bases, format pp and allow same-indicator dual axis", () => {
+  const revYoy = newStockChart("rev_yoy", { indicatorId: "fs.revenue", transform: "yoy" });
+  const plan = chartMetricPlan(revYoy, revYoy.primary, 1, "2026-12-07");
+  assert.equal(plan.categories.length, 8);
+  assert.equal(plan.trimLeading, 4);
+
+  const rawRev: StockChartSeries[] = [{
+    key: "left:NVDA", indicatorId: "fs.revenue", symbol: "NVDA", axis: "left", unit: "money",
+    points: [100, -50, 200, 250, 150, 100, 300, 375].map((value) => ({ value, status: "ok" })),
+  }];
+  const yoy = applySeriesTransform(plan.categories, rawRev, "quarter", "yoy", plan.trimLeading);
+  assert.equal(yoy.categories.length, 4);
+  assert.equal(yoy.series[0]?.unit, "pct");
+  assert.deepEqual(
+    yoy.series[0]?.points.map((p) => (p.value == null ? null : Number(p.value.toFixed(2)))),
+    [0.5, null, 0.5, 0.5],
+  );
+
+  const rawMargin: StockChartSeries[] = [{
+    key: "left:NVDA", indicatorId: "fs.grossMargin", symbol: "NVDA", axis: "left", unit: "pct",
+    points: [0.5, 0.55, 0.6, 0.65, 0.525, 0.57, 0.58, 0.7].map((value) => ({ value, status: "ok" })),
+  }];
+  const diff = applySeriesTransform(plan.categories, rawMargin, "quarter", "yoyDiff", plan.trimLeading);
+  assert.equal(diff.series[0]?.unit, "pp");
+  assert.equal(stockChartValue(diff.series[0]!.points[0]!, "pp"), "+2.50 pp");
+
+  const board = parseStockChartBoard({
+    years: 2,
+    derivedMetrics: [{ id: "calc_1", sourceIndicatorId: "fs.revenue", transform: "yoy" }],
+    charts: [{
+      ...newStockChart("dual", { indicatorId: "fs.revenue" }),
+      secondary: { indicatorId: "fs.revenue", transform: "yoy" },
+    }],
+  });
+  assert.equal(board.derivedMetrics?.length, 1);
+  assert.throws(() => parseStockChartBoard({
+    years: 2,
+    charts: [{
+      ...newStockChart("dup", { indicatorId: "fs.revenue", transform: "yoy" }),
+      secondary: { indicatorId: "fs.revenue", transform: "yoy" },
+    }],
+  }));
 });
