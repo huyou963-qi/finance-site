@@ -334,6 +334,47 @@ test("L2：validateIssuerReports 捕获外国发行人频率时长错配、申�
   assert.ok(bad.some((i) => i.severity === "error" && i.message.includes("申报日")));
   assert.ok(bad.some((i) => i.severity === "error" && i.message.includes("资产负债表不平")));
   assert.ok(bad.some((i) => i.severity === "warning" && i.message.includes("资本开支")));
+
+  // 含夹层权益（SPAC LEGO）不误报；IFRS 银行透支负现金降级为 warning；总计平但缺夹层明细（NTES）降级为 warning
+  const special: IssuerReportInput[] = [
+    {
+      cik: "2087450",
+      symbol: "LEGO",
+      frequency: "FY",
+      periodStart: "2025-09-01",
+      periodEnd: "2026-08-31",
+      filedAt: "2026-10-15",
+      accession: "0001829126-26-012928",
+      form: "10-K",
+      currency: "USD",
+      taxonomy: "us-gaap",
+      fields: {
+        totalAssets: 236_676_290,
+        totalLiabilities: 8_050_000,
+        equity: -5_771_219,
+        temporaryEquity: 234_397_509,
+        liabilitiesAndEquity: 236_676_290,
+      },
+    },
+    {
+      cik: "733099",
+      symbol: "RCI",
+      frequency: "FY",
+      periodStart: "2016-01-01",
+      periodEnd: "2016-12-31",
+      filedAt: "2017-03-10",
+      accession: "0000733099-18-000006",
+      form: "40-F",
+      currency: "CAD",
+      taxonomy: "ifrs-full",
+      fields: { totalAssets: 28_342_000_000, totalLiabilities: 23_073_000_000, cash: -71_000_000 },
+    },
+  ];
+  const spIssues = validateIssuerReports(special);
+  assert.equal(spIssues.filter((i) => i.symbol === "LEGO").length, 0);
+  const rciIssues = spIssues.filter((i) => i.symbol === "RCI");
+  assert.equal(rciIssues.length, 1);
+  assert.equal(rciIssues[0]?.severity, "warning");
 });
 
 test("summarizeValidation 正确按标普500、规则与报表格式聚合统计", () => {

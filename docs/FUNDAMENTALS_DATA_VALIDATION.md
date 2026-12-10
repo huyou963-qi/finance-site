@@ -49,7 +49,7 @@
 | `L2_SHARES_JUMP_WITHOUT_SPLIT` | `scale_split` | `warning` / `error` | 相邻季 `sharesOutstanding` 跳变 >2.5x 或 <0.4x：若接近常见整数拆股比（±10%）→ `error`（疑似漏归一），否则 `warning`。 |
 | `L2_Q4_DIFF_ANOMALY` | `derivation` | `warning` / `error` | ① 若同财季末有 `FY` 快照，核对 `Q1+Q2+Q3+Q4` 与 `FY` 的营收/净利/OCF/CapEx（>5% 告警，>20% 报错）；② Q1–Q3 营收均为正而 Q4 为负 → `error`；相对 Q1–Q3 均值异常突变（且偏离上年 Q4 季节性）或 Q4 CapEx 显著为负 → `warning`。 |
 | `L2_YOY_CONSISTENCY` | `derivation` | `warning` | 落库的 `revenueYoY` / `epsYoY` 与序列自身上年同季重算结果偏差 >2pp 时告警。 |
-| `L2_ISSUER_REPORT_INTEGRITY` | `cross_table` | `error` / `warning` | 扫描 `mds.issuer_financial_report` 各 `(cik, frequency, periodEnd)` 最新版本：报告时长与频率不匹配、申报日早于期末、资产非正、资产负债表不平、负 CapEx。 |
+| `L2_ISSUER_REPORT_INTEGRITY` | `cross_table` | `error` / `warning` | 扫描 `mds.issuer_financial_report` 各 `(cik, frequency, periodEnd)` 最新版本：报告时长与频率不匹配、申报日早于期末、资产非正、资产负债表不平（兼容 `temporaryEquity` 与 `noncontrollingInterest`；总计平但缺夹层明细降级为 `warning`）、IFRS 负现金（IAS 7 银行透支）降级为 `warning`、负 CapEx 告警。 |
 
 另外，体检脚本默认附带轻量级 SQL 巡检 `barSanity`，统计 `mds.equity_daily_bar` 中非正收盘/复权价、`high < low` 以及 `mds.equity_split` 非正拆股因子行数。
 
@@ -76,9 +76,9 @@ npm run equity:audit-fundamentals-integrity -- --scope=sp500 --fail-on-error-pct
 
 ## 后续推进顺序（L3 抽样对账 & L4 常态化门禁）
 
-1. **首轮摸底与排障**：在香港库跑完 `--scope=sp500` 与全量报告，按 `byRule` 与 `topOffenders` 排序，优先修复影响量化 PIT 因子与标普 500 展示的 `error`（尤其是拆股空窗、Q4 重述差分、单位兜底混入）。
-2. **L3 外部真值抽样对账**：针对 L1/L2 自洽通过的样本，抽取标普 500 权重前 50 + 五类报表格式代表 + 外国 20-F 发行人，核对 SEC 原始 10-K/10-Q 与核心 6–8 项指标，识别“表内自洽但口径错位”（如把分部收入当总营收）。
-3. **L4 门禁固化**：将 `equity:audit-fundamentals-integrity --scope=sp500 --fail-on-error-pct=<基线>` 挂在周批/大回填之后，防止规则调整或新申报引发回归。
+1. **已落地 P0 + P1 修复**：已在 `secFundamentals.ts`、`statementLineTags.ts` 与 `quarterlyWritePlan.ts` 修复跨年重述 Q4 差分污染、`10-Q` 覆盖 `10-K` 全年数、资产负债表跨期重述对齐、`temporaryEquity` 夹层标签、千/百万股及 EPS 量级笔误、负营收利润率、未来日期笔误与负推导负债。
+2. **已落地 P2 周度自动化门禁**：`.github/workflows/audit-fundamentals-integrity.yml` 每周日北京时间 11:30（并支持 `workflow_dispatch` 手动触发）自动 SSH 登录香港生产库，执行只读标普 500 + 外国发行人门禁（`--fail-on-error-pct=4`，当前基线 ~3%）及全市场覆盖遥测，结果落盘于 `.data/audit/sp500-weekly-latest.json` 与 `coverage-weekly-latest.json`。
+3. **L3 外部真值抽样对账（可选扩展）**：针对 L1/L2 自洽通过的样本，抽取标普 500 权重前 50 + 五类报表格式代表 + 外国 20-F 发行人，核对 SEC 原始 10-K/10-Q 核心 6–8 项指标，识别“表内自洽但口径错位”。
 
 ## MCP / AI 调用设计说明
 

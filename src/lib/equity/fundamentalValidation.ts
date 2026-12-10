@@ -1371,49 +1371,80 @@ export function validateIssuerReports(reports: readonly IssuerReportInput[]): Va
       });
     }
     if (isFiniteNum(f.cash) && f.cash < -1) {
+      // IFRS (IAS 7) 允许将活期银行透支计入现金及等价物，净额可为负（如 RCI）；US-GAAP 保持硬错误。
+      const isIfrs = r.taxonomy.toLowerCase().startsWith("ifrs");
       addIssue(issues, {
         ...ctx,
-        severity: "error",
-        message: `现金为负（${f.cash} ${r.currency}）`,
-        metrics: { cik: r.cik, accession: r.accession, currency: r.currency, cash: f.cash },
+        severity: isIfrs ? "warning" : "error",
+        message: isIfrs
+          ? `IFRS 现金及等价物为负（${f.cash} ${r.currency}，可能含银行透支）`
+          : `现金为负（${f.cash} ${r.currency}）`,
+        metrics: { cik: r.cik, accession: r.accession, currency: r.currency, taxonomy: r.taxonomy, cash: f.cash },
       });
     }
 
-    if (
-      isFiniteNum(f.totalAssets) &&
-      f.totalAssets > 0 &&
-      isFiniteNum(f.totalLiabilities) &&
-      isFiniteNum(f.equity)
-    ) {
-      const nci = isFiniteNum(f.noncontrollingInterest) ? f.noncontrollingInterest : 0;
-      const totalEq = isFiniteNum(f.totalEquity) ? f.totalEquity : null;
-      const cands = [f.totalLiabilities + f.equity, f.totalLiabilities + f.equity + nci];
-      if (totalEq != null) cands.push(f.totalLiabilities + totalEq);
-      let bestDiff = Infinity;
-      let bestRhs = cands[0]!;
-      for (const c of cands) {
-        const d = Math.abs(c - f.totalAssets);
-        if (d < bestDiff) {
-          bestDiff = d;
-          bestRhs = c;
-        }
-      }
-      const rel = bestDiff / f.totalAssets;
-      if (rel > 0.01 && bestDiff > 1e6) {
+    if (isFiniteNum(f.totalAssets) && f.totalAssets > 0) {
+      const lAndE = isFiniteNum(f.liabilitiesAndEquity) ? f.liabilitiesAndEquity : null;
+      const lAndEMatches = lAndE != null && Math.abs(lAndE - f.totalAssets) / f.totalAssets <= 0.01;
+      if (lAndE != null && !lAndEMatches && Math.abs(lAndE - f.totalAssets) > 1e6) {
         addIssue(issues, {
           ...ctx,
-          severity: rel > 0.05 ? "error" : "warning",
-          message: `外国发行人资产负债表不平（偏差 ${round4(rel * 100)}%，${r.currency}/${r.taxonomy}）`,
+          severity: "error",
+          message: `外国发行人资产总计与负债及权益总计不相等（偏差 ${round4((Math.abs(lAndE - f.totalAssets) / f.totalAssets) * 100)}%，${r.currency}/${r.taxonomy}）`,
           metrics: {
             cik: r.cik,
             accession: r.accession,
             currency: r.currency,
             taxonomy: r.taxonomy,
             totalAssets: f.totalAssets,
-            bestRhs,
-            relDiff: round4(rel),
+            liabilitiesAndEquity: lAndE,
           },
         });
+      }
+
+      if (isFiniteNum(f.totalLiabilities) && isFiniteNum(f.equity)) {
+        const nci = isFiniteNum(f.noncontrollingInterest) ? f.noncontrollingInterest : 0;
+        const tempEq = isFiniteNum(f.temporaryEquity) ? f.temporaryEquity : 0;
+        const totalEq = isFiniteNum(f.totalEquity) ? f.totalEquity : null;
+        const cands = [
+          f.totalLiabilities + f.equity,
+          f.totalLiabilities + f.equity + nci,
+          f.totalLiabilities + f.equity + tempEq,
+          f.totalLiabilities + f.equity + nci + tempEq,
+        ];
+        if (totalEq != null) cands.push(f.totalLiabilities + totalEq, f.totalLiabilities + totalEq + tempEq);
+        let bestDiff = Infinity;
+        let bestRhs = cands[0]!;
+        for (const c of cands) {
+          const d = Math.abs(c - f.totalAssets);
+          if (d < bestDiff) {
+            bestDiff = d;
+            bestRhs = c;
+          }
+        }
+        const rel = bestDiff / f.totalAssets;
+        if (rel > 0.01 && bestDiff > 1e6) {
+          // 报表总计本身平（lAndE === totalAssets）且缺口为正（总计略高于负债+普通权益）多为旧版未映射夹层权益，降级为 warning
+          const missingMezzanineOnly = lAndEMatches && bestRhs < f.totalAssets && tempEq === 0;
+          addIssue(issues, {
+            ...ctx,
+            severity: rel > 0.05 && !missingMezzanineOnly ? "error" : "warning",
+            message: missingMezzanineOnly
+              ? `外国发行人资产负债表总计平但缺夹层/少数股东明细（差 ${round4(rel * 100)}%，${r.currency}/${r.taxonomy}）`
+              : `外国发行人资产负债表不平（偏差 ${round4(rel * 100)}%，${r.currency}/${r.taxonomy}）`,
+            metrics: {
+              cik: r.cik,
+              accession: r.accession,
+              currency: r.currency,
+              taxonomy: r.taxonomy,
+              totalAssets: f.totalAssets,
+              bestRhs,
+              temporaryEquity: f.temporaryEquity ?? null,
+              liabilitiesAndEquity: lAndE,
+              relDiff: round4(rel),
+            },
+          });
+        }
       }
     }
 
