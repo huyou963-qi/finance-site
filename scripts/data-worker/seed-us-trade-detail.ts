@@ -84,7 +84,15 @@ async function main() {
       update: subscription,
     });
     const points = full ? row.points : row.points.slice(-1);
-    observations += (await upsertMacroObservations(prisma, instrument.id, points, { vintageSource: "us_census_ft900_seed" })).upserted;
+    const result = await upsertMacroObservations(prisma, instrument.id, points, { vintageSource: "us_census_ft900_seed" });
+    observations += result.upserted;
+    if (result.latestObsDate) {
+      // The cache tracks stored observations, not proof of a successful live fetch.
+      await prisma.dataSubscription.updateMany({
+        where: { instrumentId: instrument.id, OR: [{ lastObsDate: null }, { lastObsDate: { lt: result.latestObsDate } }] },
+        data: { lastObsDate: result.latestObsDate },
+      });
+    }
     if ((index + 1) % 25 === 0) console.log(`[seed-us-trade-detail] ${index + 1}/${series.length} series, observations=${observations}`);
   }
   console.log(`[seed-us-trade-detail] complete series=${series.length} observations=${observations} full=${full} package=${US_TRADE_PACKAGE_ID}`);
