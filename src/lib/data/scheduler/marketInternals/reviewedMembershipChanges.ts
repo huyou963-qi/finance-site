@@ -5,6 +5,14 @@ export const REVIEWED_SP500_CHANGES = [{
   date: "2026-11-04", addedTicker: "OKTA", addedName: "Okta", removedTicker: "KVUE", removedName: "Kenvue",
   reason: "S&P DJI official announcement; effective before US market open",
   source: "https://press.spglobal.com/2026-10-30-Okta-Set-to-Join-S-P-500-Others-to-Join-S-P-MidCap-400-and-S-P-SmallCap-600",
+}, {
+  date: "2026-12-02", addedTicker: "SN", addedName: "SharkNinja", removedTicker: "AES", removedName: "AES",
+  reason: "S&P DJI official announcement; effective before US market open",
+  source: "https://press.spglobal.com/2026-11-23-SharkNinja-Set-to-Join-S-P-500-Others-to-Join-S-P-MidCap-400-and-S-P-SmallCap-600",
+}, {
+  date: "2026-12-04", addedTicker: "RKT", addedName: "Rocket Companies", removedTicker: "TECH", removedName: "Bio-Techne",
+  reason: "S&P DJI official announcement; effective before US market open",
+  source: "https://press.spglobal.com/2026-12-01-Rocket-Companies-Set-to-Join-S-P-500",
 }] as const;
 
 /** Apply only publisher-confirmed events AFTER the baseline and BY the holdings

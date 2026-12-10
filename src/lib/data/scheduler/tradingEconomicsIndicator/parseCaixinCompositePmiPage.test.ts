@@ -20,3 +20,11 @@ test("throws when composite narrative is missing", () => {
   const html = descriptionHtml("China General Services PMI declined to 50.8 in October 2026.");
   assert.throws(() => parseTradingEconomicsCaixinCompositePmiPage(html));
 });
+
+test("parses the publisher name after China's possessive", () => {
+  const parsed = parseTradingEconomicsCaixinCompositePmiPage(descriptionHtml(
+    "China’s RatingDog General Composite PMI edged up to 52.3 in November 2026 from October’s three-month low of 52.0.",
+  ));
+  assert.equal(parsed.headline.value, 52.3);
+  assert.equal(parsed.headline.obsDate.toISOString(), "2026-11-01T00:00:00.000Z");
+});

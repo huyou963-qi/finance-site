@@ -33,6 +33,7 @@ kind: `rest_api_existing`（国家数据 `queryIndicatorsByCid` + `stream/esData
 - 财务目录 cid：`d760d189206642ce8afad57640408e09`（月度）；
 - 产能利用率目录 cid：`56a7def4ab0749d8800eab2415f90b54`（季度，`rootId=NBS_QUARTERLY_ROOT_ID`）； // pragma: allowlist secret
 - 日期规则：`YYYYMM` → UTC 月首；季度 `YYYY0nSS` → 该季末月 1 日 UTC；
+- 回填起点按目录配置执行（财务 2012 年，产能利用率 2013 年），首次调度也不得请求更早口径的数据；
 - 数值规则：官方原值入库；% 合法约 `[-100,300]`（财务）或 `[0,100]`（产能）；金额亿元宽界防脏点；
 - 合规：国家统计局 Terms 允许下载使用统计数据，使用时注明来源；
 - 官方年历标题：`工业经济效益月度报告`、`全国工业产能利用率季度报告`（匹配「规模以上工业企业利润」业务口径与「工业产能利用率」）。

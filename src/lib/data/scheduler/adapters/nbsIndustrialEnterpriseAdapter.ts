@@ -49,7 +49,7 @@ export async function fetchNbsIndustrialEnterpriseIncremental(
   const start = new Date(`${obsStart}T00:00:00.000Z`);
   const points = await fetchNbsIndustrialEnterpriseSeries(
     series,
-    start.getUTCFullYear(),
+    Math.max(series.startYear, start.getUTCFullYear()),
   );
   const filtered = points.filter((x) => x.obsDate >= start);
   return {
