@@ -530,8 +530,9 @@ function checkQuarterL1(
     }
   }
 
-  // 4) 利润表毛利恒等式（营收 - 成本 ≈ 毛利）
+  // 4) 利润表毛利恒等式（营收 - 成本 ≈ 毛利；保险公司 costOfRevenue 仅涵盖非保单服务子项，豁免）
   if (
+    profile !== "insurer" &&
     isFiniteNum(q.revenue) &&
     Math.abs(q.revenue) > 1e6 &&
     isFiniteNum(lines.costOfRevenue) &&

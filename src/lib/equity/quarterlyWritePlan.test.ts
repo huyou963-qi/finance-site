@@ -77,3 +77,28 @@ test("普通不同季末冲突在只补模式保留原记录；数据库Date与I
   assert.throws(() => quarterlyWriteWindow(Array.from({ length: 81 }, () => row("2025Q1", "2025-03-31"))), /1–80/);
   assert.throws(() => quarterlyWriteWindow([row("2025Q1", "2025-03-31"), row("2025Q1", "2025-03-31")] ), /重复/);
 });
+
+test("普通重导时允许用 null 清除旧脏 EPS、利润率与负总负债，同时保留已补充现金流", () => {
+  const old = {
+    ...row("2025Q1", "2025-03-31", -100),
+    eps: -60,
+    grossMargin: 0.4,
+    opMargin: 3.2,
+    totalLiabilities: -500,
+    capex: 9,
+  };
+  const clean = {
+    ...row("2025Q1", "2025-03-31", -100),
+    eps: null,
+    grossMargin: null,
+    opMargin: null,
+    totalLiabilities: null,
+    capex: null, // 日批未返回补充 capex，仍应保留旧值 9
+  };
+  const result = planQuarterlyWrite([clean], [old], false).rows[0]!;
+  assert.equal(result.eps, null);
+  assert.equal(result.grossMargin, null);
+  assert.equal(result.opMargin, null);
+  assert.equal(result.totalLiabilities, null);
+  assert.equal(result.capex, 9);
+});

@@ -83,11 +83,22 @@ export function planQuarterlyWrite(incoming: Quarter[], existing: StoredQuarter[
     if (!old) { final.set(row.period, { ...row }); continue; }
     const merged = { ...row };
     let changed = false;
+    // 非离线补充的派生/校验字段：普通重导（!fillMissing）必须以最新提取为准，
+    // 否则新规则将脏值（如 BE -60 EPS、负营收利润率、异常股本）置空时会被旧库残留值盖回。
+    const OVERWRITE_ON_SYNC = new Set<string>([
+      "sharesOutstanding",
+      "eps",
+      "epsYoY",
+      "revenueYoY",
+      "grossMargin",
+      "opMargin",
+    ]);
     for (const key of QUARTER_VALUE_FIELDS) {
       // 财季位置由完整序列重新锚定，不沿用缺季时的错位编号。
-      // 普通重导模式下 sharesOutstanding 须以最新提取为准（被入库拦截或修正时不能残留旧脏值）。
+      const scrubNegativeLiab =
+        key === "totalLiabilities" && !fillMissing && row[key] == null && old[key] != null && old[key]! < 0;
       const value = key === "fiscalQuarter" ? row[key] ?? old[key]
-        : key === "sharesOutstanding" && !fillMissing ? row[key]
+        : (OVERWRITE_ON_SYNC.has(key) && !fillMissing) || scrubNegativeLiab ? row[key]
         : fillMissing ? old[key] ?? row[key] : row[key] ?? old[key];
       Object.assign(merged, { [key]: value });
       if (value !== old[key]) changed = true;

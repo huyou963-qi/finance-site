@@ -69,4 +69,166 @@ describe("secFundamentals", () => {
     assert.ok(Math.abs((snap!.grossMargin ?? 0) - 0.4) < 1e-9);
     assert.ok(Math.abs((snap!.opMargin ?? 0) - 0.3) < 1e-9);
   });
+
+  it("uses contemporaneous FY vintage for Q4 diff when subsequent-year 10-K restates FY for discontinued ops", () => {
+    const p = (start: string, end: string, val: number, form: string, filed: string) => ({ start, end, val, form, filed });
+    // APP 2023 场景：YTD9 仅报到 2024-11-06（剥离前口径 2.33B），2026-02-19 的 10-K 把 2023 FY 重述为 1.84B
+    const facts = {
+      facts: {
+        "us-gaap": {
+          RevenueFromContractWithCustomerExcludingAssessedTax: {
+            units: {
+              USD: [
+                p("2023-01-01", "2023-03-31", 715_405_000, "10-Q", "2023-05-10"),
+                p("2023-04-01", "2023-06-30", 750_165_000, "10-Q", "2023-08-09"),
+                p("2023-07-01", "2023-09-30", 864_256_000, "10-Q", "2023-11-08"),
+                p("2023-01-01", "2023-09-30", 2_329_826_000, "10-Q", "2023-11-08"),
+                p("2023-01-01", "2023-09-30", 2_329_826_000, "10-Q", "2024-11-06"),
+                p("2023-01-01", "2023-12-31", 3_283_087_000, "10-K", "2024-02-26"),
+                p("2023-01-01", "2023-12-31", 3_283_087_000, "10-K", "2025-02-27"),
+                p("2023-01-01", "2023-12-31", 1_841_762_000, "10-K", "2026-02-19"),
+              ],
+            },
+          },
+        },
+      },
+    };
+    const rows = extractQuarterlyFundamentals(facts, { maxQuarters: 12 });
+    const q4 = rows.find((r) => r.period === "2023Q4");
+    assert.ok(q4);
+    assert.equal(q4!.revenue, 3_283_087_000 - 2_329_826_000);
+  });
+
+  it("drops future-dated SEC filing typos (filed < end), negative-revenue margins, and non-USD fallback", () => {
+    const facts = {
+      facts: {
+        "us-gaap": {
+          RevenueFromContractWithCustomerExcludingAssessedTax: {
+            units: {
+              USD: [
+                // BMI 场景：Q1 10-Q (2025-04-18) 误标成 2025Q3 (2025-09-30)
+                { start: "2025-07-01", end: "2025-09-30", val: 222_211_000, form: "10-Q", filed: "2025-04-18" },
+                { start: "2025-07-01", end: "2025-09-30", val: 235_651_000, form: "10-Q", filed: "2025-10-22" },
+                // 负营收季：不得产出毛利率/营业利润率
+                { start: "2025-10-01", end: "2025-12-31", val: -50_000_000, form: "10-K", filed: "2026-02-15" },
+              ],
+            },
+          },
+          GrossProfit: {
+            units: {
+              USD: [
+                { start: "2025-10-01", end: "2025-12-31", val: 20_000_000, form: "10-K", filed: "2026-02-15" },
+              ],
+            },
+          },
+          OperatingIncomeLoss: {
+            units: {
+              USD: [
+                { start: "2025-10-01", end: "2025-12-31", val: -10_000_000, form: "10-K", filed: "2026-02-15" },
+              ],
+            },
+          },
+          // 仅外币单位不得混入 USD 快照
+          CashAndCashEquivalentsAtCarryingValue: {
+            units: {
+              CAD: [{ end: "2025-09-30", val: 999_000_000, form: "10-Q", filed: "2025-10-22" }],
+            },
+          },
+        },
+      },
+    };
+    const rows = extractQuarterlyFundamentals(facts, { maxQuarters: 12 });
+    const q3 = rows.find((r) => r.period === "2025Q3");
+    assert.equal(q3?.firstReportedAt, "2025-10-22");
+    assert.equal(q3?.cash, null);
+    const q4 = rows.find((r) => r.period === "2025Q4");
+    assert.equal(q4?.grossMargin, null);
+    assert.equal(q4?.opMargin, null);
+  });
+
+  it("drops million-scale weighted shares typo (MCD), 1000x EPS typo (BE), and negative derived liabilities (ABTC)", () => {
+    // 场景 A：MCD 百万股单位误标为 shares（713.5），不应污染有效 sharesOutstanding，且应剔除脏 lines.sharesDiluted
+    const mcdFacts = {
+      facts: {
+        "us-gaap": {
+          Revenues: {
+            units: {
+              USD: [{ start: "2025-01-01", end: "2025-03-31", val: 6_000_000_000, form: "10-Q", filed: "2025-05-01" }],
+            },
+          },
+          NetIncomeLoss: {
+            units: {
+              USD: [{ start: "2025-01-01", end: "2025-03-31", val: 1_800_000_000, form: "10-Q", filed: "2025-05-01" }],
+            },
+          },
+          EarningsPerShareDiluted: {
+            units: {
+              "USD/shares": [{ start: "2025-01-01", end: "2025-03-31", val: 2.52, form: "10-Q", filed: "2025-05-01" }],
+            },
+          },
+          CommonStockSharesOutstanding: {
+            units: {
+              shares: [{ end: "2025-03-31", val: 713_000_000, form: "10-Q", filed: "2025-05-01" }],
+            },
+          },
+          WeightedAverageNumberOfDilutedSharesOutstanding: {
+            units: {
+              shares: [{ start: "2025-01-01", end: "2025-03-31", val: 713.5, form: "10-Q", filed: "2025-05-01" }],
+            },
+          },
+        },
+      },
+    };
+    const mcdQ1 = extractQuarterlyFundamentals(mcdFacts, { maxQuarters: 12, splits: [] })[0]!;
+    assert.equal(mcdQ1.sharesOutstanding, 713_000_000);
+    assert.equal(mcdQ1.sharesAnomaly, null);
+    assert.equal(mcdQ1.lines?.sharesDiluted, undefined);
+
+    // 场景 B：BE 最新季 1000x EPS 笔误（-0.06 写成 -60）+ ABTC 缺负债且 Assets < Equity 不得推导负负债
+    const beFacts = {
+      facts: {
+        "us-gaap": {
+          Revenues: {
+            units: {
+              USD: [{ start: "2025-04-01", end: "2025-06-30", val: 320_000_000, form: "10-Q", filed: "2025-08-01" }],
+            },
+          },
+          NetIncomeLoss: {
+            units: {
+              USD: [{ start: "2025-04-01", end: "2025-06-30", val: -14_711_000, form: "10-Q", filed: "2025-08-01" }],
+            },
+          },
+          EarningsPerShareDiluted: {
+            units: {
+              "USD/shares": [{ start: "2025-04-01", end: "2025-06-30", val: -60, form: "10-Q", filed: "2025-08-01" }],
+            },
+          },
+          CommonStockSharesOutstanding: {
+            units: {
+              shares: [{ end: "2025-06-30", val: 228_575_978, form: "10-Q", filed: "2025-08-01" }],
+            },
+          },
+          WeightedAverageNumberOfDilutedSharesOutstanding: {
+            units: {
+              shares: [{ start: "2025-04-01", end: "2025-06-30", val: 228_000_000, form: "10-Q", filed: "2025-08-01" }],
+            },
+          },
+          Assets: {
+            units: {
+              USD: [{ end: "2025-06-30", val: 7_545_000, form: "10-Q", filed: "2025-08-01" }],
+            },
+          },
+          StockholdersEquity: {
+            units: {
+              USD: [{ end: "2025-06-30", val: 697_540_000, form: "10-Q", filed: "2025-08-01" }],
+            },
+          },
+        },
+      },
+    };
+    const beQ2 = extractQuarterlyFundamentals(beFacts, { maxQuarters: 12, splits: [] })[0]!;
+    assert.equal(beQ2.sharesOutstanding, 228_575_978);
+    assert.equal(beQ2.eps, null);
+    assert.equal(beQ2.totalLiabilities, null);
+  });
 });

@@ -277,10 +277,15 @@ async function main() {
         orderBy: [{ symbol: "asc" }, { exDate: "asc" }],
       }),
       prisma.$queryRaw<Array<{ symbol: string; date: Date; close: number }>>`
-        SELECT DISTINCT ON (symbol) symbol, date, close
-        FROM mds.equity_daily_bar
-        WHERE symbol = ANY(${batch}) AND close > 0
-        ORDER BY symbol, date DESC
+        SELECT u.symbol, b.date, b.close
+        FROM unnest(${batch}::text[]) AS u(symbol)
+        CROSS JOIN LATERAL (
+          SELECT date, close
+          FROM mds.equity_daily_bar
+          WHERE symbol = u.symbol AND close > 0
+          ORDER BY date DESC
+          LIMIT 1
+        ) b
       `,
     ]);
 
