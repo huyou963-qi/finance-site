@@ -55,10 +55,13 @@ async function main() {
       ) obs ON true
       WHERE inst.kind = 'MACRO_SERIES'::mds."InstrumentKind"
     `,
+    // The worker initially records FAILED with no finish time; only completed
+    // runs (including abandoned runs closed by the worker) are outcomes.
     prisma.$queryRaw<LatestFetch[]>`
       SELECT DISTINCT ON (ds.instrument_id) ds.instrument_id::text AS instrument_id,
         fr.status::text AS status, fr.started_at
       FROM mds.fetch_run fr JOIN mds.data_subscription ds ON ds.id = fr.subscription_id
+      WHERE fr.finished_at IS NOT NULL
       ORDER BY ds.instrument_id, fr.started_at DESC
     `,
     prisma.schedulerInvocation.findFirst({
