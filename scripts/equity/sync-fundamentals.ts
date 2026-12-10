@@ -184,12 +184,23 @@ async function main() {
       }
 
       if (periodType === "Q") {
-        const splitRows = await prisma.equitySplit.findMany({
-          where: { symbol },
-          orderBy: { exDate: "asc" },
-          select: { exDate: true, ratio: true },
-        });
-        const splits = splitRows.map((s) => ({ exDate: s.exDate.toISOString().slice(0, 10), ratio: s.ratio }));
+        const [splitRows, priceCov] = await Promise.all([
+          prisma.equitySplit.findMany({
+            where: { symbol },
+            orderBy: { exDate: "asc" },
+            select: { exDate: true, ratio: true },
+          }),
+          prisma.equityPriceCoverage.findUnique({
+            where: { symbol },
+            select: { lastDate: true },
+          }),
+        ]);
+        // 仅在库内有拆股记录或已拉过 Yahoo 行情/拆股历史时才传入 splits（空数组表示已确认无拆股）；
+        // 未同步过行情的权证/微盘股传 undefined，避免把拆股候选锁死为 [1] 导致拆股归一失效。
+        const splits =
+          splitRows.length > 0 || priceCov?.lastDate != null
+            ? splitRows.map((s) => ({ exDate: s.exDate.toISOString().slice(0, 10), ratio: s.ratio }))
+            : undefined;
         const incoming = extractQuarterlyFundamentals(facts, { maxQuarters: quarters, splits })
           .filter(r => (!fromPeriod || r.period >= fromPeriod) && (!throughPeriod || r.period <= throughPeriod));
         for (const r of incoming) {

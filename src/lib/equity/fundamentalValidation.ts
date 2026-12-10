@@ -464,16 +464,24 @@ function checkQuarterL1(
       }
       const rel = bestDiff / q.totalAssets;
       if (rel > 0.01 && bestDiff > 1e6) {
+        const liabAndEqMatchesAssets =
+          isFiniteNum(lines.liabilitiesAndEquity) &&
+          Math.abs(lines.liabilitiesAndEquity - q.totalAssets) / q.totalAssets <= 0.01;
+        const missingCustomMezzanine =
+          liabAndEqMatchesAssets && bestRhs < q.totalAssets && !isFiniteNum(lines.temporaryEquity);
         addIssue(issues, {
           ...ctx,
           ruleId: "L1_BALANCE_SHEET_IDENTITY",
-          severity: rel > 0.05 ? "error" : "warning",
+          severity: missingCustomMezzanine ? "warning" : rel > 0.05 ? "error" : "warning",
           category: "identity",
-          message: `资产 ≠ 负债 + 权益（最佳口径偏差 ${round4(rel * 100)}%）`,
+          message: missingCustomMezzanine
+            ? `资产 ≠ 负债 + 权益（最佳口径偏差 ${round4(rel * 100)}%，但负债及权益总计与资产相等，疑似夹层权益使用自定义标签）`
+            : `资产 ≠ 负债 + 权益（最佳口径偏差 ${round4(rel * 100)}%）`,
           metrics: {
             totalAssets: q.totalAssets,
             totalLiabilities: q.totalLiabilities,
             equity: q.equity,
+            liabilitiesAndEquity: lines.liabilitiesAndEquity ?? null,
             noncontrollingInterest: lines.noncontrollingInterest ?? null,
             temporaryEquity: lines.temporaryEquity ?? null,
             bestRhs,

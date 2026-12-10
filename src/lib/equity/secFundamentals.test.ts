@@ -360,4 +360,160 @@ describe("secFundamentals", () => {
     assert.equal(q4.sharesAnomaly, null);
     assert.equal(q4.lines?.temporaryEquity, 806_000_000);
   });
+
+  it("深历史独立归一 sharesFlow、拦截跨期利润表错代重述、千股笔误与畸形资产负债表科目", () => {
+    const dur = (start: string, end: string, val: number, form: string, filed: string) => ({
+      start,
+      end,
+      val,
+      form,
+      filed,
+    });
+    const inst = (end: string, val: number, form: string, filed: string) => ({
+      end,
+      val,
+      form,
+      filed,
+    });
+    const facts = {
+      facts: {
+        "us-gaap": {
+          Revenues: {
+            units: {
+              USD: [
+                // 2012Q4: AAPL 场景（7:1 + 4:1 = 28:1 拆股），EPS 已按 7:1 重述，但加权股数停在 2013 原报拆前口径
+                dur("2012-10-01", "2012-12-31", 54_000_000_000, "10-Q", "2013-01-24"),
+                // 2023Q1: DLTR 跨期重述场景：营收和毛利在 2025-03 大幅重述，成本停在 2024-06
+                dur("2023-01-01", "2023-03-31", 7_320_000_000, "10-Q", "2023-05-25"),
+                dur("2023-01-01", "2023-03-31", 3_930_000_000, "10-K", "2025-03-26"),
+                // 2025Q3: HON 场景 + AIR 局部负债附注 + ABTC 现金超资产
+                dur("2025-07-01", "2025-09-30", 10_410_000_000, "10-Q", "2025-10-25"),
+                dur("2025-07-01", "2025-09-30", 4_930_000_000, "10-Q", "2026-10-22"),
+                // 2025Q4: 拆后锚定季 + 零资产空壳测试放在 2024Q4
+                dur("2024-10-01", "2024-12-31", 5_000_000_000, "10-Q", "2025-02-01"),
+                dur("2025-10-01", "2025-12-31", 6_000_000_000, "10-Q", "2026-02-01"),
+              ],
+            },
+          },
+          CostOfGoodsAndServicesSold: {
+            units: {
+              USD: [
+                dur("2023-01-01", "2023-03-31", 5_090_000_000, "10-Q", "2024-06-05"), // 停留在重述前
+                dur("2025-07-01", "2025-09-30", 3_160_000_000, "10-Q", "2026-10-22"), // 已同步重述
+              ],
+            },
+          },
+          GrossProfit: {
+            units: {
+              USD: [
+                dur("2023-01-01", "2023-03-31", 1_390_000_000, "10-K", "2025-03-26"), // 已同步重述
+                dur("2025-07-01", "2025-09-30", 3_230_000_000, "10-K", "2026-02-17"), // 停留在重述前
+              ],
+            },
+          },
+          NetIncomeLoss: {
+            units: {
+              USD: [
+                dur("2012-10-01", "2012-12-31", 13_078_000_000, "10-Q", "2013-01-24"),
+                dur("2023-01-01", "2023-03-31", 10_000_000, "10-Q", "2023-05-25"), // 微利（|EPS|<0.05）用于测试 HSY/ARAY 千股笔误
+                dur("2024-10-01", "2024-12-31", 1_000_000_000, "10-Q", "2025-02-01"),
+                dur("2025-07-01", "2025-09-30", 1_200_000_000, "10-Q", "2025-10-25"),
+                dur("2025-10-01", "2025-12-31", 1_500_000_000, "10-Q", "2026-02-01"),
+              ],
+            },
+          },
+          EarningsPerShareDiluted: {
+            units: {
+              "USD/shares": [
+                // 2012Q4 的 EPS 已按 7:1 重述（= 13.078B / 6.63B ≈ 1.97），故 epsFactors 只需 ×4 而非 ×28
+                dur("2012-10-01", "2012-12-31", 1.97, "10-Q", "2015-01-28"),
+                dur("2023-01-01", "2023-03-31", 0.0005, "10-Q", "2023-05-25"),
+                dur("2024-10-01", "2024-12-31", 0.05, "10-Q", "2025-02-01"),
+                dur("2025-07-01", "2025-09-30", 0.06, "10-Q", "2025-10-25"),
+                dur("2025-10-01", "2025-12-31", 0.075, "10-Q", "2026-02-01"),
+              ],
+            },
+          },
+          WeightedAverageNumberOfDilutedSharesOutstanding: {
+            units: {
+              shares: [
+                // 2012Q4 仍为 2013 原报拆前 947M，必须独立乘 28 → ~26.5B，而不是乘 epsFactors(4) → 3.79B
+                dur("2012-10-01", "2012-12-31", 947_000_000, "10-Q", "2013-01-24"),
+                // 2023Q1 千股笔误（20,000,000 股被写成 20,000，且 |EPS|<0.05），必须被剔除
+                dur("2023-01-01", "2023-03-31", 20_000_000, "10-Q", "2023-05-25"),
+                dur("2024-10-01", "2024-12-31", 20_000_000_000, "10-Q", "2025-02-01"),
+                dur("2025-07-01", "2025-09-30", 20_000_000_000, "10-Q", "2025-10-25"),
+                dur("2025-10-01", "2025-12-31", 20_000_000_000, "10-Q", "2026-02-01"),
+              ],
+            },
+          },
+          CommonStockSharesOutstanding: {
+            units: {
+              shares: [
+                inst("2012-12-31", 939_000_000, "10-Q", "2013-01-24"),
+                inst("2023-03-31", 20_000_000_000, "10-Q", "2023-05-25"),
+                inst("2024-12-31", 20_000_000_000, "10-Q", "2025-02-01"),
+                inst("2025-09-30", 20_000_000_000, "10-Q", "2025-10-25"),
+                inst("2025-12-31", 20_000_000_000, "10-Q", "2026-02-01"),
+              ],
+            },
+          },
+          Assets: {
+            units: {
+              USD: [
+                inst("2024-12-31", 0, "10-Q", "2025-02-01"), // 零资产空壳
+                inst("2025-09-30", 1_673_300_000, "10-Q", "2025-10-25"), // AIR 场景
+              ],
+            },
+          },
+          Liabilities: {
+            units: {
+              USD: [
+                inst("2025-09-30", 1_800_000, "10-Q", "2025-10-25"), // 远小于流动负债的局部附注
+              ],
+            },
+          },
+          LiabilitiesCurrent: {
+            units: {
+              USD: [inst("2025-09-30", 331_600_000, "10-Q", "2025-10-25")],
+            },
+          },
+          StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest: {
+            units: {
+              USD: [inst("2025-09-30", 1_067_700_000, "10-Q", "2025-10-25")],
+            },
+          },
+          CashAndCashEquivalentsAtCarryingValue: {
+            units: {
+              USD: [inst("2025-09-30", 5_000_000_000, "10-Q", "2025-10-25")], // 超过总资产 3 倍的错误现金
+            },
+          },
+        },
+      },
+    };
+    const splits = [
+      { exDate: "2014-06-09", ratio: 7 },
+      { exDate: "2020-08-31", ratio: 4 },
+    ];
+    const rows = extractQuarterlyFundamentals(facts, { maxQuarters: 20, splits });
+    const q12 = rows.find((r) => r.period === "2012Q4")!;
+    assert.equal(q12.sharesOutstanding, 939_000_000 * 28);
+    assert.equal(q12.lines?.sharesDiluted, 947_000_000 * 28);
+    assert.ok(Math.abs((q12.eps ?? 0) - 1.97 / 4) < 1e-6);
+
+    const q23 = rows.find((r) => r.period === "2023Q1")!;
+    assert.equal(q23.lines?.costOfRevenue, undefined); // 过时未重述成本已剔除
+    assert.equal(q23.lines?.grossProfit, 1_390_000_000); // 同期重述毛利保留
+    assert.equal(q23.lines?.sharesDiluted, undefined); // 千股笔误已剔除
+
+    const q24 = rows.find((r) => r.period === "2024Q4")!;
+    assert.equal(q24.totalAssets, null); // 零资产不入库
+
+    const q25 = rows.find((r) => r.period === "2025Q3")!;
+    assert.equal(q25.grossMargin, null); // 过时未重述毛利已剔除
+    assert.equal(q25.lines?.grossProfit, undefined);
+    assert.equal(q25.lines?.costOfRevenue, 3_160_000_000);
+    assert.equal(q25.totalLiabilities, 1_673_300_000 - 1_067_700_000); // 由总资产−总权益推回，替换局部附注 1.8M
+    assert.equal(q25.cash, null); // 超过总资产的异常现金置空
+  });
 });

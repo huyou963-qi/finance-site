@@ -395,3 +395,27 @@ test("summarizeValidation 正确按标普500、规则与报表格式聚合统计
   assert.equal(summary.byRule["L1_IMPOSSIBLE_VALUE"]?.errors, 1);
   assert.equal(summary.byRule["L1_IMPOSSIBLE_VALUE"]?.symbols, 1);
 });
+
+test("L1：SPAC 负债及权益总计等于资产总计但夹层权益使用自定义标签时降级为 warning", () => {
+  const spac = validateCompanyFundamentals({
+    security: { symbol: "AACO" },
+    quarters: [
+      makeQuarter({
+        totalAssets: 232_349_324,
+        totalLiabilities: 8_242_214,
+        equity: -6_721_276,
+        cash: 1_324_398,
+        longTermDebt: null,
+        lines: {
+          liabilitiesAndEquity: 232_349_324,
+          currentAssets: 1_467_806,
+          currentLiabilities: 192_214,
+        },
+      }),
+    ],
+  });
+  const bsIssues = spac.issues.filter((i) => i.ruleId === "L1_BALANCE_SHEET_IDENTITY");
+  assert.equal(bsIssues.length, 1);
+  assert.equal(bsIssues[0]?.severity, "warning");
+  assert.equal(spac.errorCount, 0);
+});

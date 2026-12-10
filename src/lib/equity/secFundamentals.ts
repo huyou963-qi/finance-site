@@ -315,8 +315,16 @@ function isSecPeriodicForm(form: string | undefined): boolean {
   return typeof form === "string" && (form.startsWith("10-Q") || form.startsWith("10-K"));
 }
 
-/** filed = 该季值的首次披露日 ISO（PIT），"" 表示源数据缺 filed；latestFiled 供同口径差分对齐 */
-type FlowQuarter = { start: string; end: string; val: number; derived: boolean; filed: string; latestFiled?: string };
+/** filed = 该季值的首次披露日 ISO（PIT），"" 表示源数据缺 filed；latestFiled/vintages 供同口径差分与跨版本重述检测 */
+type FlowQuarter = {
+  start: string;
+  end: string;
+  val: number;
+  derived: boolean;
+  filed: string;
+  latestFiled?: string;
+  vintages?: DurVintage[];
+};
 
 type DurVintage = { val: number; filed: string };
 
@@ -349,10 +357,13 @@ function isFiledBeforeEnd(filed: string | undefined, end: string): boolean {
  * 常见于剥离业务归入终止经营），直接用重述后 FY 减未重述 YTD9 会把全年重述差额砸进 Q4。
  * 此时回退到与 prefix 同一申报周期（≤ prefixFiled + 200 天）的最新 FY 版本做同口径差分。
  */
-function pickContemporaneousCumulativeVal(cum: DedupedDurPoint, prefixFiled: string): number {
-  if (!cum.filed || !prefixFiled) return cum.val;
+function pickContemporaneousCumulativeVal(
+  cum: DedupedDurPoint,
+  prefixFiled: string,
+): { val: number; filed: string } {
+  if (!cum.filed || !prefixFiled) return { val: cum.val, filed: cum.filed };
   const gapDays = Math.round((dateMs(cum.filed) - dateMs(prefixFiled)) / DAY_MS);
-  if (gapDays <= 200) return cum.val;
+  if (gapDays <= 200) return { val: cum.val, filed: cum.filed };
   const maxAllowedMs = dateMs(prefixFiled) + 200 * DAY_MS;
   let sameBasis: DurVintage | null = null;
   for (const v of cum.vintages) {
@@ -361,10 +372,32 @@ function pickContemporaneousCumulativeVal(cum: DedupedDurPoint, prefixFiled: str
       sameBasis = v;
     }
   }
-  if (!sameBasis) return cum.val;
+  if (!sameBasis) return { val: cum.val, filed: cum.filed };
   const diff = Math.abs(sameBasis.val - cum.val);
   const scale = Math.max(1, Math.abs(sameBasis.val), Math.abs(cum.val));
-  return diff / scale > 0.02 ? sameBasis.val : cum.val;
+  return diff / scale > 0.02
+    ? { val: sameBasis.val, filed: sameBasis.filed }
+    : { val: cum.val, filed: cum.filed };
+}
+
+/** 检测某流量科目（如营收）是否在另一科目（如毛利/成本）最后一次申报超过 90 天后被大幅重述（>10%） */
+function wasMateriallyRestatedAfter(
+  q: FlowQuarter | null,
+  targetLatestFiled: string | undefined,
+): boolean {
+  if (!q?.latestFiled || !targetLatestFiled) return false;
+  const gapDays = Math.round((dateMs(q.latestFiled) - dateMs(targetLatestFiled)) / DAY_MS);
+  if (gapDays <= 90) return false;
+  const maxBeforeMs = dateMs(targetLatestFiled) + 35 * DAY_MS;
+  let prev: DurVintage | null = null;
+  for (const v of q.vintages ?? []) {
+    if (!v.filed) continue;
+    if (dateMs(v.filed) <= maxBeforeMs && (!prev || v.filed > prev.filed)) prev = v;
+  }
+  if (!prev) return false;
+  const diff = Math.abs(q.val - prev.val);
+  const scale = Math.max(1, Math.abs(q.val), Math.abs(prev.val));
+  return diff / scale > 0.1;
 }
 
 /**
@@ -469,6 +502,7 @@ export function quarterlyFlowSeries(points: SecFactPoint[]): FlowQuarter[] {
         derived: false,
         filed: p.firstFiled,
         latestFiled: p.filed,
+        vintages: p.vintages,
       });
     }
   }
@@ -491,15 +525,15 @@ export function quarterlyFlowSeries(points: SecFactPoint[]): FlowQuarter[] {
     }
 
     if (prefix) {
-      const cumVal = pickContemporaneousCumulativeVal(c, prefix.filed);
+      const cumPicked = pickContemporaneousCumulativeVal(c, prefix.filed);
       byEnd.set(c.end, {
         start: prefix.end,
         end: c.end,
-        val: cumVal - prefix.val,
+        val: cumPicked.val - prefix.val,
         derived: true,
         // 派生值要等参与差分的两个点都披露后市场才能算出
         filed: maxFiled(c.firstFiled, prefix.firstFiled),
-        latestFiled: maxFiled(c.filed, prefix.filed),
+        latestFiled: maxFiled(cumPicked.filed, prefix.filed),
       });
       continue;
     }
@@ -530,14 +564,14 @@ export function quarterlyFlowSeries(points: SecFactPoint[]): FlowQuarter[] {
     }
     const lastSpan = Math.round((cEndMs - cursorMs) / DAY_MS);
     if (ok && isQuarterSpan(lastSpan + 1)) {
-      const cumVal = pickContemporaneousCumulativeVal(c, chainLatestFiled);
+      const cumPicked = pickContemporaneousCumulativeVal(c, chainLatestFiled);
       byEnd.set(c.end, {
         start: new Date(cursorMs).toISOString().slice(0, 10),
         end: c.end,
-        val: cumVal - sum,
+        val: cumPicked.val - sum,
         derived: true,
         filed: chainFiled,
-        latestFiled: maxFiled(c.filed, chainLatestFiled),
+        latestFiled: maxFiled(cumPicked.filed, chainLatestFiled),
       });
     }
   }
@@ -937,7 +971,12 @@ function pickInstantSeries(
   return merged;
 }
 
-type LineSeries = { code: string; kind: ReturnType<typeof statementLineKind>; at: Map<string, number> };
+type LineSeries = {
+  code: string;
+  kind: ReturnType<typeof statementLineKind>;
+  at: Map<string, number>;
+  latestFiledAt?: Map<string, string>;
+};
 
 /** 三张报表其余科目：沿用同一套候选择优与累计差分，按季末日期取值。 */
 function statementLineSeries(gaap: Record<string, SecConcept>): LineSeries[] {
@@ -946,6 +985,7 @@ function statementLineSeries(gaap: Record<string, SecConcept>): LineSeries[] {
     const kind = statementLineKind(code);
     if (!kind || kind === "ratio") continue;
     const at = new Map<string, number>();
+    const latestFiledAt = kind === "instant" || kind === "sharesInstant" ? undefined : new Map<string, string>();
     if (kind === "instant" || kind === "sharesInstant") {
       for (const [end, p] of pickInstantSeries(gaap, tags, [kind === "instant" ? "USD" : "shares"])) at.set(end, p.val);
     } else {
@@ -954,9 +994,11 @@ function statementLineSeries(gaap: Record<string, SecConcept>): LineSeries[] {
         // 加权平均股数不可由「全年 − 九个月」差分得到单季，只收直接披露的季度。
         if (kind === "sharesFlow" && q.derived) continue;
         at.set(q.end, q.val);
+        const lf = q.latestFiled ?? q.filed;
+        if (lf) latestFiledAt!.set(q.end, lf);
       }
     }
-    if (at.size) out.push({ code, kind, at });
+    if (at.size) out.push({ code, kind, at, ...(latestFiledAt?.size ? { latestFiledAt } : {}) });
   }
   return out;
 }
@@ -1349,11 +1391,13 @@ export function extractQuarterlyFundamentals(
   const epsDerived: boolean[] = [];
   const sharesSources: (SharesSource | null)[] = [];
   const lineSeries = statementLineSeries(gaap);
+  const lineSeriesByCode = new Map(lineSeries.map((s) => [s.code, s]));
   for (const q of tail) {
     const idx = revenueQ.findIndex((r) => r.end === q.end);
-    const revenue = idx >= 0 ? revenueQ[idx]!.val : null;
-    const grossHit = flowAt(grossQ, q.end);
-    const opHit = flowAt(opQ, q.end);
+    const revHit = idx >= 0 ? revenueQ[idx]! : null;
+    const revenue = revHit ? revHit.val : null;
+    let grossHit = flowAt(grossQ, q.end);
+    let opHit = flowAt(opQ, q.end);
     const niHit = flowAt(niQ, q.end);
     const ocfHit = flowAt(ocfQ, q.end);
     const capexHit = flowAt(capexQ, q.end);
@@ -1394,8 +1438,68 @@ export function extractQuarterlyFundamentals(
       }
     }
     const lines = quarterLines(lineSeries, q.end);
-    // 剔除发行人 XBRL 量级笔误的加权平均股数（如 MCD 以百万股申报为 713.5、DLR 以千股申报为 285,025），
+    // 利润表跨期重述对齐：营收在后续年报（>90天）被大幅重述（>10%，如终止经营剥离 DLTR/HON），
+    // 而营业成本/毛利/营业利润停留在重述前旧申报版本时，丢弃过时子项，防止算出错误毛利率或 Rev−COGS≠GP。
+    if (revHit) {
+      const cogsLatestFiled = lineSeriesByCode.get("costOfRevenue")?.latestFiledAt?.get(q.end);
+      const gpLatestFiled =
+        grossHit?.latestFiled ?? grossHit?.filed ?? lineSeriesByCode.get("grossProfit")?.latestFiledAt?.get(q.end);
+      const opLatestFiled =
+        opHit?.latestFiled ?? opHit?.filed ?? lineSeriesByCode.get("operatingIncome")?.latestFiledAt?.get(q.end);
+      if (grossHit && wasMateriallyRestatedAfter(revHit, gpLatestFiled)) {
+        grossHit = null;
+        delete lines.grossProfit;
+      }
+      if (opHit && wasMateriallyRestatedAfter(revHit, opLatestFiled)) {
+        opHit = null;
+        delete lines.operatingIncome;
+      }
+      if (lines.costOfRevenue != null && wasMateriallyRestatedAfter(revHit, cogsLatestFiled)) {
+        delete lines.costOfRevenue;
+      }
+      // 换标签重述兜底：当 Rev−COGS 与 GrossProfit 严重不平（>25%）且三者申报日期明显错代（>90天）时，
+      // 剔除与营收不同代的那个过时科目（如 HON 2025Q3 毛利停在旧报、DLTR 2023Q1 成本停在旧报）。
+      if (Math.abs(revHit.val) > 1e6 && lines.costOfRevenue != null && grossHit != null) {
+        const gpVal = lines.grossProfit ?? grossHit.val;
+        const relGp = Math.abs(revHit.val - lines.costOfRevenue - gpVal) / Math.max(Math.abs(revHit.val), Math.abs(gpVal));
+        const revF = revHit.latestFiled ?? revHit.filed;
+        const gpF = grossHit.latestFiled ?? grossHit.filed;
+        if (relGp > 0.25 && revF && cogsLatestFiled && gpF) {
+          if (
+            Math.abs(dateMs(revF) - dateMs(cogsLatestFiled)) <= 90 * DAY_MS &&
+            dateMs(revF) - dateMs(gpF) > 90 * DAY_MS
+          ) {
+            grossHit = null;
+            delete lines.grossProfit;
+          } else if (
+            Math.abs(dateMs(revF) - dateMs(gpF)) <= 90 * DAY_MS &&
+            dateMs(revF) - dateMs(cogsLatestFiled) > 90 * DAY_MS
+          ) {
+            delete lines.costOfRevenue;
+          }
+        }
+      }
+      // 跨期错位导致毛利 > 105% 营收（如 ALCO）时丢弃过时毛利与毛利率
+      if (revHit.val > 1e6 && grossHit != null && grossHit.val > revHit.val * 1.05) {
+        const revF = revHit.latestFiled ?? revHit.filed;
+        const gpF = grossHit.latestFiled ?? grossHit.filed;
+        if (revF && gpF && Math.abs(dateMs(revF) - dateMs(gpF)) > 90 * DAY_MS) {
+          grossHit = null;
+          delete lines.grossProfit;
+        }
+      }
+    }
+    // 剔除发行人 XBRL 量级笔误的加权平均股数（如 MCD 以百万股申报为 713.5、DLR/HSY/ARAY 以千股申报），
     // 避免既把差 1000x/1e6x 的脏股数落入 lines，又反过来污染下方 checkSharesAgainstReferences。
+    let maxSplitAfterQ = 1;
+    if (opts.splits) {
+      for (const s of opts.splits) {
+        if (s.exDate > q.end && Number.isFinite(s.ratio) && s.ratio > 0) {
+          maxSplitAfterQ *= Math.max(s.ratio, 1 / s.ratio);
+        }
+      }
+    }
+    const shareScaleBound = Math.max(200, maxSplitAfterQ * 2);
     const incomeForShares = lines.netIncomeCommon ?? niHit?.val ?? null;
     const rawImpliedShares =
       incomeForShares != null &&
@@ -1407,9 +1511,11 @@ export function extractQuarterlyFundamentals(
     const epsImpliedShares = !isDerivedEps ? rawImpliedShares : null;
     const sanitizeWeightedShare = (val: number | undefined): boolean => {
       if (val == null || val <= 0) return false;
-      // 极端量级笔误（如 MCD 百万股写成 713.5，即使 Q4 EPS 为推导值也能明确识破）
-      if (sharesPt?.val && sharesPt.val >= 1e6 && val < 1e4 && val / sharesPt.val < 0.001) {
-        return false;
+      // 极端量级笔误（百万股或千股申报，如 MCD 713.5、HSY 227,966、ARAY 100,225），
+      // 只要超出已知拆股链允许的最大倍数（至少 200x）即可确认量级错误，无需依赖 |EPS| >= 0.05。
+      if (sharesPt?.val && sharesPt.val >= 1e6) {
+        const r = val / sharesPt.val;
+        if (r < 1 / shareScaleBound || r > shareScaleBound) return false;
       }
       if (rawImpliedShares != null && rawImpliedShares >= 1e6 && val / rawImpliedShares < 0.005) {
         if (!sharesPt?.val || val / sharesPt.val < 0.005) return false;
@@ -1471,13 +1577,53 @@ export function extractQuarterlyFundamentals(
       }
     }
 
-    const totalAssets = alignedBs ? alignedBs.totalAssets : (assetsPt?.val ?? null);
+    const rawTotalAssets = alignedBs ? alignedBs.totalAssets : (assetsPt?.val ?? null);
+    // 合并前空壳公司申报 $0 资产（如 MLCI/PRMB/PSKY）无经济意义，记空不入库
+    const totalAssets = rawTotalAssets != null && rawTotalAssets > 0 ? rawTotalAssets : null;
     const equity = alignedBs ? alignedBs.equity : (equityPt?.val ?? null);
     let totalLiabilities = alignedBs ? alignedBs.totalLiabilities : (liabPt?.val ?? null);
-    if (totalLiabilities == null && totalAssets != null && equity != null) {
-      const equityBasis = lines.totalEquity ?? equity;
+    // 剔除明显属于分部/终止经营附注的局部 Liabilities（小于流动负债或长期债务，如 AIR 2023Q1、ACDC 2022Q4）
+    let liabWasCorrupted = false;
+    if (
+      totalLiabilities != null &&
+      ((lines.currentLiabilities != null &&
+        lines.currentLiabilities > totalLiabilities * 1.05 &&
+        lines.currentLiabilities - totalLiabilities > 1e6) ||
+        (ltDebtPt != null &&
+          ltDebtPt.val > totalLiabilities * 1.25 &&
+          ltDebtPt.val - totalLiabilities > 1e6))
+    ) {
+      totalLiabilities = null;
+      liabWasCorrupted = true;
+    }
+    const equityBasis = lines.totalEquity ?? equity;
+    if (totalLiabilities == null && totalAssets != null && equityBasis != null) {
       const derivedLiab = totalAssets - equityBasis - (lines.temporaryEquity ?? 0);
-      if (derivedLiab >= 0) totalLiabilities = derivedLiab;
+      const meetsCurrent =
+        lines.currentLiabilities == null || derivedLiab >= lines.currentLiabilities * 0.99;
+      const meetsLtDebt =
+        ltDebtPt == null || ltDebtPt.val <= 0 || derivedLiab >= ltDebtPt.val * 0.95;
+      const withinAssets = !liabWasCorrupted || derivedLiab <= totalAssets * 1.01;
+      if (derivedLiab >= 0 && meetsCurrent && meetsLtDebt && withinAssets) {
+        totalLiabilities = derivedLiab;
+      }
+    }
+    // 现金超过总资产（常见于合并后附注/千倍量级笔误，如 ABTC/AEVA）：先尝试同申报日版本，否则置空
+    let cash: number | null = cashPt?.val ?? null;
+    if (totalAssets != null && cash != null && cash > totalAssets * 1.05 && cash - totalAssets > 1e6) {
+      const assetFiledMs = assetsPt?.filed ? dateMs(assetsPt.filed) : null;
+      let alignedCash: number | null = null;
+      if (assetFiledMs != null && cashPt?.vintages?.length) {
+        let bestV: DurVintage | null = null;
+        for (const v of cashPt.vintages) {
+          if (!v.filed || v.val < 0 || v.val > totalAssets * 1.05) continue;
+          if (Math.abs(dateMs(v.filed) - assetFiledMs) <= 35 * DAY_MS && (!bestV || v.filed > bestV.filed)) {
+            bestV = v;
+          }
+        }
+        if (bestV) alignedCash = bestV.val;
+      }
+      cash = alignedCash;
     }
 
     // PIT 行级首披露日：各非空字段来源点首次 filed 的 max（缺 filed 的点不参与）。
@@ -1525,7 +1671,7 @@ export function extractQuarterlyFundamentals(
       totalLiabilities,
       equity,
       longTermDebt: ltDebtPt?.val ?? null,
-      cash: cashPt?.val ?? null,
+      cash,
       sharesOutstanding,
       firstReportedAt: firstReportedAt || null,
       lines,
@@ -1603,13 +1749,63 @@ export function extractQuarterlyFundamentals(
     if (!r.lines) return;
     const f = epsFactors[i];
     for (const series of lineSeries) {
-      if (series.kind !== "perShare" && series.kind !== "sharesFlow") continue;
+      if (series.kind !== "perShare") continue;
       const v = r.lines[series.code];
       if (v == null || f === 1 || f === undefined) continue;
       if (f == null) delete r.lines[series.code];
-      else r.lines[series.code] = series.kind === "perShare" ? v / f : v * f;
+      else r.lines[series.code] = Math.round((v / f) * 1e6) / 1e6;
     }
   });
+  // 加权平均股数（sharesBasic / sharesDiluted）独立做后向拆股归一：
+  // 其重述节奏可能与 EPS 不同步（如 AAPL 2012Q4 的 EPS 已按 7:1 重述而加权股数停在原报拆前口径，
+  // TSLA 2013–2015 的 epsFactors=1 但加权股数停在 15:1 拆前刻度）。
+  const normalizeShareSeries = (rawVals: (number | null)[]): (number | null)[] => {
+    const factors = scaleFactorsBackward(rawVals, splitCandidates);
+    let anchorMult = 1;
+    if (splitCandidates) {
+      let lastIdx = -1;
+      for (let k = out.length - 1; k >= 0; k--) {
+        if (rawVals[k] != null && factors[k] != null) {
+          lastIdx = k;
+          break;
+        }
+      }
+      if (lastIdx >= 0) {
+        const row = out[lastIdx]!;
+        const sh = row.sharesOutstanding;
+        const v = rawVals[lastIdx]! * factors[lastIdx]!;
+        if (sh != null && sh > 0 && !row.sharesAnomaly && v > 0) {
+          const cands = splitCandidates[lastIdx]!;
+          let best = 1;
+          let bestDev = Math.abs(Math.log(v / sh));
+          for (const c of cands) {
+            const dev = Math.abs(Math.log((v * c) / sh));
+            if (dev < bestDev) {
+              bestDev = dev;
+              best = c;
+            }
+          }
+          if (best !== 1 && bestDev <= DRIFT_BAND_LOG) anchorMult = best;
+        }
+      }
+    }
+    return factors.map((f) => (f == null ? null : f * anchorMult));
+  };
+  for (const series of lineSeries) {
+    if (series.kind !== "sharesFlow") continue;
+    const rawVals = out.map((r) => r.lines?.[series.code] ?? null);
+    const flowFactors = normalizeShareSeries(rawVals);
+    out.forEach((r, i) => {
+      if (!r.lines) return;
+      const v = r.lines[series.code];
+      if (v == null) return;
+      const f = flowFactors[i];
+      if (f == null) delete r.lines[series.code];
+      else if (f !== 1) r.lines[series.code] = Math.round(v * f);
+    });
+  }
+  const annDilFactors = normalizeShareSeries(out.map((r) => annualDilutedAt.get(r.fiscalDate) ?? null));
+  const annBasFactors = normalizeShareSeries(out.map((r) => annualBasicAt.get(r.fiscalDate) ?? null));
   out.forEach((r, i) => {
     if (r.eps == null) return;
     const f = epsFactors[i];
@@ -1631,7 +1827,6 @@ export function extractQuarterlyFundamentals(
   // ③.5 归一后终检：防止 shareFactors 与 epsFactors 落在不同拆股刻度上导致偏差
   out.forEach((r, i) => {
     if (r.sharesOutstanding == null || r.sharesAnomaly) return;
-    const f = epsFactors[i];
     const niForCheck = r.lines?.netIncomeCommon ?? r.netIncome;
     const implied =
       !epsDerived[i] &&
@@ -1643,8 +1838,9 @@ export function extractQuarterlyFundamentals(
         : null;
     const saneWeighted = (val: number | undefined): number | undefined => {
       if (val == null || val <= 0) return undefined;
-      if (r.sharesOutstanding != null && r.sharesOutstanding >= 1e6 && val < 1e4 && val / r.sharesOutstanding < 0.001) {
-        return undefined;
+      if (r.sharesOutstanding != null && r.sharesOutstanding >= 1e6) {
+        const ratio = val / r.sharesOutstanding;
+        if (ratio < 0.005 || ratio > 200) return undefined;
       }
       if (implied != null && (val / implied > 10 || val / implied < 0.1)) {
         if (r.sharesOutstanding != null && (val / r.sharesOutstanding > 10 || val / r.sharesOutstanding < 0.1)) {
@@ -1655,8 +1851,10 @@ export function extractQuarterlyFundamentals(
     };
     const annDil = annualDilutedAt.get(r.fiscalDate);
     const annBas = annualBasicAt.get(r.fiscalDate);
-    const scaledAnnDil = saneWeighted(annDil != null && f != null ? annDil * f : undefined);
-    const scaledAnnBas = saneWeighted(annBas != null && f != null ? annBas * f : undefined);
+    const fDil = annDilFactors[i];
+    const fBas = annBasFactors[i];
+    const scaledAnnDil = saneWeighted(annDil != null && fDil != null ? annDil * fDil : undefined);
+    const scaledAnnBas = saneWeighted(annBas != null && fBas != null ? annBas * fBas : undefined);
     const postAnomaly = checkSharesAgainstReferences(
       r.sharesOutstanding,
       sharesSources[i] ?? "gaap_outstanding",

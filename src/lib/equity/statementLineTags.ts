@@ -137,7 +137,11 @@ export const STATEMENT_LINE_TAGS: Record<string, readonly string[]> = {
   temporaryEquity: [
     "TemporaryEquityCarryingAmountIncludingPortionAttributableToNoncontrollingInterests",
     "TemporaryEquityCarryingAmountAttributableToParent",
+    "TemporaryEquityCarryingAmount",
+    "TemporaryEquityRedemptionValue",
     "RedeemableNoncontrollingInterestEquityCarryingAmount",
+    "RedeemableNoncontrollingInterestEquityCommonCarryingAmount",
+    "RedeemableNoncontrollingInterestEquityPreferredCarryingAmount",
   ],
   // 权益
   preferredStock: ["PreferredStockValue"],

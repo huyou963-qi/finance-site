@@ -37,17 +37,17 @@ jobs:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
         run: ssh-keyscan -H -p 22 "$DEPLOY_HOST" >> ~/.ssh/known_hosts
 
-      - name: Audit S&P 500 and foreign issuer integrity (gate)
+      - name: Audit S&P 500 and foreign issuer integrity (gate, full history)
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           MAX_ERR_PCT: ${{ inputs.max_sp500_error_pct || '4' }}
         run: |
           ssh -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=6 "root@${DEPLOY_HOST}" \
-            "cd /opt/finance-site && PATH=/usr/bin:\$PATH nice -n 10 npm run equity:audit-fundamentals-integrity -- --scope=sp500 --no-bar-sanity --fail-on-error-pct=${MAX_ERR_PCT} --out=.data/audit/sp500-weekly-latest.json"
+            "cd /opt/finance-site && PATH=/usr/bin:\$PATH nice -n 10 npm run equity:audit-fundamentals-integrity -- --scope=sp500 --recent=0 --no-bar-sanity --fail-on-error-pct=${MAX_ERR_PCT} --out=.data/audit/sp500-weekly-latest.json"
 
-      - name: Audit full coverage telemetry (non-blocking)
+      - name: Audit full coverage telemetry (non-blocking, full history)
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
         run: |
           ssh -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=6 "root@${DEPLOY_HOST}" \
-            "cd /opt/finance-site && PATH=/usr/bin:\$PATH nice -n 10 npm run equity:audit-fundamentals-integrity -- --scope=coverage --no-bar-sanity --no-issuer-reports --out=.data/audit/coverage-weekly-latest.json --top=30"
+            "cd /opt/finance-site && PATH=/usr/bin:\$PATH nice -n 10 npm run equity:audit-fundamentals-integrity -- --scope=coverage --recent=0 --no-bar-sanity --no-issuer-reports --out=.data/audit/coverage-weekly-latest.json --top=30"

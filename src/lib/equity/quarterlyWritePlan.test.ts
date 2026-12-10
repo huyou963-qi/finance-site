@@ -102,3 +102,27 @@ test("普通重导时允许用 null 清除旧脏 EPS、利润率与负总负债�
   assert.equal(result.totalLiabilities, null);
   assert.equal(result.capex, 9);
 });
+
+test("普通重导时允许用 null 清除零资产、超资产现金与小于流动负债的局部负债", () => {
+  const old = {
+    ...row("2025Q2", "2025-06-30", 100),
+    totalAssets: 0,
+    cash: 500_000_000,
+    totalLiabilities: 1_800_000,
+  };
+  const cleanZeroAssets = {
+    ...row("2025Q2", "2025-06-30", 100),
+    totalAssets: null,
+    cash: null,
+    totalLiabilities: null,
+    lines: { currentLiabilities: 331_600_000 },
+  };
+  const r1 = planQuarterlyWrite([cleanZeroAssets], [old], false).rows[0]!;
+  assert.equal(r1.totalAssets, null);
+  assert.equal(r1.totalLiabilities, null);
+
+  const oldCash = { ...row("2025Q3", "2025-09-30", 100), totalAssets: 6_197_000, cash: 205_925_000 };
+  const cleanCash = { ...row("2025Q3", "2025-09-30", 100), totalAssets: 6_197_000, cash: null };
+  const r2 = planQuarterlyWrite([cleanCash], [oldCash], false).rows[0]!;
+  assert.equal(r2.cash, null);
+});

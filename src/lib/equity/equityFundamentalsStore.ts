@@ -110,15 +110,22 @@ export async function ingestQuarterlyFundamentalsForSymbol(
   cik: string,
   opts: { maxQuarters?: number } = {},
 ): Promise<number> {
-  const [facts, splitRows] = await Promise.all([
+  const [facts, splitRows, priceCov] = await Promise.all([
     fetchSecCompanyFacts(cik),
     prisma.equitySplit.findMany({
       where: { symbol },
       orderBy: { exDate: "asc" },
       select: { exDate: true, ratio: true },
     }),
+    prisma.equityPriceCoverage.findUnique({
+      where: { symbol },
+      select: { lastDate: true },
+    }),
   ]);
-  const splits = splitRows.map((s) => ({ exDate: s.exDate.toISOString().slice(0, 10), ratio: s.ratio }));
+  const splits =
+    splitRows.length > 0 || priceCov?.lastDate != null
+      ? splitRows.map((s) => ({ exDate: s.exDate.toISOString().slice(0, 10), ratio: s.ratio }))
+      : undefined;
   const rows = extractQuarterlyFundamentals(facts, { maxQuarters: opts.maxQuarters ?? 24, splits });
   if (!rows.length) return 0;
   return upsertQuarterlyFundamentals(symbol, rows);

@@ -29,7 +29,7 @@
 | 规则 ID | 类别 | 默认级别 | 校验逻辑与豁免说明 |
 | :--- | :--- | :--- | :--- |
 | `L1_IMPOSSIBLE_VALUE` | `identity` | `error` | 所有数值须有限；`totalAssets`、`sharesOutstanding`、`lines.sharesBasic/Diluted` 须 > 0；`totalLiabilities`、`cash`、`longTermDebt`、`lines.currentAssets/currentLiabilities` 不可为负。**允许负股东权益**（如高回购企业）。 |
-| `L1_BALANCE_SHEET_IDENTITY` | `identity` | `error` / `warning` | `totalAssets` 对比 `totalLiabilities + equity`（自动兼容 `noncontrollingInterest`、`temporaryEquity`、`lines.totalEquity` 组合）；同时核对 `lines.liabilitiesAndEquity` 与 `totalAssets`。偏差 >5%（且绝对额 >$1M）为 `error`，1%–5% 为 `warning`。 |
+| `L1_BALANCE_SHEET_IDENTITY` | `identity` | `error` / `warning` | `totalAssets` 对比 `totalLiabilities + equity`（自动兼容 `noncontrollingInterest`、`temporaryEquity`、`lines.totalEquity` 组合）；同时核对 `lines.liabilitiesAndEquity` 与 `totalAssets`。偏差 >5%（且绝对额 >$1M）为 `error`，1%–5% 为 `warning`；若 `liabilitiesAndEquity` 与 `totalAssets` 相等但 `L+E < Assets` 且无标准 `temporaryEquity`（常见于 SPAC/夹层自定义标签）则降级为 `warning`。 |
 | `L1_PART_EXCEEDS_WHOLE` | `identity` | `error` / `warning` | `currentAssets > totalAssets * 1.01`、`cash > totalAssets * 1.01`、`currentLiabilities > totalLiabilities * 1.01` 为 `error`；`longTermDebt > totalLiabilities * 1.05` 为 `warning`（>1.25x 为 `error`）。 |
 | `L1_GROSS_PROFIT_IDENTITY` | `identity` | `warning` / `error` | 当营收、营业成本、毛利均存在时，核对 `revenue − costOfRevenue` 与 `grossProfit`；偏差 5%–25% 为 `warning`，>25% 为 `error`（银行/保险无毛利科目自动跳过）。 |
 | `L1_MARGIN_CONSISTENCY_AND_BOUNDS` | `derivation` | `error` / `warning` | ① `revenue <= 0` 时存在非空 `grossMargin/opMargin` → `error`；② headline 利润率与 `lines` 金额重算偏差 >1pp → `error`；③ `grossMargin > 105%`（营收 >$1M）→ `error`；④ 极端负利润率 → `warning`。 |
@@ -76,8 +76,8 @@ npm run equity:audit-fundamentals-integrity -- --scope=sp500 --fail-on-error-pct
 
 ## 后续推进顺序（L3 抽样对账 & L4 常态化门禁）
 
-1. **已落地 P0 + P1 修复**：已在 `secFundamentals.ts`、`statementLineTags.ts` 与 `quarterlyWritePlan.ts` 修复跨年重述 Q4 差分污染、`10-Q` 覆盖 `10-K` 全年数、资产负债表跨期重述对齐、`temporaryEquity` 夹层标签、千/百万股及 EPS 量级笔误、负营收利润率、未来日期笔误与负推导负债。
-2. **已落地 P2 周度自动化门禁**：`.github/workflows/audit-fundamentals-integrity.yml` 每周日北京时间 11:30（并支持 `workflow_dispatch` 手动触发）自动 SSH 登录香港生产库，执行只读标普 500 + 外国发行人门禁（`--fail-on-error-pct=4`，当前基线 ~3%）及全市场覆盖遥测，结果落盘于 `.data/audit/sp500-weekly-latest.json` 与 `coverage-weekly-latest.json`。
+1. **已落地 P0 + P1 + 深历史（Round 2）修复**：已在 `secFundamentals.ts`、`statementLineTags.ts`、`quarterlyWritePlan.ts`、`sync-fundamentals.ts` 与 `equityFundamentalsStore.ts` 修复跨年重述 Q4 差分污染、`10-Q` 覆盖 `10-K` 全年数、资产负债表跨期重述对齐、利润表跨期重述（营收重述后丢弃过时未重述毛利/营业利润/成本）、`sharesBasic`/`sharesDiluted` 独立后向拆股归一（脱离 `epsFactors`）、未同步行情标的不传空 `splits: []`、千/百万股及 EPS 量级笔误、零资产空壳/超资产现金/局部附注负债清理、`temporaryEquity` 夹层标签扩展与负营收利润率。
+2. **已落地 P2 全历史周度自动化门禁**：`.github/workflows/audit-fundamentals-integrity.yml` 每周日北京时间 11:30（并支持 `workflow_dispatch` 手动触发）自动 SSH 登录香港生产库，执行全历史（`--recent=0`）只读标普 500 + 外国发行人门禁及全市场覆盖遥测，结果落盘于 `.data/audit/sp500-weekly-latest.json` 与 `coverage-weekly-latest.json`。
 3. **L3 外部真值抽样对账（可选扩展）**：针对 L1/L2 自洽通过的样本，抽取标普 500 权重前 50 + 五类报表格式代表 + 外国 20-F 发行人，核对 SEC 原始 10-K/10-Q 核心 6–8 项指标，识别“表内自洽但口径错位”。
 
 ## MCP / AI 调用设计说明

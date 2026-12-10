@@ -95,10 +95,31 @@ export function planQuarterlyWrite(incoming: Quarter[], existing: StoredQuarter[
     ]);
     for (const key of QUARTER_VALUE_FIELDS) {
       // 财季位置由完整序列重新锚定，不沿用缺季时的错位编号。
-      const scrubNegativeLiab =
-        key === "totalLiabilities" && !fillMissing && row[key] == null && old[key] != null && old[key]! < 0;
+      const scrubInvalidAssets =
+        key === "totalAssets" && !fillMissing && row[key] == null && old[key] != null && old[key]! <= 0;
+      const scrubInvalidCash =
+        key === "cash" &&
+        !fillMissing &&
+        row[key] == null &&
+        old[key] != null &&
+        row.totalAssets != null &&
+        row.totalAssets > 0 &&
+        old[key]! > row.totalAssets * 1.05 &&
+        old[key]! - row.totalAssets > 1e6;
+      const scrubInvalidLiab =
+        key === "totalLiabilities" &&
+        !fillMissing &&
+        row[key] == null &&
+        old[key] != null &&
+        (old[key]! < 0 ||
+          (row.lines?.currentLiabilities != null &&
+            row.lines.currentLiabilities > old[key]! * 1.05 &&
+            row.lines.currentLiabilities - old[key]! > 1e6) ||
+          (row.longTermDebt != null &&
+            row.longTermDebt > old[key]! * 1.25 &&
+            row.longTermDebt - old[key]! > 1e6));
       const value = key === "fiscalQuarter" ? row[key] ?? old[key]
-        : (OVERWRITE_ON_SYNC.has(key) && !fillMissing) || scrubNegativeLiab ? row[key]
+        : (OVERWRITE_ON_SYNC.has(key) && !fillMissing) || scrubInvalidAssets || scrubInvalidCash || scrubInvalidLiab ? row[key]
         : fillMissing ? old[key] ?? row[key] : row[key] ?? old[key];
       Object.assign(merged, { [key]: value });
       if (value !== old[key]) changed = true;
