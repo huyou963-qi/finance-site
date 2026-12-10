@@ -23,6 +23,7 @@
 
 - `data:seed-us-trade-detail` 幂等建立 Instrument、DataSubscription 与最新观测。`data:sync-us-trade-detail` 完整回读四份表并回填全部历史及修订。
 - 历史导入写入观测后同步推进订阅的观测末期缓存。既有更晚的末期、最近在线采集状态和排期均保留。
+- 旧工作簿曾在月份开始前带入未公布的零值占位。历史时点查询过滤这类 Census 导入版本，保留账本原始记录与发布后的真实零值。
 - 新序列加入现有 `us.census.international_trade` 发布包，与 `BOPGSTB`、`BOPTEXP`、`BOPTIMP` 共用 FT-900 月度日历。执行 `data:seed-release-packages` 链接成员，`data:sync-calendar` 更新发布时刻，`data:worker` 按订阅运行。
 - 每次 worker 抓取会完整回读滚动文件以捕获年度和历史修订；同一进程的一小时内共用下载和解析缓存，避免对每个分项重复请求 Census。源列变化、商品/国别缺失、叶组超过 48 条会使验证失败。
 - HK 访问 Census XLSX 可能收到 403。生产 worker、同步和源验证要求实时官方文件；直连失败必须报错，不能借用旧快照或离线缓存而标成正常无变化。`US_TRADE_DATA_DIR` 同名官方文件仅供显式 `allowLocalSnapshot: true` 的历史 seed 使用；离线与实时下载/解析缓存隔离。快照不提交 Git，成功离线导入不能证明最新发布期已入库。源访问仍需单独恢复，此保护本身不补齐缺失月份，也不绕过站点访问控制。

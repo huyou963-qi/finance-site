@@ -107,6 +107,11 @@ export async function readMarketSeries(
   const start = new Date(input.startDate), end = new Date(input.endDate);
   const txTimeout = unrestricted ? 65_000 : 15_000;
   const vintageSelect = { obsDate: true, value: true, availableAt: true, realtimeStart: true, source: true, isInitialRelease: true } as const;
+  // Legacy Census workbooks contained zero placeholders for future periods.
+  // Preserve their ledger entries but exclude them from visible vintages.
+  const vintageValidity: Prisma.MacroObservationVintageWhereInput = row.code.startsWith("census_us_trade_")
+    ? { NOT: { source: "us_census_ft900_seed", value: 0, availableAt: { lt: prisma.macroObservationVintage.fields.obsDate } } }
+    : {};
   type VintageRow = { obsDate: Date; value: number; availableAt: Date; realtimeStart: Date | null; source: string; isInitialRelease: boolean };
 
   if (resampleSpec) {
@@ -135,7 +140,7 @@ export async function readMarketSeries(
       await applyLocalStatementTimeout(tx, unrestricted);
       if (input.dataCutoff) {
         const vintages = await tx.macroObservationVintage.findMany({
-          where: { instrumentId: row.id, obsDate: rawObsDate, availableAt: { lte: new Date(input.dataCutoff) } },
+          where: { ...vintageValidity, instrumentId: row.id, obsDate: rawObsDate, availableAt: { lte: new Date(input.dataCutoff) } },
           orderBy: [{ obsDate: "asc" }, { availableAt: "asc" }],
           ...(rawTake != null ? { take: rawTake } : {}),
           select: vintageSelect,
@@ -198,7 +203,7 @@ export async function readMarketSeries(
       const pageVintages = await prisma.$transaction(async tx => {
         await applyLocalStatementTimeout(tx, unrestricted);
         return tx.macroObservationVintage.findMany({
-          where: { instrumentId: row.id, obsDate: { gte: new Date(firstNative), lte: new Date(lastNative) } },
+          where: { ...vintageValidity, instrumentId: row.id, obsDate: { gte: new Date(firstNative), lte: new Date(lastNative) } },
           orderBy: [{ obsDate: "asc" }, { availableAt: "asc" }],
           ...(rawTake != null ? { take: rawTake } : {}),
           select: vintageSelect,
@@ -294,7 +299,7 @@ export async function readMarketSeries(
           select: { obsDate: true, value: true },
         }),
         tx.macroObservationVintage.findMany({
-          where: { instrumentId: row.id, obsDate, availableAt: { lte: new Date(input.dataCutoff) } },
+          where: { ...vintageValidity, instrumentId: row.id, obsDate, availableAt: { lte: new Date(input.dataCutoff) } },
           orderBy: [{ obsDate: "asc" }, { availableAt: "asc" }],
           ...(vintageTake != null ? { take: vintageTake } : {}),
           select: vintageSelect,
@@ -313,7 +318,7 @@ export async function readMarketSeries(
     }
     const pageSlice = maxPoints != null ? pageRows.slice(0, maxPoints) : pageRows;
     const pageVintages = await tx.macroObservationVintage.findMany({
-      where: { instrumentId: row.id, obsDate: { gte: pageSlice[0]!.obsDate, lte: pageSlice.at(-1)!.obsDate } },
+      where: { ...vintageValidity, instrumentId: row.id, obsDate: { gte: pageSlice[0]!.obsDate, lte: pageSlice.at(-1)!.obsDate } },
       orderBy: [{ obsDate: "asc" }, { availableAt: "asc" }],
       ...(vintageTake != null ? { take: vintageTake } : {}),
       select: vintageSelect,

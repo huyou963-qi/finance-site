@@ -336,9 +336,34 @@ async function assertions(url: string): Promise<void> {
   }
   assertNoLeak(JSON.stringify(happyBody));
 
+  const { queryMarketData } = await import("@/lib/market/data");
+  const partner = await prisma.instrument.create({
+    data: { code: "census_us_trade_imports_country_nsa_2410", name: "Census partner fixture", kind: "MACRO_SERIES", freqLabel: "月", unit: "百万美元" },
+  });
+  const october = new Date("2024-10-01"), november = new Date("2024-11-01");
+  const census = { instrumentId: partner.id, source: "us_census_ft900_seed" };
+  await prisma.macroObservation.createMany({ data: [
+    { instrumentId: partner.id, obsDate: october, value: 42 },
+    { instrumentId: partner.id, obsDate: november, value: 0 },
+  ] });
+  await prisma.macroObservationVintage.createMany({ data: [
+    { ...census, obsDate: october, value: 0, availableAt: new Date("2024-09-24") },
+    { ...census, obsDate: november, value: 0, availableAt: new Date("2024-09-24") },
+    { ...census, obsDate: october, value: 42, availableAt: new Date("2024-12-10") },
+    { ...census, obsDate: november, value: 0, availableAt: new Date("2025-01-10") },
+  ] });
+  const marketInput = { indicatorIds: [partner.id], startDate: "2024-10-01", endDate: "2024-12-31" };
+  const before = { ...marketInput, dataCutoff: "2024-12-01T00:00:00Z" };
+  assert.deepEqual((await queryMarketData(before)).series[0].points, []);
+  assert.deepEqual((await queryMarketData({ ...before, resample: "quarterly_last" })).series[0].points, []);
+  const verified = await queryMarketData({ ...marketInput, dataCutoff: "2025-02-01T00:00:00Z" });
+  assert.deepEqual(verified.series[0].points.map(p => p.value), [42, 0]);
+  assert.deepEqual(verified.series[0].points.map(p => p.revised), [null, null]);
+
   console.log(
     "PASS: health, auth/me, admin feature-access, access/features, macro-chart-prefs, klines validation+happy",
   );
+  console.log("PASS: Census market data excludes pre-period placeholders and retains a released zero");
 }
 
 async function main(): Promise<void> {
