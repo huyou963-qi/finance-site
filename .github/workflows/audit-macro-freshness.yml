@@ -32,12 +32,12 @@ jobs:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
         run: ssh-keyscan -H -p 22 "$DEPLOY_HOST" >> ~/.ssh/known_hosts
 
-      - name: Audit every visible macro indicator and compare FRED with source
+      - name: Audit macro freshness against FRED and Chinese trade sources
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
         run: |
           ssh -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=6 "root@${DEPLOY_HOST}" \
-            'cd /opt/finance-site-jp-data && PATH=/usr/bin:$PATH npm run data:audit-freshness -- --live-fred --json=.data/audits/macro-latest.json'
+            'cd /opt/finance-site-jp-data && PATH=/usr/bin:$PATH npm run data:audit-freshness -- --live-fred --live-china --json=.data/audits/macro-latest.json'
 
       - name: Repair FRED series with proven source lag
         continue-on-error: true
@@ -52,4 +52,4 @@ jobs:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
         run: |
           ssh -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=6 "root@${DEPLOY_HOST}" \
-            'cd /opt/finance-site-jp-data && PATH=/usr/bin:$PATH npm run data:audit-freshness -- --live-fred --strict --json=.data/audits/macro-verified.json'
+            'cd /opt/finance-site-jp-data && PATH=/usr/bin:$PATH npm run data:audit-freshness -- --live-fred --live-china --strict --json=.data/audits/macro-verified.json'

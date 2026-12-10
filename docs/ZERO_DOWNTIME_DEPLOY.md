@@ -36,6 +36,8 @@ schema 或数据的部署 key 不变；改 lockfile、升 Node（`.nvmrc`）或�
 
 ### CI（`.github/workflows/deploy.yml`）
 
+自动部署等待 `main` 推送触发的 `CI` 全部成功（含 `l3` 和 `billing-integration`），再检出该次 CI 的提交。开始部署时若 `main` 已有更新，旧提交退出，由新提交自己的 CI 决定是否部署。手动运行 `Deploy to production` 时，为选中的提交重新执行同一套 CI，成功后才进入部署。
+
 1. `Pack app tarball`：打应用包，输出 deps key。
 2. `Check shared dependencies on server`：SSH 检查 `/opt/finance-site-shared/deps/<key>/.complete`
    内容等于 key 且 `node_modules/next/dist/bin/next` 存在。

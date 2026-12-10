@@ -6,6 +6,36 @@ import test from "node:test";
 const root = resolve(import.meta.dirname, "../..");
 const read = (path) => readFileSync(resolve(root, path), "utf8");
 
+test("production deploy waits for successful CI and checks out the tested commit", () => {
+  const ci = read(".github/workflows/ci.yml");
+  const deploy = read(".github/workflows/deploy.yml");
+  assert.match(ci, /^  workflow_call:/m);
+  for (const job of ["l3", "billing-integration"]) {
+    const definition = ci.split(/^  (?=[\w-]+:)/m).find((section) => section.startsWith(`${job}:`));
+    assert.ok(definition, `${job} must be part of CI`);
+    assert.doesNotMatch(definition, /^    (if|continue-on-error):/m);
+  }
+  assert.match(deploy, /^  workflow_run:\s+workflows: \[CI\]\s+types: \[completed\]\s+branches: \[main\]/m);
+  assert.doesNotMatch(deploy, /^  push:/m);
+  assert.match(deploy, /^  manual-ci:\s+if: github\.event_name == 'workflow_dispatch'\s+uses: \.\/\.github\/workflows\/ci\.yml/m);
+  assert.match(deploy, /^  build-and-deploy:\s+needs: manual-ci/m);
+  assert.match(deploy, /github\.event\.workflow_run\.event == 'push'/);
+  assert.match(deploy, /github\.event\.workflow_run\.conclusion == 'success'/);
+  assert.match(deploy, /github\.event_name == 'workflow_dispatch' && needs\.manual-ci\.result == 'success'/);
+  assert.match(deploy, /ref: \$\{\{ github\.event\.workflow_run\.head_sha \|\| github\.sha \}\}/);
+});
+
+test("daily macro audit checks FRED and Chinese trade sources before and after repair", () => {
+  const workflow = read(".github/workflows/audit-macro-freshness.yml");
+  const auditCommands = [...workflow.matchAll(/npm run data:audit-freshness -- ([^'\r\n]+)/g)].map((match) => match[1].split(" "));
+  assert.equal(auditCommands.length, 2);
+  for (const args of auditCommands) {
+    assert.ok(args.includes("--live-fred"));
+    assert.ok(args.includes("--live-china"));
+  }
+  assert.ok(auditCommands[1].includes("--strict"));
+});
+
 test("production deployment installs the recurring macro data scheduler", () => {
   const deploy = read(".github/workflows/deploy.yml");
   const release = read("scripts/ops/deploy-release.sh");
