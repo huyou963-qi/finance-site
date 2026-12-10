@@ -66,12 +66,13 @@ function matchHeadline(
   text: string,
   seriesMatch: string,
 ): TeChinaPrivatePmiPoint | null {
+  const label = `China(?:['’]s (?:RatingDog|Caixin))? ${seriesMatch}`;
   const toRe = new RegExp(
-    `China ${seriesMatch} (?:${TO_VERBS}) to ([\\d.]+) in ([A-Za-z]+ \\d{4})`,
+    `${label} (?:${TO_VERBS}) to ([\\d.]+) in ([A-Za-z]+ \\d{4})`,
     "i",
   );
   const atRe = new RegExp(
-    `China ${seriesMatch} (?:${AT_VERBS}) at ([\\d.]+) in ([A-Za-z]+ \\d{4})`,
+    `${label} (?:${AT_VERBS}) at ([\\d.]+) in ([A-Za-z]+ \\d{4})`,
     "i",
   );
 
