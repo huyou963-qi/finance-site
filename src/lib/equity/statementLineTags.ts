@@ -134,7 +134,11 @@ export const STATEMENT_LINE_TAGS: Record<string, readonly string[]> = {
   separateAccountLiabilities: ["SeparateAccountsLiability"],
   deferredTaxLiabilities: ["DeferredIncomeTaxLiabilitiesNet", "DeferredTaxLiabilitiesNoncurrent"],
   otherNoncurrentLiabilities: ["OtherLiabilitiesNoncurrent"],
-  temporaryEquity: ["TemporaryEquityCarryingAmountAttributableToParent", "RedeemableNoncontrollingInterestEquityCarryingAmount"],
+  temporaryEquity: [
+    "TemporaryEquityCarryingAmountIncludingPortionAttributableToNoncontrollingInterests",
+    "TemporaryEquityCarryingAmountAttributableToParent",
+    "RedeemableNoncontrollingInterestEquityCarryingAmount",
+  ],
   // 权益
   preferredStock: ["PreferredStockValue"],
   commonStock: ["CommonStockValue"],

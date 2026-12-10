@@ -327,6 +327,7 @@ type DedupedDurPoint = {
   filed: string;
   firstFiled: string;
   days: number;
+  fromAnnualForm: boolean;
   vintages: DurVintage[];
 };
 
@@ -390,6 +391,7 @@ function dedupeDurationPoints(points: SecFactPoint[]): DedupedDurPoint[] {
     if (days <= 0 || days > 400) continue;
     const key = `${start}|${p.end}`;
     const filed = p.filed ?? "";
+    const isAnnualForm = Boolean(p.form?.startsWith("10-K"));
     const prev = byKey.get(key);
     if (!prev) {
       byKey.set(key, {
@@ -399,8 +401,21 @@ function dedupeDurationPoints(points: SecFactPoint[]): DedupedDurPoint[] {
         filed,
         firstFiled: filed,
         days,
+        fromAnnualForm: isAnnualForm,
         vintages: [{ val: p.val, filed }],
       });
+      continue;
+    }
+    // 全年跨度（≥330 天）以 10-K 为准：禁止后续 10-Q 日期笔误覆盖经审计 10-K 全年数（如 FIX 2025Q4）
+    if (days >= 330 && prev.fromAnnualForm && !isAnnualForm) {
+      continue;
+    }
+    if (days >= 330 && !prev.fromAnnualForm && isAnnualForm) {
+      prev.val = p.val;
+      prev.filed = filed;
+      prev.firstFiled = filed;
+      prev.fromAnnualForm = true;
+      prev.vintages = [{ val: p.val, filed }];
       continue;
     }
     const existingVintage = prev.vintages.find((v) => v.filed === filed);
@@ -530,8 +545,8 @@ export function quarterlyFlowSeries(points: SecFactPoint[]): FlowQuarter[] {
   return [...byEnd.values()].sort((a, b) => a.end.localeCompare(b.end));
 }
 
-/** 值 = 同 end 最新 filed（容纳重述）；firstFiled = 同 end 最早 filed（PIT 首披露日） */
-type InstantPoint = { val: number; firstFiled: string };
+/** 值 = 同 end 最新 filed（容纳重述）；firstFiled = 同 end 最早 filed（PIT 首披露日）；vintages 供资产负债表同口径对齐 */
+type InstantPoint = { val: number; firstFiled: string; filed?: string; vintages?: DurVintage[] };
 
 /** instant 概念 → 季末时点值 */
 function instantSeries(points: SecFactPoint[]): Map<string, InstantPoint> {
@@ -550,19 +565,147 @@ function instantSeries(points: SecFactPoint[]): Map<string, InstantPoint> {
     const filed = p.filed ?? "";
     const prevFiled = filedByEnd.get(p.end);
     const prev = out.get(p.end);
-    if (prevFiled == null || filed > prevFiled) {
+    if (!prev) {
       filedByEnd.set(p.end, filed);
       out.set(p.end, {
         val: p.val,
-        firstFiled: prev && prev.firstFiled && (!filed || prev.firstFiled < filed)
-          ? prev.firstFiled
-          : filed,
+        firstFiled: filed,
+        filed,
+        vintages: [{ val: p.val, filed }],
       });
-    } else if (prev && filed && (!prev.firstFiled || filed < prev.firstFiled)) {
+      continue;
+    }
+    const vintages = prev.vintages ?? [];
+    const existingV = vintages.find((v) => v.filed === filed);
+    if (existingV) existingV.val = p.val;
+    else vintages.push({ val: p.val, filed });
+    prev.vintages = vintages;
+    if (prevFiled == null || filed > prevFiled) {
+      filedByEnd.set(p.end, filed);
+      prev.val = p.val;
+      prev.filed = filed;
+    }
+    if (filed && (!prev.firstFiled || filed < prev.firstFiled)) {
       prev.firstFiled = filed;
     }
   }
   return out;
+}
+
+function bsRelativeGap(
+  assets: number | null,
+  liab: number | null,
+  equity: number | null,
+  liabAndEq: number | null,
+  totalEquity: number | null,
+  nci: number | null,
+  tempEq: number | null,
+): number {
+  if (assets == null || assets <= 0) return 0;
+  let gap = 0;
+  if (liabAndEq != null) {
+    gap = Math.max(gap, Math.abs(liabAndEq - assets) / assets);
+  }
+  if (liab != null && equity != null) {
+    const n = nci ?? 0;
+    const t = tempEq ?? 0;
+    const cands = [liab + equity, liab + equity + n, liab + equity + t, liab + equity + n + t];
+    if (totalEquity != null) cands.push(liab + totalEquity, liab + totalEquity + t);
+    let best = Infinity;
+    for (const c of cands) {
+      const d = Math.abs(c - assets) / assets;
+      if (d < best) best = d;
+    }
+    gap = Math.max(gap, best);
+  }
+  return gap;
+}
+
+/**
+ * 资产负债表跨期重述对齐：
+ * 中期季末（如 Q1）在次年 10-Q 中通常不会重报整张资产负债表，但权益变动表或附注可能以新口径单独重报
+ * StockholdersEquity 或 Assets（如 AFL LDTI 重述、DRI/DUK 附注），导致各科目取独立最新 filed 后资产≠负债+权益。
+ * 当核心科目 filed 跨度 >90 天且当前不平（>1%）时，回退到最新公共申报窗口（±35 天）并验证能使资产负债表平衡。
+ */
+function alignBalanceSheetVintage(pts: {
+  assetsPt: InstantPoint | null;
+  liabPt: InstantPoint | null;
+  equityPt: InstantPoint | null;
+  liabAndEqPt: InstantPoint | null;
+  totalEquityPt: InstantPoint | null;
+  nciPt: InstantPoint | null;
+  tempEqPt: InstantPoint | null;
+}): {
+  totalAssets: number | null;
+  totalLiabilities: number | null;
+  equity: number | null;
+  liabilitiesAndEquity?: number;
+  totalEquity?: number;
+  noncontrollingInterest?: number;
+  temporaryEquity?: number;
+} | null {
+  const { assetsPt, liabPt, equityPt, liabAndEqPt, totalEquityPt, nciPt, tempEqPt } = pts;
+  const curA = assetsPt?.val ?? null;
+  const curL = liabPt?.val ?? null;
+  const curE = equityPt?.val ?? null;
+  const curLE = liabAndEqPt?.val ?? null;
+  const curTE = totalEquityPt?.val ?? null;
+  const curN = nciPt?.val ?? null;
+  const curTemp = tempEqPt?.val ?? null;
+
+  const currentGap = bsRelativeGap(curA, curL, curE, curLE, curTE, curN, curTemp);
+  if (currentGap <= 0.01) return null;
+
+  const coreDates = [assetsPt?.filed, liabPt?.filed, equityPt?.filed, liabAndEqPt?.filed, totalEquityPt?.filed]
+    .filter((d): d is string => Boolean(d))
+    .sort();
+  if (coreDates.length < 2) return null;
+  if (Math.round((dateMs(coreDates.at(-1)!) - dateMs(coreDates[0]!)) / DAY_MS) <= 90) return null;
+
+  const anchorSet = new Set<string>();
+  for (const pt of [assetsPt, liabPt, liabAndEqPt]) {
+    for (const v of pt?.vintages ?? []) if (v.filed) anchorSet.add(v.filed);
+  }
+  const anchors = [...anchorSet].sort((a, b) => b.localeCompare(a));
+
+  const valNear = (pt: InstantPoint | null, anchorMs: number): number | null => {
+    if (!pt?.vintages?.length) return null;
+    let best: DurVintage | null = null;
+    for (const v of pt.vintages) {
+      if (!v.filed) continue;
+      if (Math.abs(dateMs(v.filed) - anchorMs) <= 35 * DAY_MS && (!best || v.filed > best.filed)) {
+        best = v;
+      }
+    }
+    return best ? best.val : null;
+  };
+
+  for (const anchor of anchors) {
+    const anchorMs = dateMs(anchor);
+    const a = valNear(assetsPt, anchorMs);
+    const l = valNear(liabPt, anchorMs);
+    const e = valNear(equityPt, anchorMs);
+    const le = valNear(liabAndEqPt, anchorMs);
+    const te = valNear(totalEquityPt, anchorMs);
+    const n = valNear(nciPt, anchorMs);
+    const temp = valNear(tempEqPt, anchorMs);
+    if (a == null || a <= 0) continue;
+    if (l == null && le == null) continue;
+    if (e == null && te == null) continue;
+    const candGap = bsRelativeGap(a, l, e, le, te, n, temp);
+    if (candGap <= 0.01 && candGap < currentGap * 0.5) {
+      return {
+        totalAssets: a,
+        totalLiabilities: l,
+        equity: e ?? curE,
+        ...(le != null ? { liabilitiesAndEquity: le } : {}),
+        ...(te != null ? { totalEquity: te } : {}),
+        ...(n != null ? { noncontrollingInterest: n } : {}),
+        ...(temp != null ? { temporaryEquity: temp } : {}),
+      };
+    }
+  }
+  return null;
 }
 
 /**
@@ -1157,6 +1300,10 @@ export function extractQuarterlyFundamentals(
   const assetsAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.totalAssets, ["USD"]);
   const liabAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.totalLiabilities, ["USD"]);
   const equityAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.equity, ["USD"]);
+  const liabAndEqAt = pickInstantSeries(gaap, STATEMENT_LINE_TAGS.liabilitiesAndEquity ?? [], ["USD"]);
+  const totalEquityAt = pickInstantSeries(gaap, STATEMENT_LINE_TAGS.totalEquity ?? [], ["USD"]);
+  const nciAt = pickInstantSeries(gaap, STATEMENT_LINE_TAGS.noncontrollingInterest ?? [], ["USD"]);
+  const tempEqAt = pickInstantSeries(gaap, STATEMENT_LINE_TAGS.temporaryEquity ?? [], ["USD"]);
   const ltDebtAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.longTermDebt, ["USD"]);
   const cashAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.cash, ["USD"]);
   const sharesAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.sharesOutstanding, ["shares"]);
@@ -1250,16 +1397,23 @@ export function extractQuarterlyFundamentals(
     // 剔除发行人 XBRL 量级笔误的加权平均股数（如 MCD 以百万股申报为 713.5、DLR 以千股申报为 285,025），
     // 避免既把差 1000x/1e6x 的脏股数落入 lines，又反过来污染下方 checkSharesAgainstReferences。
     const incomeForShares = lines.netIncomeCommon ?? niHit?.val ?? null;
-    const epsImpliedShares =
-      !isDerivedEps &&
+    const rawImpliedShares =
       incomeForShares != null &&
       Math.abs(incomeForShares) >= 1e6 &&
       epsHit?.val != null &&
       Math.abs(epsHit.val) >= 0.05
         ? Math.abs(incomeForShares / epsHit.val)
         : null;
+    const epsImpliedShares = !isDerivedEps ? rawImpliedShares : null;
     const sanitizeWeightedShare = (val: number | undefined): boolean => {
       if (val == null || val <= 0) return false;
+      // 极端量级笔误（如 MCD 百万股写成 713.5，即使 Q4 EPS 为推导值也能明确识破）
+      if (sharesPt?.val && sharesPt.val >= 1e6 && val < 1e4 && val / sharesPt.val < 0.001) {
+        return false;
+      }
+      if (rawImpliedShares != null && rawImpliedShares >= 1e6 && val / rawImpliedShares < 0.005) {
+        if (!sharesPt?.val || val / sharesPt.val < 0.005) return false;
+      }
       if (epsImpliedShares != null && epsImpliedShares > 0) {
         const rEps = val / epsImpliedShares;
         if (rEps > 10 || rEps < 0.1) {
@@ -1293,9 +1447,33 @@ export function extractQuarterlyFundamentals(
     }
     sharesSources.push(sharesSource);
 
-    const totalAssets = assetsPt?.val ?? null;
-    const equity = equityPt?.val ?? null;
-    let totalLiabilities = liabPt?.val ?? null;
+    const alignedBs = alignBalanceSheetVintage({
+      assetsPt,
+      liabPt,
+      equityPt,
+      liabAndEqPt: liabAndEqAt.get(q.end) ?? null,
+      totalEquityPt: totalEquityAt.get(q.end) ?? null,
+      nciPt: nciAt.get(q.end) ?? null,
+      tempEqPt: tempEqAt.get(q.end) ?? null,
+    });
+    if (alignedBs) {
+      if (alignedBs.liabilitiesAndEquity != null && lines.liabilitiesAndEquity != null) {
+        lines.liabilitiesAndEquity = Math.round(alignedBs.liabilitiesAndEquity);
+      }
+      if (alignedBs.totalEquity != null && lines.totalEquity != null) {
+        lines.totalEquity = Math.round(alignedBs.totalEquity);
+      }
+      if (alignedBs.noncontrollingInterest != null && lines.noncontrollingInterest != null) {
+        lines.noncontrollingInterest = Math.round(alignedBs.noncontrollingInterest);
+      }
+      if (alignedBs.temporaryEquity != null && lines.temporaryEquity != null) {
+        lines.temporaryEquity = Math.round(alignedBs.temporaryEquity);
+      }
+    }
+
+    const totalAssets = alignedBs ? alignedBs.totalAssets : (assetsPt?.val ?? null);
+    const equity = alignedBs ? alignedBs.equity : (equityPt?.val ?? null);
+    let totalLiabilities = alignedBs ? alignedBs.totalLiabilities : (liabPt?.val ?? null);
     if (totalLiabilities == null && totalAssets != null && equity != null) {
       const equityBasis = lines.totalEquity ?? equity;
       const derivedLiab = totalAssets - equityBasis - (lines.temporaryEquity ?? 0);
@@ -1465,6 +1643,9 @@ export function extractQuarterlyFundamentals(
         : null;
     const saneWeighted = (val: number | undefined): number | undefined => {
       if (val == null || val <= 0) return undefined;
+      if (r.sharesOutstanding != null && r.sharesOutstanding >= 1e6 && val < 1e4 && val / r.sharesOutstanding < 0.001) {
+        return undefined;
+      }
       if (implied != null && (val / implied > 10 || val / implied < 0.1)) {
         if (r.sharesOutstanding != null && (val / r.sharesOutstanding > 10 || val / r.sharesOutstanding < 0.1)) {
           return undefined;

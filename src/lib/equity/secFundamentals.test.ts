@@ -231,4 +231,133 @@ describe("secFundamentals", () => {
     assert.equal(beQ2.eps, null);
     assert.equal(beQ2.totalLiabilities, null);
   });
+
+  it("prevents a 10-Q date typo from overwriting an audited 10-K full-year figure (FIX 2025Q4)", () => {
+    const p = (start: string, end: string, val: number, form: string, filed: string) => ({ start, end, val, form, filed });
+    const facts = {
+      facts: {
+        "us-gaap": {
+          Revenues: {
+            units: {
+              USD: [
+                p("2025-01-01", "2025-03-31", 1_831_286_000, "10-Q", "2025-04-24"),
+                p("2025-04-01", "2025-06-30", 2_173_319_000, "10-Q", "2025-07-24"),
+                p("2025-07-01", "2025-09-30", 2_450_969_000, "10-Q", "2025-10-23"),
+                p("2025-01-01", "2025-09-30", 6_455_574_000, "10-Q", "2025-10-23"),
+                p("2025-01-01", "2025-12-31", 9_101_641_000, "10-K", "2026-02-19"),
+                // 次季 10-Q 把 Q1 营收 1.83B 误标为 2025-01-01~2025-12-31
+                p("2025-01-01", "2025-12-31", 1_831_286_000, "10-Q", "2026-04-23"),
+              ],
+            },
+          },
+        },
+      },
+    };
+    const rows = extractQuarterlyFundamentals(facts, { maxQuarters: 12 });
+    const q4 = rows.find((r) => r.period === "2025Q4");
+    assert.equal(q4?.revenue, 9_101_641_000 - 6_455_574_000);
+  });
+
+  it("aligns cross-vintage restated balance sheets (AFL/DRI), maps HSIC temporaryEquity, and sanitizes MCD Q4 annual shares", () => {
+    const inst = (end: string, val: number, form: string, filed: string) => ({ end, val, form, filed });
+    const dur = (start: string, end: string, val: number, form: string, filed: string) => ({ start, end, val, form, filed });
+    const facts = {
+      facts: {
+        "us-gaap": {
+          Revenues: {
+            units: {
+              USD: [
+                dur("2024-01-01", "2024-03-31", 1_000_000_000, "10-Q", "2024-05-01"),
+                dur("2024-04-01", "2024-06-30", 1_000_000_000, "10-Q", "2024-08-01"),
+                dur("2024-07-01", "2024-09-30", 1_000_000_000, "10-Q", "2024-11-01"),
+                dur("2024-01-01", "2024-09-30", 3_000_000_000, "10-Q", "2024-11-01"),
+                dur("2024-01-01", "2024-12-31", 4_000_000_000, "10-K", "2025-02-20"),
+              ],
+            },
+          },
+          NetIncomeLoss: {
+            units: {
+              USD: [
+                dur("2024-01-01", "2024-09-30", 5_400_000_000, "10-Q", "2024-11-01"),
+                dur("2024-01-01", "2024-12-31", 7_200_000_000, "10-K", "2025-02-20"),
+              ],
+            },
+          },
+          EarningsPerShareDiluted: {
+            units: {
+              "USD/shares": [
+                dur("2024-01-01", "2024-09-30", 7.56, "10-Q", "2024-11-01"),
+                dur("2024-01-01", "2024-12-31", 10.08, "10-K", "2025-02-20"),
+              ],
+            },
+          },
+          CommonStockSharesOutstanding: {
+            units: {
+              shares: [inst("2024-12-31", 713_000_000, "10-K", "2025-02-20")],
+            },
+          },
+          // MCD Q4 场景：10-K 年度加权股数误标为百万股 713.5，且 Q4 EPS 为推导值
+          WeightedAverageNumberOfDilutedSharesOutstanding: {
+            units: {
+              shares: [dur("2024-01-01", "2024-12-31", 713.5, "10-K", "2025-02-20")],
+            },
+          },
+          // AFL/DRI 跨期重述场景（2024Q1）：2025-11 次年 10-Q 单独重述了 Equity，但 Assets/Liabilities 留在 2024-05
+          Assets: {
+            units: {
+              USD: [
+                inst("2024-03-31", 100_000_000_000, "10-Q", "2024-05-01"),
+                inst("2024-12-31", 10_218_000_000, "10-K", "2025-02-20"),
+              ],
+            },
+          },
+          Liabilities: {
+            units: {
+              USD: [
+                inst("2024-03-31", 75_000_000_000, "10-Q", "2024-05-01"),
+                inst("2024-12-31", 5_381_000_000, "10-K", "2025-02-20"),
+              ],
+            },
+          },
+          LiabilitiesAndStockholdersEquity: {
+            units: {
+              USD: [
+                inst("2024-03-31", 100_000_000_000, "10-Q", "2024-05-01"),
+                inst("2024-12-31", 10_218_000_000, "10-K", "2025-02-20"),
+              ],
+            },
+          },
+          StockholdersEquity: {
+            units: {
+              USD: [
+                inst("2024-03-31", 25_000_000_000, "10-Q", "2024-05-01"),
+                inst("2024-03-31", 15_000_000_000, "10-Q", "2025-11-01"), // 仅权益变动表重述，导致不平
+                inst("2024-12-31", 3_393_000_000, "10-K", "2025-02-20"),
+              ],
+            },
+          },
+          StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest: {
+            units: {
+              USD: [inst("2024-12-31", 4_031_000_000, "10-K", "2025-02-20")],
+            },
+          },
+          TemporaryEquityCarryingAmountIncludingPortionAttributableToNoncontrollingInterests: {
+            units: {
+              USD: [inst("2024-12-31", 806_000_000, "10-K", "2025-02-20")],
+            },
+          },
+        },
+      },
+    };
+    const rows = extractQuarterlyFundamentals(facts, { maxQuarters: 12, splits: [] });
+    const q1 = rows.find((r) => r.period === "2024Q1")!;
+    assert.equal(q1.totalAssets, 100_000_000_000);
+    assert.equal(q1.totalLiabilities, 75_000_000_000);
+    assert.equal(q1.equity, 25_000_000_000);
+
+    const q4 = rows.find((r) => r.period === "2024Q4")!;
+    assert.equal(q4.sharesOutstanding, 713_000_000);
+    assert.equal(q4.sharesAnomaly, null);
+    assert.equal(q4.lines?.temporaryEquity, 806_000_000);
+  });
 });
