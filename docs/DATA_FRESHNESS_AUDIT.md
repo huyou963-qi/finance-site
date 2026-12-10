@@ -12,7 +12,7 @@
 
 `npm run data:audit-freshness -- --live-fred --live-china --strict --json=.data/audits/macro-latest.json`
 
-GitHub Actions `Audit macro data freshness` 每天北京时间 10:15 独立 SSH 到香港运行：先审计、再限量自动回补有 FRED 源端证据的落后序列、最后重新审计。`--strict` 遇到剩余关键失败或 worker/日历无近期完成记录会使工作流失败。完整逐条结果保存在香港 cron 检出的 `.data/audits/`；Actions 日志输出分类计数、最严重的数据源/发布包和前 30 条示例。可用 `workflow_dispatch` 手工运行。
+GitHub Actions `Audit macro data freshness` 每天北京时间 10:15 独立 SSH 到香港运行。初审和复核均核对 FRED、商务部货物贸易和海关主要商品量值的源端末期。两轮之间只限量自动回补有 FRED 源端证据的落后序列。`--strict` 遇到剩余关键失败或 worker/日历无近期完成记录会使工作流失败。完整逐条结果保存在香港 cron 检出的 `.data/audits/`；Actions 日志输出分类计数、最严重的数据源/发布包和前 30 条示例。可用 `workflow_dispatch` 手工运行。
 
 对已用实时 FRED 数据证明本地落后的序列，可运行 `npm run data:repair-fred-freshness -- --report=.data/audits/macro-latest.json --apply`。默认只预览、每次最多 50 条；仅处理近 366 天的源端最新期，使用统一 writer，且保留同包其他成员的排期。修复后重跑审计验证，不把“已发起抓取”当作修复成功。
 

@@ -1,7 +1,9 @@
 name: Deploy to production
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -10,13 +12,26 @@ on:
         type: boolean
         default: false
 
-# 串行部署：同组只跑一个；不取消进行中的 job，避免多个 SCP/rsync 抢写同一 tarball。
-concurrency:
-  group: deploy-production
-  cancel-in-progress: false
-
 jobs:
+  manual-ci:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/ci.yml
+
   build-and-deploy:
+    needs: manual-ci
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.head_branch == 'main' &&
+         github.event.workflow_run.head_repository.full_name == github.repository &&
+         github.event.workflow_run.head_sha != '' && github.event.workflow_run.conclusion == 'success') ||
+        (github.event_name == 'workflow_dispatch' && needs.manual-ci.result == 'success')
+      )
+    # CI 可能乱序完成，排队的部署不能互相取消，也不能中断正在切流的部署。
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     # Deployments publish code and bounded database definitions only. Data
     # acquisition and maintenance run outside the deploy SSH session.
@@ -33,6 +48,20 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Verify automatic deployment still targets main
+        if: github.event_name == 'workflow_run'
+        env:
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          main_ref=$(git ls-remote --exit-code origin refs/heads/main)
+          if [ "${main_ref%%[[:space:]]*}" != "$TESTED_SHA" ]; then
+            echo "::error::main 已推进，停止发布较早完成 CI 的提交 $TESTED_SHA"
+            exit 1
+          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
