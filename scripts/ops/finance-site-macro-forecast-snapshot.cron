@@ -1,0 +1,8 @@
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+CRON_TZ=UTC
+FINANCE_SITE_PATH=/opt/finance-site
+
+# 美东晚间检查发布日历，失败时下一小时重试；只在发布前一日计算和写入预测。
+10 0-4 * * * root cd "$FINANCE_SITE_PATH" && mkdir -p logs && flock -n /tmp/finance-us-cpi-snapshot.lock timeout 10m npm run --silent db:cpi-forecast-snapshot >> logs/us-cpi-snapshot.log 2>&1
+16 0-4 * * * root cd "$FINANCE_SITE_PATH" && mkdir -p logs && flock -n /tmp/finance-us-gdp-snapshot.lock timeout 10m npm run --silent db:forecast-snapshot -- --model=us-gdp >> logs/us-gdp-snapshot.log 2>&1

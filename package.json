@@ -11,6 +11,8 @@
     "lint": "eslint --max-warnings=0",
     "postinstall": "prisma generate",
     "db:generate": "dotenv -e .env.local -- prisma generate",
+    "db:cpi-forecast-snapshot": "dotenv -e .env.local -- tsx scripts/forecast/macro-snapshot.ts --model=us-cpi",
+    "db:forecast-snapshot": "dotenv -e .env.local -- tsx scripts/forecast/macro-snapshot.ts",
     "db:migrate": "dotenv -e .env.local -- prisma migrate deploy",
     "db:ensure-owner": "dotenv -e .env.local -- node scripts/db-ensure-app-owner.mjs",
     "db:migrate:dev": "dotenv -e .env.local -- prisma migrate dev",

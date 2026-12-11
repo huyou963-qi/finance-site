@@ -58,4 +58,8 @@ GDPNow（FRED `GDPNOW`）是第三方模型输出，季内逐次改写，**不�
 
 版本账本：`data:seed-forecast-vintages`（目录名 `labor-vintages`，排在 `labor` 之后），`FORECAST_FRED_VINTAGE_CODES` 含 `GDPC1`、`GDP`、`PAYEMS`、`INDPRO`、`PCEC96`、`RSAFS`、`HOUST`、`NEWORDER`、`BOPGSTB`、`BUSINV` 以及既有 ADP。自 1991-01-01 回填，幂等，随 `data:apply` 执行；之后每次入库由统一 writer 追加版本。自检 `data:verify-forecast-vintages -- --db`（GDP 从 1992 年每季、月度桥接从 1993 年每月）。
 
-ISM 两个头条复用已有 `ism_us_ism_headline` / `ism_svc_us_svc_headline`，不新增抓取。模型输出不入库，进程内缓存 30 分钟。
+ISM 两个头条复用已有 `ism_us_ism_headline` / `ism_svc_us_svc_headline`，不新增抓取。页面计算进程内缓存 30 分钟。
+
+在 GDP 首次估计发布前一个美东自然日存档本模型当时生成的预测、区间、各方程预测与权重和数据时效。发布日历没有估计轮次标签时，只在通常的首发月份（1、4、7、10 月）识别 GDP 事件，且要求预测期是上季。按季度查询用
+`npm run --silent db:forecast-snapshot -- --model=us-gdp --quarter=2026Q4`。
+复盘首发值时追加 `--before` 并传入 BEA 实际首发时间（ISO UTC），查询最接近发布的存档。存档规则见 [预测存档](US_CPI_NOWCAST.md#预测存档)。

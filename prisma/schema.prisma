@@ -996,6 +996,20 @@ model TreasurySourceSnapshot {
   @@schema("mds")
 }
 
+/// 实时生成的宏观预测存档。按模型、目标期与美东发布前一日保留首次成功记录。
+model MacroForecastSnapshot {
+  modelKey     String   @map("model_key") @db.VarChar(16)
+  targetPeriod DateTime @map("target_period") @db.Date
+  captureDay   DateTime @map("capture_day") @db.Date
+  generatedAt  DateTime @map("generated_at")
+  modelHash    String   @map("model_hash") @db.VarChar(64)
+  forecast     Json
+
+  @@id([modelKey, targetPeriod, captureDay])
+  @@map("macro_forecast_snapshot")
+  @@schema("mds")
+}
+
 /// 宏观观测的可见版本账本。MacroObservation 仍是“最新值”快表；本表只追加、不覆盖，
 /// availableAt 表示该版本最早被系统/官方 vintage 证明可见的时点。ALFRED 行带
 /// realtimeStart/realtimeEnd；非 FRED 源从数据 worker 首次捕获变更起保留版本。

@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { easternArchiveDay } from "../forecastArchiveWindow";
 import { errorStats, firstRelease, type RevisionLedger } from "./model";
 import { NFP_ACTUAL_URL, NFP_CALENDAR_URL, parseNfpActual, parseNfpReleaseCalendar } from "./releaseCalendar";
 
@@ -65,7 +66,8 @@ export async function loadNfpConsensus(month: string, releaseAt: Date, cutoff: D
 
 export async function saveNfpSnapshot(month: string, releaseAt: Date, capturedAt: Date, forecast: ForecastEvidence) {
   const inputAt = Date.parse(forecast.asOf);
-  if (!Number.isFinite(inputAt) || inputAt > +capturedAt || +capturedAt >= +releaseAt
+  const archiveDay = easternArchiveDay(releaseAt, capturedAt);
+  if (!archiveDay || !Number.isFinite(inputAt) || inputAt > +capturedAt
       || ![forecast.nowcast, forecast.low, forecast.high].every(Number.isFinite)) return;
   // Explicit UTC text keeps timestamp-without-time-zone columns independent of the PostgreSQL session zone.
   const captureTimestamp = capturedAt.toISOString();
@@ -74,7 +76,10 @@ export async function saveNfpSnapshot(month: string, releaseAt: Date, capturedAt
     SET "captured_at" = ${captureTimestamp}::timestamp, "forecast" = ${JSON.stringify(forecast)}::jsonb
     WHERE "target_month" = ${month}::date AND "release_at" = ${releaseAt.toISOString()}::timestamp
       AND ${captureTimestamp}::timestamp < "release_at"
-      AND ("forecast" IS NULL OR ("forecast"->>'asOf') < ${forecast.asOf})`;
+      AND ("forecast" IS NULL OR (
+        ("forecast"->>'asOf') < ${forecast.asOf}
+        AND ("captured_at" AT TIME ZONE 'UTC' AT TIME ZONE 'America/New_York')::date IS DISTINCT FROM ${archiveDay}::date
+      ))`;
 }
 
 export async function syncNfpActual(now: Date) {

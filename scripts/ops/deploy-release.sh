@@ -297,6 +297,7 @@ install -m 0644 scripts/ops/finance-site-sector-regime.cron /etc/cron.d/finance-
 install -m 0644 scripts/ops/finance-site-sector-history.cron /etc/cron.d/finance-site-sector-history
 install -m 0644 scripts/ops/finance-site-quant-monthly.cron /etc/cron.d/finance-site-quant-monthly
 install -m 0644 scripts/ops/finance-site-equity-prices.cron /etc/cron.d/finance-site-equity-prices
+install -m 0644 scripts/ops/finance-site-macro-forecast-snapshot.cron /etc/cron.d/finance-site-macro-forecast-snapshot
 install -m 0644 scripts/ops/finance-site-ownership.cron /etc/cron.d/finance-site-ownership
 install -m 0644 scripts/ops/finance-site-dera-insider.cron /etc/cron.d/finance-site-dera-insider
 install -m 0644 scripts/ops/finance-site-gold-futures.cron /etc/cron.d/finance-site-gold-futures

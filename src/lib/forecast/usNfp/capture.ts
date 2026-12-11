@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { easternArchiveDay } from "../forecastArchiveWindow";
 import { nfpVintageAvailability } from "./inputs";
 import { addMonths } from "./model";
 import { getNfpRelease, saveNfpSnapshot, syncNfpActual, syncNfpReleaseCalendar } from "./releases";
@@ -16,6 +17,8 @@ export async function captureScheduledNfpForecast() {
   } catch (error) {
     console.warn("[nfp] official actual sync failed", error);
   }
+  // Wait until the evening ET to include the day's updates, especially weekly claims.
+  if (now.getUTCHours() > 4) return;
   const latest = await prisma.macroObservationVintage.findFirst({
     where: { instrument: { code: "sched_fred_PAYEMS" }, ...nfpVintageAvailability(now) },
     orderBy: { obsDate: "desc" }, select: { obsDate: true },
@@ -23,9 +26,8 @@ export async function captureScheduledNfpForecast() {
   if (!latest) return;
   const month = addMonths(latest.obsDate.toISOString().slice(0, 10), 1);
   const schedule = await getNfpRelease(month);
-  if (!schedule || schedule.releaseAt <= now) return;
-  const interval = +schedule.releaseAt - +now < 30 * 60_000 ? 0 : 30 * 60_000;
-  if (schedule.capturedAt && +now - +schedule.capturedAt < interval) return;
+  if (!schedule || !easternArchiveDay(schedule.releaseAt, now)) return;
+  if (schedule.capturedAt && easternArchiveDay(schedule.releaseAt, schedule.capturedAt)) return;
   const result = await computeUsNfpNowcast(now, { dbOnly: true });
   const capturedAt = new Date();
   if (result.targetMonth !== month || result.release.status !== "forecast"

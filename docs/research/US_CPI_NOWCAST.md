@@ -48,6 +48,14 @@ CPI 拆为 18 个叶子分项，各用最直接的高频代理做滚动 OLS（�
 - **每年 1 月**：BLS 发布上年 12 月相对权重后，在 `relativeImportance.ts` 追加一年（未追加时沿用最近一年）。
 - 输入序列的调度见 AGENTS.md「CPI 分项高频代理」与 [US_MANHEIM_MUVVI.md](../US_MANHEIM_MUVVI.md)（Manheim 由 Cox 官方正式月报 XLSX 自动更新）。
 
+## 预测存档
+
+部署后，cron 在美东晚间检查已同步的发布日历。只有在发布前一个美东自然日且模型目标期与日历匹配时，才用站内已入库数据生成存档。每个模型、目标期和美东日期保留首份成功记录，写入前再核对日历。日历缺失或同步失败时跳过；如日期改到以后，按新日期检查，保留旧日期已生成的记录。记录含实际生成和计划发布时间、模型源码哈希、18 个分项、权重、环比和贡献、总体与核心、输入新鲜度和回退信息。站内预测页面继续按访问重算，启用前的重算值不回填。
+
+手动检查当日是否到存档时间用 `npm run db:cpi-forecast-snapshot`，同样受日历约束。复盘用 `npm run --silent db:cpi-forecast-snapshot -- --month=2026-12 --before=<BLS发布时间的UTC时间>`，将占位符替换为带 `Z` 的 ISO 时间。结果按存档日升序排列，最后一条是这个实际发布时间之前的最近一次存档。失败日志在 `logs/us-cpi-snapshot.log`。
+
+CPI 和 GDP 复用同一张存档表，各自按发布日历运行。非农沿用 BLS 官方日历和首发对账表。见 [非农](US_NFP_NOWCAST.md) 和 [GDP](US_GDP_NOWCAST.md)。
+
 ## 租金与 OER 更新机制（2026-10-15）
 
 三层必须分开，不能拿市场租金覆盖 CPI 实际值：
@@ -57,7 +65,7 @@ CPI 拆为 18 个叶子分项，各用最直接的高频代理做滚动 OLS（�
 | 已公布实际值 RENT | BLS 经 FRED `CUSR0000SEHA`，`us.bls.cpi` 发布包 | 季调指数，1982–1984=100 |
 | 已公布实际值 OER | BLS 经 FRED `CUSR0000SEHC`，同一发布包 | 季调指数，1982年12月=100 |
 | 市场租金代理 | Zillow 官方 `Metro_zori_uc_sfrcondomfr_sm_sa_month.csv`，`zillow_us_zori_sa`，12小时探测 | 全美、平滑季调、美元/月；每次整表读回历史修订 |
-| 预测 | 数据入库后，页面/API首次缓存过期请求触发重算，服务端缓存30分钟、浏览器私有缓存5分钟 | 模型输出不入库，不是另一条真实租金/OER订阅 |
+| 预测 | 数据入库后，页面/API首次缓存过期请求触发重算，服务端缓存30分钟、浏览器私有缓存5分钟 | 每日运维任务保存预测；实际租金/OER仍按BLS观测更新 |
 
 官方依据：[BLS 租金/OER方法](https://www.bls.gov/cpi/factsheets/owners-equivalent-rent-and-rent.htm)、[Zillow 发布日历](https://www.zillow.com/research/calendar/)。
 Zillow 月初市场报告与16日完整月表是不同发布批次；报告数值的季调、历史修订未确认前，不拼接进 `_sa` 序列。

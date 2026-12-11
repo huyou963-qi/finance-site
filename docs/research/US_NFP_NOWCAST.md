@@ -68,6 +68,6 @@
 ## 发布快照与回放
 
 - 更新数据库结构后，运行 `npm run data:seed-forecast-vintages`，回填 PAYEMS、初请、续请及私营、政府和制造业分项的 ALFRED 版本。初始化同时写入 2026-12-04 核对的 BLS 日历与 11 月首发，便于切流时立即显示。随后生产 worker 同步更新后的官方日历。
-- Worker 同步 BLS 发布日历，发布前保存最新一笔预测和统计区间，同时保存计算时点、模型版本、输入值和版本账本 ID、系数和训练样本数。最后半小时每轮尝试更新，发布时点一到便停止写入。只在源表的发布时间和参考月匹配时采纳 BLS 首发，之前显示等待状态。保存的官方日历 HTML 可通过 `npm run data:import-nfp-calendar -- path/to/official-bls.html` 导入。
+- Worker 同步 BLS 发布日历，在发布前一个美东自然日的晚间保存首份成功生成的预测和统计区间，同时保存计算时点、模型版本、输入值和版本账本 ID、系数和训练样本数。同日晚间重试不覆盖首份成功记录。只在源表的发布时间和参考月匹配时采纳 BLS 首发，之前显示等待状态。保存的官方日历 HTML 可通过 `npm run data:import-nfp-calendar -- path/to/official-bls.html` 导入。
 - 首发对账用冻结的预测和六个月均值。市场一致预期来自有使用授权、带发布时间的导出，可用 `npm run data:import-nfp-consensus -- path/to/consensus.json` 导入。每行包含 `month`（YYYY-MM-01）、`asOf`（带时区）、`value`（千人）、`source` 和 `url`。只在确实取得发布前观测时显示共识及低于共识的估计概率。三个 MAE 用都存在的同一批冻结观测计算。历史回放在首发前一日截断，使用同一截止时点已可得的一致预期；缺少官方日历的历史导入也以可验证的首发版本日期为上限。
 - `npm run data:evaluate-nfp` 逐月比较上线基准、六个月均值及六个月与十二个月趋势之差的候选。提供经授权且留有发布时点的 ADP 文件时，运行 `npm run data:evaluate-nfp -- path/to/adp.json` 也评估行业候选。每行包含 `month`、`asOf`、`manufacturing`（季调月变动，千人），可包含 `pulse`（以参考周结束的四周平均周变动，千人）。如果两条信号分别发布，带 Pulse 的观察行按两条信号都已可得时的时间戳记录。行业回归单独拟合制造业、剩余私营岗位，政府用可见六个月平均。行业和 Pulse 各自只在匹配月份与基准比较。样本不足时结果显示样本数 0。候选不进入上线预测。
