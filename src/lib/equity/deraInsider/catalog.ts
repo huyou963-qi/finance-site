@@ -13,7 +13,7 @@
  * 需要用日度 form.idx + 文档抓取补齐，本模块不负责。
  */
 export const DERA_INSIDER_BASE_URL =
-  "https://www.sec.gov/files/structureddata/data/insider-transactions-data-sets";
+  "https://www.sec.gov/files/datastandardsinnovation/data/insider-transactions-data-sets";
 
 /** 实测最早可用季度（2006q1 起，更早返回 404） */
 export const DERA_INSIDER_FIRST_QUARTER = "2006q1";

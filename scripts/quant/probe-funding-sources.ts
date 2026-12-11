@@ -135,7 +135,7 @@ async function main() {
   // 具体季度 zip（HEAD 判可达 + 体量）——尝试几种 URL 命名
   const q = "2024q1";
   const zipCandidates = [
-    `https://www.sec.gov/files/structureddata/data/form-13f-data-sets/${q}_form13f.zip`,
+    `https://www.sec.gov/files/datastandardsinnovation/data/form-13f-data-sets/${q}_form13f.zip`,
     `https://www.sec.gov/files/dera/data/form-13f-data-sets/${q}_form13f.zip`,
     `https://www.sec.gov/Archives/edgar/data/form-13f-data-sets/${q}_form13f.zip`,
   ];
