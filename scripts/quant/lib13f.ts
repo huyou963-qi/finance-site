@@ -77,7 +77,7 @@ function endIsoFromName(name: string): string | null {
   return `${m[3]}-${mm}-${m[1]!.padStart(2, "0")}`;
 }
 
-const BASE = "https://www.sec.gov/files/structureddata/data/form-13f-data-sets";
+const BASE = "https://www.sec.gov/files/datastandardsinnovation/data/form-13f-data-sets";
 
 function isLeap(y: number): boolean {
   return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
