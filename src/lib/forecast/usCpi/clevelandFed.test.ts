@@ -48,3 +48,18 @@ test("empty values are skipped and labels outside the target month never count a
 test("rejects a non-array payload", () => {
   assert.throws(() => parseClevelandNowcast({}), /根节点/);
 });
+
+test("month-end uses the latest valid in-month date, excluding post-month forecasts and blank values", () => {
+  const labels = ["11/27", "11/30", "11/26", "11/31", "12/08", "11/29"];
+  const series = ["0.19", "-0.08", "0.18", "1", "0.99", " "];
+  const november = parseClevelandNowcast([{
+    chart: { subcaption: "2026-11" },
+    categories: [{ category: labels.map((label) => ({ label })) }],
+    dataset: ["CPI Inflation", "Core CPI Inflation"].map((seriesname) => ({
+      seriesname, data: series.map((value) => ({ value })),
+    })),
+  }]).get("2026-11-01");
+  assert.equal(clevelandAsOf(november, 31)?.all, -0.08);
+  assert.equal(clevelandAsOf(november, 29)?.all, 0.19);
+  assert.equal(clevelandAsOf(november, 7), null);
+});

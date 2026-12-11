@@ -18,6 +18,10 @@ import {
 import { accuracy, runBacktest } from "./backtest";
 import { monthRange, monthlyAsOfAverage, observedCutoffDay } from "./inputs";
 
+test("round-hit rounds negative halfway values away from zero", () => {
+  assert.equal(accuracy([-0.05, 0.05], [-0.1, 0.1]).roundHit, 1);
+});
+
 test("rollMean matches pandas shift(lag).rolling(n, min_periods).mean()", () => {
   const a = [1, 2, NaN, 4, 5, 6];
   assert.deepEqual(rollMean(a, 3, 1, 2).map((v) => (Number.isNaN(v) ? null : v)), [null, null, 1.5, 1.5, 3, 4.5]);
@@ -72,6 +76,18 @@ test("observed cutoff follows the latest gasoline print and becomes full month o
   });
   assert.equal(observedCutoffDay("2026-09-01", gas, new Date("2026-10-05T00:00:00Z")).cutoffDay, 31);
   assert.equal(observedCutoffDay("2026-10-01", gas, new Date("2026-10-02T00:00:00Z")).cutoffDay, 0);
+});
+
+test("live cutoff excludes future data and does not switch to full month at the start of its last day", () => {
+  const gas = new Map([["2026-11-23", 4], ["2026-11-29", NaN], ["2026-11-30", 3.5]]);
+  assert.deepEqual(observedCutoffDay("2026-11-01", gas, new Date("2026-11-29T18:00:00Z")), {
+    cutoffDay: 23, observedThrough: "2026-11-23",
+  });
+  assert.deepEqual(observedCutoffDay("2026-11-01", gas, new Date("2026-11-30T18:00:00Z")), {
+    cutoffDay: 30, observedThrough: "2026-11-30",
+  });
+  assert.equal(observedCutoffDay("2026-11-01", gas, new Date("2026-12-01T04:59:00Z")).cutoffDay, 30);
+  assert.equal(observedCutoffDay("2026-11-01", gas, new Date("2026-12-01T05:00:00Z")).cutoffDay, 31);
 });
 
 /** 合成数据：各分项按固定趋势 + 噪声增长，高频代理与目标同步 */

@@ -7,7 +7,7 @@
 import { Fragment, useMemo, useState } from "react";
 import type { HeadlineForecast, UsCpiNowcastPublicPayload } from "@/lib/forecast/usCpi/service";
 
-type AccuracyStats = { mae: number; rmse: number; within01: number; roundHit: number };
+import type { AccuracyStats } from "@/lib/forecast/usCpi/backtest";
 import { BacktestChart, CLEVELAND_LINE, ContributionChart, GROUP_COLOR } from "./UsCpiNowcastCharts";
 import { useTr } from "@/i18n/TextProvider";
 import type { Tr } from "@/i18n/text";
@@ -114,7 +114,7 @@ function AccuracyTable({ data }: { data: UsCpiNowcastPublicPayload["backtest"]["
                   if (!stats) return null;
                   return (
                     <tr key={r.key} className={r.key === "model" ? "bg-fs-accent-soft/60 font-medium text-fs-text" : "text-fs-secondary"}>
-                      <td className="px-2.5 py-2">{tr(r.label)}</td>
+                      <td className="px-2.5 py-2">{r.label} <span className="text-xs text-fs-muted">(N={stats.n})</span></td>
                       {cells(stats)}
                     </tr>
                   );
@@ -191,15 +191,15 @@ export function UsCpiNowcastView({ data }: { data: UsCpiNowcastPublicPayload }) 
         <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-[13px] text-fs-secondary sm:grid-cols-4">
           {(
             [
-              [tr("食品"), data.aggregates.FOOD],
-              [tr("能源"), data.aggregates.ENE],
-              [tr("核心商品"), data.aggregates.CG],
-              [tr("核心服务"), data.aggregates.CS],
+              [tr("食品"), data.aggregates.FOOD, GROUP_COLOR.食品],
+              [tr("能源"), data.aggregates.ENE, GROUP_COLOR.能源],
+              [tr("核心商品"), data.aggregates.CG, GROUP_COLOR.核心商品],
+              [tr("核心服务"), data.aggregates.CS, GROUP_COLOR.核心服务],
             ] as const
-          ).map(([label, v]) => (
+          ).map(([label, v, color]) => (
             <div key={label} className="flex flex-wrap items-baseline gap-x-2">
-              <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: GROUP_COLOR[label] }} />
-              <span className="whitespace-nowrap">{tr(label)}</span>
+              <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: color }} />
+              <span className="whitespace-nowrap">{label}</span>
               <span className="font-mono tabular-nums text-fs-text">{signed(v.forecast)}%</span>
               <span className="font-mono text-xs tabular-nums text-fs-muted">
                 {prevLabel} {signed(v.prevActual)}
@@ -214,7 +214,7 @@ export function UsCpiNowcastView({ data }: { data: UsCpiNowcastPublicPayload }) 
               className="mr-1.5 inline-block h-0 w-4 border-t-2 border-dashed align-middle"
               style={{ borderColor: CLEVELAND_LINE }}
             />{tr("卡片中的克利夫兰联储为其")}{" "}{tr(cf.label)}
-            {cf.yoyLabel && cf.yoyLabel !== cf.label ? tr("（同比 {yoyLabel}）", { yoyLabel: cf.yoyLabel }) : ""} {tr("对")} {target}{" "}{tr("的最新 nowcast")}{cf.allYoy == null ? tr("，同比暂缺") : ""}{tr("；「差」= 本模型 − 克利夫兰联储，单位为百分点。第三方模型输出，仅作对照、不入库。")}{" "}
+            {cf.yoyLabel && cf.yoyLabel !== cf.label ? tr("（同比 {yoyLabel}）", { yoyLabel: cf.yoyLabel }) : ""} {tr("对")} {target}{" "}{tr("的预测，取本次数据截止日或之前的最新值")}{cf.allYoy == null ? tr("，同比暂缺") : ""}{tr("；「差」= 本模型 − 克利夫兰联储，单位为百分点。第三方模型输出，仅作对照、不入库。")}{" "}
             <a href={cf.sourceUrl} target="_blank" rel="noreferrer" className="text-fs-accent-text hover:underline">{tr("来源")}</a>
           </p>
         ) : null}
@@ -249,7 +249,7 @@ export function UsCpiNowcastView({ data }: { data: UsCpiNowcastPublicPayload }) 
                     {c.current ? <span className="ml-2 text-xs text-fs-accent-text">{tr("本次")}</span> : null}
                   </td>
                   <td className="px-2.5 py-2 text-right font-mono tabular-nums">{pct(c.allMae, 3)}</td>
-                  <td className="px-2.5 py-2 text-right font-mono tabular-nums">±{pct(c.allBandWidth / 2, 2)}</td>
+                  <td className="px-2.5 py-2 text-right font-mono tabular-nums">{pct(c.allBandWidth, 2)}</td>
                   <td className="px-2.5 py-2 text-right font-mono tabular-nums">{pct(c.coreMae, 3)}</td>
                   <td className="px-2.5 py-2 text-right font-mono tabular-nums">
                     {c.clevelandAllMae == null ? "—" : pct(c.clevelandAllMae, 3)}
@@ -300,7 +300,7 @@ export function UsCpiNowcastView({ data }: { data: UsCpiNowcastPublicPayload }) 
           </div>
         </div>
         <p className="max-w-3xl text-sm text-fs-secondary">
-          {data.backtest.from.slice(0, 7)} {tr("至")} {data.backtest.to.slice(0, 7)} {tr("逐月滚动：每个月只用当时可得的数据，预测当月再与公布值比较。剔除疫情月后，总体环比平均误差")}{" "}
+          {data.backtest.from.slice(0, 7)} {tr("至")} {data.backtest.to.slice(0, 7)} {tr("逐月滚动回测，固定使用各月全月高频数据和当前版本的历史序列。剔除疫情月后，总体环比平均误差")}{" "}
           <span className="font-mono tabular-nums text-fs-text">{pct(accEx.ALL.model.mae, 3)}</span> {tr("个百分点（12 个月均值基准")}{" "}
           {pct(accEx.ALL.mean12.mae, 3)}{tr("），核心")}{" "}
           <span className="font-mono tabular-nums text-fs-text">{pct(accEx.CORE.model.mae, 3)}</span>{tr("（基准")} {pct(accEx.CORE.mean12.mae, 3)}）。
@@ -311,7 +311,7 @@ export function UsCpiNowcastView({ data }: { data: UsCpiNowcastPublicPayload }) 
         <div className="rounded-md border border-fs-border bg-fs-bg p-3">
           <AccuracyTable data={data.backtest.accuracy} />
         </div>
-        <p className="max-w-3xl text-xs leading-relaxed text-fs-muted">{tr("「取整命中」指预测与公布值四舍五入到 0.1 后完全相同。克利夫兰联储取每个目标月同一截止日之前的最后一次 nowcast，与本模型同一信息时点；其数据为第三方模型输出，仅作对照、不入库。")}</p>
+        <p className="max-w-3xl text-xs leading-relaxed text-fs-muted">{tr("蓝线为模型事后回测。克利夫兰联储取各月月末或之前的最后一次当月预测。N 为该行的有效月份数。「取整命中」指预测与实际取一位小数后相同。")}</p>
       </section>
 
       <p className="text-xs text-fs-muted">{tr("结果按最新入库数据定期重算；计算时间")}{" "}{data.generatedAt.slice(0, 16).replace("T", " ")} UTC。

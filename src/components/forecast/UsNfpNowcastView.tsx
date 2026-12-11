@@ -47,7 +47,7 @@ function AccuracyTable({ title, row, showAdp }: { title: string; row: AccuracyRo
     { key: "model", label: tr("本模型"), s: row.model, me: true },
     ...(showAdp ? [{ key: "adp", label: tr("ADP 私营就业首发（第三方）"), s: row.adp }] : []),
     { key: "nfp6", label: tr("过去 6 个月均值"), s: row.nfp6 },
-    { key: "nfp1", label: tr("上月首发值"), s: row.nfp1 },
+    { key: "nfp1", label: tr("截止日最近可见月的增量"), s: row.nfp1 },
   ];
   return (
     <div className="overflow-x-auto rounded-md border border-fs-border">
@@ -171,7 +171,7 @@ export function UsNfpNowcastView({ data }: { data: UsNfpNowcastPublicPayload }) 
                 <th className="px-2.5 py-2 text-left font-medium">{tr("预测时点")}</th>
                 <th className="px-2.5 py-2 text-right font-medium">MAE</th>
                 <th className="px-2.5 py-2 text-right font-medium">RMSE</th>
-                <th className="px-2.5 py-2 text-right font-medium">{tr("80% 区间半宽")}</th>
+                <th className="px-2.5 py-2 text-right font-medium">{tr("80% 区间宽度")}</th>
               </tr>
             </thead>
             <tbody>
@@ -183,7 +183,7 @@ export function UsNfpNowcastView({ data }: { data: UsNfpNowcastPublicPayload }) 
                   <td className="px-2.5 py-2">{tr(c.label)}</td>
                   <td className="px-2.5 py-2 text-right font-mono tabular-nums">{f1(c.mae)}</td>
                   <td className="px-2.5 py-2 text-right font-mono tabular-nums">{f1(c.rmse)}</td>
-                  <td className="px-2.5 py-2 text-right font-mono tabular-nums">±{f1(c.bandHalfWidth)}</td>
+                  <td className="px-2.5 py-2 text-right font-mono tabular-nums">{f1(c.bandHalfWidth * 2)}</td>
                 </tr>
               ))}
             </tbody>
@@ -198,18 +198,18 @@ export function UsNfpNowcastView({ data }: { data: UsNfpNowcastPublicPayload }) 
         <div className="rounded-md border border-fs-border bg-fs-bg p-3">
           <div className="mb-1 flex flex-wrap gap-x-4 text-xs text-fs-muted">
             <span>
-              <span className="mr-1 inline-block h-0.5 w-4 align-middle" style={{ background: MODEL_LINE }} />{tr("模型按当前时点（目标月第")}{" "}{data.offsetDays + 1}{" "}{tr("天）回测")}</span>
+              <span className="mr-1 inline-block h-0.5 w-4 align-middle" style={{ background: MODEL_LINE }} />{tr("模型按各期首发前一天回测")}</span>
             <span>
-              <span className="mr-1 inline-block h-2 w-2 rounded-full align-middle" style={{ background: ADP_DOT }} />{tr("ADP 为 2022-09 起的真实首发值")}</span>
+              <span className="mr-1 inline-block h-2 w-2 rounded-full align-middle" style={{ background: ADP_DOT }} />{tr("ADP 取非农回测截止日已公布的首发值")}</span>
           </div>
           <NfpBacktestChart points={data.backtest.map((p) => ({ month: p.month, forecast: p.forecast, actual: p.actual, adp: p.adp }))} />
         </div>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <AccuracyTable title={tr("{v0} 年以来（当前时点，剔除疫情段）", { v0: data.accuracy.testFrom.slice(0, 4) })} row={t} showAdp={false} />
-          <AccuracyTable title={tr("{v0} 起（非农公布前一天，含 ADP）", { v0: data.accuracy.recentFrom.slice(0, 7) })} row={r} showAdp />
+          <AccuracyTable title={tr("{v0} 年以来（首发前一天，剔除疫情段）", { v0: data.accuracy.testFrom.slice(0, 4) })} row={t} showAdp={false} />
+          <AccuracyTable title={tr("{v0} 起（ADP 同一样本）", { v0: data.accuracy.recentFrom.slice(0, 7) })} row={r} showAdp />
         </div>
         {data.coverage.rate != null ? <p className="text-xs text-fs-muted">
-          {tr("80% 区间样本外覆盖率 {p}%（{n} 期）", { p: Math.round(data.coverage.rate * 100), n: data.coverage.n })}
+          {tr("首发前一天回测的 80% 区间覆盖率为 {p}%（{n} 期）", { p: Math.round(data.coverage.rate * 100), n: data.coverage.n })}
         </p> : null}
         <p className="max-w-3xl text-xs leading-relaxed text-fs-muted">{tr("ADP 统计私营部门，口径与非农总数不同，只作对照。非农首发本身有抽样误差，罢工、飓风、政府人员变动等一次性因素会使个别月份偏差变大。")}</p>
       </section>

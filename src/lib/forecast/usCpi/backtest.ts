@@ -70,7 +70,7 @@ export function accuracy(pred: readonly number[], actual: readonly number[]): Ac
   const n = pairs.length;
   if (n === 0) return { n: 0, mae: NaN, rmse: NaN, bias: NaN, within01: NaN, roundHit: NaN };
   const errs = pairs.map(([p, a]) => p - a);
-  const round1 = (v: number) => Math.round(v * 10) / 10;
+  const round1 = (v: number) => Math.sign(v) * Math.round(Math.abs(v) * 10);
   return {
     n,
     mae: errs.reduce((s, e) => s + Math.abs(e), 0) / n,

@@ -258,13 +258,13 @@ export async function computeUsGdpNowcast(now = new Date(), opts: { dbOnly?: boo
     recent,
     curve,
     accuracy: {
-      test: accuracy(test),
+      test: accuracy(pre.filter(inTest)),
       vsGdpNowNow: sampleNow.length ? accuracy(sampleNow, gdpNowAt) : null,
       vsGdpNowPre: samplePre.length ? accuracy(samplePre, gdpNowAt) : null,
       testFrom: TEST_FROM,
       gdpNowFrom: GDPNOW_FROM,
     },
-    backtest: points.map((p) => {
+    backtest: pre.map((p) => {
       const g = gdpNowAt(p);
       return { quarter: p.quarter, forecast: p.forecast, actual: p.y, gdpNow: Number.isFinite(g) ? g : null, covid: isCovidQuarter(p.quarter) };
     }),

@@ -37,24 +37,31 @@ export type ClevelandMonth = {
 /** 目标月内 cutoffDay 日（含）之前最后一次 nowcast；cutoffDay ≥ 31 取目标月最后一次 */
 export function clevelandAsOf(m: ClevelandMonth | undefined, cutoffDay: number): ClevelandPoint | null {
   if (!m) return null;
-  const targetMm = Number(m.month.slice(5, 7));
+  const [targetYear, targetMm] = m.month.split("-").map(Number) as [number, number];
+  const through = Math.min(cutoffDay, new Date(Date.UTC(targetYear, targetMm, 0)).getUTCDate());
   let hit: ClevelandPoint | null = null;
-  for (const p of m.points) if (p.mm === targetMm && p.dd <= cutoffDay) hit = p;
+  for (const p of m.points) {
+    if (p.mm === targetMm && p.dd <= through && (!hit || p.dd >= hit.dd)) hit = p;
+  }
   return hit;
 }
 
 type RawBlock = {
   chart?: { subcaption?: string };
   categories?: Array<{ category?: Array<{ label?: string; vline?: string }> }>;
-  dataset?: Array<{ seriesname?: string; data?: Array<{ value?: string }> }>;
+  dataset?: Array<{ seriesname?: string; data?: Array<{ value?: string | number | null }> }>;
 };
+
+function parseForecast(value: string | number | null | undefined): number {
+  return value == null || (typeof value === "string" && !value.trim()) ? NaN : Number(value);
+}
 
 export function parseClevelandNowcast(raw: unknown): Map<string, ClevelandMonth> {
   const out = new Map<string, ClevelandMonth>();
   if (!Array.isArray(raw)) throw new Error("克利夫兰联储 nowcast：根节点不是数组（源结构可能已变）");
   for (const block of raw as RawBlock[]) {
     const m = /^(\d{4})-(\d{1,2})$/.exec(block.chart?.subcaption?.trim() ?? "");
-    if (!m) continue;
+    if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) continue;
     const month = `${m[1]}-${m[2]!.padStart(2, "0")}-01`;
     const labels = (block.categories?.[0]?.category ?? []).filter((c) => !c.vline).map((c) => c.label ?? "");
     const series = (name: string) => block.dataset?.find((s) => s.seriesname === name)?.data ?? [];
@@ -62,12 +69,14 @@ export function parseClevelandNowcast(raw: unknown): Map<string, ClevelandMonth>
     const core = series("Core CPI Inflation");
     const points: ClevelandPoint[] = [];
     labels.forEach((label, i) => {
-      const a = Number(cpi[i]?.value);
-      const c = Number(core[i]?.value);
-      const [mm, dd] = label.split("/").map(Number);
-      if (cpi[i]?.value === "" || core[i]?.value === "" || !Number.isFinite(a) || !Number.isFinite(c)) return;
-      if (!Number.isFinite(mm) || !Number.isFinite(dd)) return;
-      points.push({ all: a, core: c, label, mm: mm!, dd: dd! });
+      const a = parseForecast(cpi[i]?.value);
+      const c = parseForecast(core[i]?.value);
+      const date = /^(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?$/.exec(label.trim());
+      if (!date || !Number.isFinite(a) || !Number.isFinite(c)) return;
+      const mm = Number(date[1]);
+      const dd = Number(date[2]);
+      if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return;
+      points.push({ all: a, core: c, label, mm, dd });
     });
     out.set(month, { month, points, latest: points[points.length - 1] ?? null });
   }

@@ -49,6 +49,9 @@ export const HF_SOURCES: Record<HfKey, { kind: "fred"; id: string } | { kind: "m
 
 /** 截止日取 31 即全月（CPI 公布前，目标月已结束时） */
 export const FULL_MONTH_CUTOFF = 31;
+const inputDateInEasternTime = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+});
 /** 目标月没有任何观测时，最多沿用月初前多少天内的最后一个价格（视为当月持平） */
 const CARRY_FORWARD_DAYS = 10;
 const START_MONTH = "1990-01-01";
@@ -130,12 +133,15 @@ export function observedCutoffDay(
   today: Date,
 ): { cutoffDay: number; observedThrough: string | null } {
   const [y, m] = targetMonth.split("-").map(Number) as [number, number];
-  const monthEnd = new Date(Date.UTC(y, m, 0));
+  const nextMonth = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
+  const todayIso = inputDateInEasternTime.format(today);
+  const targetPrefix = targetMonth.slice(0, 7);
   let observedThrough: string | null = null;
   for (const [d, v] of gasoline) {
-    if (v != null && d.startsWith(targetMonth.slice(0, 7)) && (!observedThrough || d > observedThrough)) observedThrough = d;
+    if (v != null && Number.isFinite(v) && d <= todayIso && d.startsWith(targetPrefix)
+        && (!observedThrough || d > observedThrough)) observedThrough = d;
   }
-  if (today > monthEnd) return { cutoffDay: FULL_MONTH_CUTOFF, observedThrough };
+  if (todayIso >= nextMonth) return { cutoffDay: FULL_MONTH_CUTOFF, observedThrough };
   return { cutoffDay: observedThrough ? Number(observedThrough.slice(8, 10)) : 0, observedThrough };
 }
 

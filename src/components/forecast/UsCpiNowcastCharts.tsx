@@ -122,7 +122,7 @@ export function ContributionChart({ items, prevLabel }: { items: ContributionIte
 
 export type BacktestPoint = { month: string; forecast: number; actual: number; cleveland: number | null };
 
-/** 回测：灰柱 = 实际公布环比，蓝线 = 当月 22 日的模型预测，紫色虚线 = 同口径克利夫兰联储 */
+/** 灰柱为实际环比，蓝线为全月回测，紫色虚线为同一截止日的克利夫兰联储对照。 */
 export function BacktestChart({ points, height = 280 }: { points: BacktestPoint[]; height?: number }) {
   const tr = useTr();
   const hasCleveland = points.some((p) => p.cleveland != null);
@@ -136,7 +136,7 @@ export function BacktestChart({ points, height = 280 }: { points: BacktestPoint[
         itemWidth: 14,
         itemHeight: 8,
         textStyle: { color: INK_MUTED, fontSize: 12 },
-        data: hasCleveland ? [tr("实际"), tr("模型预测"), tr("克利夫兰联储")] : [tr("实际"), tr("模型预测")],
+        data: hasCleveland ? [tr("实际"), tr("模型回测"), tr("克利夫兰联储")] : [tr("实际"), tr("模型回测")],
       },
       tooltip: {
         trigger: "axis",
@@ -161,15 +161,15 @@ export function BacktestChart({ points, height = 280 }: { points: BacktestPoint[
           type: "bar",
           barWidth: "60%",
           itemStyle: { color: ACTUAL_BAR },
-          data: points.map((p) => (Number.isFinite(p.actual) ? +p.actual.toFixed(3) : null)),
+          data: points.map((p) => (Number.isFinite(p.actual) ? p.actual : null)),
         },
         {
-          name: tr("模型预测"),
+          name: tr("模型回测"),
           type: "line",
           symbol: "none",
           lineStyle: { color: MODEL_LINE, width: 2 },
           itemStyle: { color: MODEL_LINE },
-          data: points.map((p) => (Number.isFinite(p.forecast) ? +p.forecast.toFixed(3) : null)),
+          data: points.map((p) => (Number.isFinite(p.forecast) ? p.forecast : null)),
           z: 3,
         },
         ...(hasCleveland
@@ -181,7 +181,7 @@ export function BacktestChart({ points, height = 280 }: { points: BacktestPoint[
                 connectNulls: false,
                 lineStyle: { color: CLEVELAND_LINE, width: 1.5, type: "dashed" },
                 itemStyle: { color: CLEVELAND_LINE },
-                data: points.map((p) => (p.cleveland != null ? +p.cleveland.toFixed(3) : null)),
+                data: points.map((p) => p.cleveland),
                 z: 2,
               },
             ]

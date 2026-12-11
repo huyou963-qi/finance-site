@@ -166,17 +166,14 @@ export function UsGdpNowcastView({ data }: { data: UsGdpNowcastPublicPayload }) 
         <div className="rounded-md border border-fs-border bg-fs-bg p-3">
           <div className="mb-1 flex flex-wrap gap-x-4 text-xs text-fs-muted">
             <span>
-              <span className="mr-1 inline-block h-0.5 w-4 align-middle" style={{ background: MODEL_LINE }} />{tr("模型按当前时点（季度第")}{" "}{data.offsetDays + 1}{" "}{tr("天）回测")}</span>
+              <span className="mr-1 inline-block h-0.5 w-4 align-middle" style={{ background: MODEL_LINE }} />{tr("模型按各期首发前一天回测")}</span>
             <span>
-              <span className="mr-1 inline-block h-0 w-4 border-t border-dashed align-middle" style={{ borderColor: GDPNOW_LINE }} />{tr("GDPNow 为同一天之前的最后一次读数")}</span>
+              <span className="mr-1 inline-block h-0 w-4 border-t border-dashed align-middle" style={{ borderColor: GDPNOW_LINE }} />{tr("GDPNow 取同一截止日或之前的最后一次读数")}</span>
           </div>
           <GdpBacktestChart points={chartPoints} />
         </div>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <AccuracyTable title={tr("{v0} 年以来（当前时点，剔除疫情段）", { v0: data.accuracy.testFrom.slice(0, 4) })} row={data.accuracy.test} showGdpNow={false} />
-          {data.accuracy.vsGdpNowNow ? (
-            <AccuracyTable title={tr("2016Q2 起同一样本（当前时点）")} row={data.accuracy.vsGdpNowNow} showGdpNow />
-          ) : null}
+          <AccuracyTable title={tr("{v0} 年以来（首发前一天，剔除疫情段）", { v0: data.accuracy.testFrom.slice(0, 4) })} row={data.accuracy.test} showGdpNow={false} />
           {data.accuracy.vsGdpNowPre ? (
             <AccuracyTable title={tr("2016Q2 起同一样本（首发前一天）")} row={data.accuracy.vsGdpNowPre} showGdpNow />
           ) : null}

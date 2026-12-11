@@ -149,26 +149,25 @@ function backtestFor(loaded: LoadedNfpInputs, key: string, rule: AsOfRule, reuse
 
 const inTest = (p: { month: string }) => p.month >= TEST_FROM && !isCovid(p.month);
 
-function adpFirstChange(loaded: LoadedNfpInputs, month: string): number | null {
+function adpFirstChange(loaded: LoadedNfpInputs, month: string, asOf?: string): number | null {
   if (month < ADP_REALTIME_FROM) return null;
   const fr = firstRelease(loaded.adp, month);
-  return fr ? fr.change / 1000 : null; // FRED ADP 单位为人
+  return fr && (asOf === undefined || fr.at <= asOf) ? fr.change / 1000 : null; // FRED ADP 单位为人
 }
 
 function accuracyRow(points: BacktestPoint[], loaded: LoadedNfpInputs, withAdp: boolean): AccuracyRow {
-  const y = points.map((p) => p.y);
-  const row: AccuracyRow = {
-    model: errorStats(points.map((p) => p.forecast), y),
-    nfp6: errorStats(points.map((p) => p.nfp6), y),
-    nfp1: errorStats(points.map((p) => p.nfp1), y),
+  const pairs = withAdp ? points.flatMap((p) => {
+    const adp = adpFirstChange(loaded, p.month, p.asOf);
+    return adp === null ? [] : [{ point: p, adp }];
+  }) : [];
+  const sample = withAdp ? pairs.map(({ point }) => point) : points;
+  const y = sample.map((p) => p.y);
+  return {
+    model: errorStats(sample.map((p) => p.forecast), y),
+    nfp6: errorStats(sample.map((p) => p.nfp6), y),
+    nfp1: errorStats(sample.map((p) => p.nfp1), y),
+    ...(withAdp ? { adp: errorStats(pairs.map(({ adp }) => adp), y) } : {}),
   };
-  if (withAdp) {
-    const withA = points.filter((p) => (firstRelease(loaded.adp, p.month)?.at ?? "9999") <= p.asOf && adpFirstChange(loaded, p.month) != null);
-    if (withA.length) {
-      row.adp = errorStats(withA.map((p) => adpFirstChange(loaded, p.month)!), withA.map((p) => p.y));
-    }
-  }
-  return row;
 }
 
 const qavg = (levels: (m: string) => number, first: string) =>
@@ -265,7 +264,8 @@ export async function computeUsNfpNowcast(now = new Date(), opts: { dbOnly?: boo
   const points = runBacktest(rows, BACKTEST_FROM);
   const test = points.filter(inTest);
   const band = errorBand(test);
-  const coverage = rollingCoverage(points, TEST_FROM);
+  const pre = backtestFor(loaded, "pre", asOfPreRelease, true);
+  const coverage = rollingCoverage(pre, TEST_FROM);
   const available = releaseAt != null && [nowcast, band.lower, band.upper].every(Number.isFinite);
 
   const curve: UsNfpNowcastPayload["curve"] = CURVE.map((c) => {
@@ -292,7 +292,6 @@ export async function computeUsNfpNowcast(now = new Date(), opts: { dbOnly?: boo
     latest: valueAsOf(loaded.payems, m, today) - valueAsOf(loaded.payems, addMonths(m, -1), today),
   }));
 
-  const pre = backtestFor(loaded, "pre", asOfPreRelease, true);
   const d14 = backtestFor(loaded, "d14", asOfOffset(13), true);
   const adpLatestMonth = [...loaded.adp.keys()].sort().at(-1);
   const adpLatestChange = adpLatestMonth ? adpFirstChange(loaded, adpLatestMonth) : null;
@@ -322,7 +321,7 @@ export async function computeUsNfpNowcast(now = new Date(), opts: { dbOnly?: boo
     recent,
     curve,
     accuracy: {
-      test: accuracyRow(test, loaded, false),
+      test: accuracyRow(pre.filter(inTest), loaded, false),
       recent: accuracyRow(
         pre.filter((p) => p.month >= ADP_REALTIME_FROM && !isCovid(p.month)),
         loaded,
@@ -331,11 +330,11 @@ export async function computeUsNfpNowcast(now = new Date(), opts: { dbOnly?: boo
       testFrom: TEST_FROM,
       recentFrom: ADP_REALTIME_FROM,
     },
-    backtest: points.filter((p) => p.month >= CHART_FROM).map((p) => ({
+    backtest: pre.filter((p) => p.month >= CHART_FROM).map((p) => ({
       month: p.month,
       forecast: p.forecast,
       actual: p.y,
-      adp: adpFirstChange(loaded, p.month),
+      adp: adpFirstChange(loaded, p.month, p.asOf),
       nfp6: p.nfp6,
     })),
     adpLatest:

@@ -1,8 +1,8 @@
 /**
  * 美国 CPI 预测服务：装载输入 → 按「当月已观测天数」取高频数据 → 同口径滚动回测 → 当前 nowcast。
  *
- * 截止日：目标月已结束（CPI 公布前）取全月；否则取零售汽油价在当月的最新日期。回测、误差区间
- * 和克利夫兰联储对照都用同一截止日，保证月初给出的区间如实更宽、月末用满整月数据。
+ * 实时预测及区间用当前观测截止日；历史图和精度表固定为全月回测。
+ * 每个视图的克利夫兰联储对照使用该视图的截止日。
  * 服务计算保持只读；进程内缓存 30 分钟，按截止日的回测另缓存 6 小时。运维任务在发布前一日单独存档预测。
  *
  * 载荷分两层：公开部分（预测值、区间、回测精度、分项贡献）给可访问该页的用户；`model`
@@ -111,7 +111,7 @@ export type UsCpiNowcastPublicPayload = {
   /** 有分项因数据不足退回近期均值；具体名单只在 model 里 */
   hasFallback: boolean;
   /**
-   * 克利夫兰联储对目标月的最新 nowcast（对照用，不入库）；环比读取失败为 null。
+   * 克利夫兰联储截至本次观测日的目标月 nowcast（对照用）；环比读取失败为 null。
    * all/core 为季调环比；allYoy/coreYoy 为同比，同比文件读取失败或尚无该月时为 null。
    */
   cleveland: {
@@ -212,14 +212,17 @@ export async function computeUsCpiNowcast(now = new Date(), opts: { dbOnly?: boo
     now,
   );
 
-  const { model, rows } = runForCutoff(loaded, cutoffDay, false);
+  const { model, rows: liveCutoffRows } = runForCutoff(loaded, cutoffDay, false);
+  const historyRows = cutoffDay === FULL_MONTH_CUTOFF
+    ? liveCutoffRows
+    : runForCutoff(loaded, FULL_MONTH_CUTOFF, true).rows;
   const T = model.months.length - 1;
   const prev = T - 1;
   const fallbacks: LeafKey[] = [];
   const nowcast = nowcastMonth(model, T, fallbacks);
 
   const headlineFor = (key: "ALL" | "CORE"): HeadlineForecast => {
-    const band = errorBand(rows, key);
+    const band = errorBand(liveCutoffRows, key);
     const conv = key === "ALL"
       ? toNsaYoy(model, "ALL", "ALLNSA", nowcast.ALL, T)
       : toNsaYoy(model, "CORE", "CORENSA", nowcast.CORE, T);
@@ -234,13 +237,13 @@ export async function computeUsCpiNowcast(now = new Date(), opts: { dbOnly?: boo
     };
   };
 
-  const exCovid = rows.filter((r) => !r.covid);
+  const liveExCovid = liveCutoffRows.filter((r) => !r.covid);
   const components: ComponentForecast[] = CPI_NOWCAST_COMPONENTS.map((c) => {
     const w = model.weights[c.key]![T]!;
     const wPrev = model.weights[c.key]![prev]!;
-    const f = exCovid.map((r) => r.forecast[c.key]);
-    const a = exCovid.map((r) => r.actual[c.key]);
-    const mean12 = exCovid.map((r) => {
+    const f = liveExCovid.map((r) => r.forecast[c.key]);
+    const a = liveExCovid.map((r) => r.actual[c.key]);
+    const mean12 = liveExCovid.map((r) => {
       const t = model.monthIndex.get(r.month)!;
       const xs = model.mom[c.key]!.slice(t - 12, t).filter(Number.isFinite);
       return xs.length >= 6 ? xs.reduce((s, v) => s + v, 0) / xs.length : NaN;
@@ -274,7 +277,7 @@ export async function computeUsCpiNowcast(now = new Date(), opts: { dbOnly?: boo
   };
   const bench = (subset: BacktestRow[], key: "ALL" | "CORE"): BenchmarkAccuracy => {
     const a = subset.map((r) => r.actual[key]);
-    const cf = subset.map((r) => cfAsOf(r.month, key, cutoffDay));
+    const cf = subset.map((r) => cfAsOf(r.month, key, FULL_MONTH_CUTOFF));
     return {
       model: accuracy(subset.map((r) => r.forecast[key]), a),
       lastMonth: accuracy(subset.map((r) => r.lastMonth[key]), a),
@@ -282,12 +285,15 @@ export async function computeUsCpiNowcast(now = new Date(), opts: { dbOnly?: boo
       ...(cf.some(Number.isFinite) ? { cleveland: accuracy(cf, a) } : {}),
     };
   };
+  const exCovid = historyRows.filter((r) => !r.covid);
   const recent = exCovid.filter((r) => r.month >= RECENT_FROM);
 
   const cutoffCurve: CutoffAccuracy[] = [...new Set([...CURVE_CUTOFFS, cutoffDay])]
     .sort((a, b) => a - b)
     .map((c) => {
-      const curveRows = c === cutoffDay ? rows : runForCutoff(loaded, c, true).rows;
+      const curveRows = c === FULL_MONTH_CUTOFF ? historyRows
+        : c === cutoffDay ? liveCutoffRows
+        : runForCutoff(loaded, c, true).rows;
       const ex = curveRows.filter((r) => !r.covid);
       const actualAll = ex.map((r) => r.actual.ALL);
       const band = errorBand(curveRows, "ALL");
@@ -303,10 +309,10 @@ export async function computeUsCpiNowcast(now = new Date(), opts: { dbOnly?: boo
     });
 
   const agg = (k: Exclude<AggregateKey, "ALL" | "CORE">) => ({ forecast: nowcast[k], prevActual: model.mom[k]![prev]! });
-  const cfNow = cleveland?.get(loaded.targetMonth)?.latest ?? null;
-  const cfYoyNow = clevelandYoy?.get(loaded.targetMonth)?.latest ?? null;
+  const cfNow = clevelandAsOf(cleveland?.get(loaded.targetMonth), cutoffDay);
+  const cfYoyNow = clevelandAsOf(clevelandYoy?.get(loaded.targetMonth), cutoffDay);
   const cfOrNull = (month: string, key: "ALL" | "CORE") => {
-    const v = cfAsOf(month, key, cutoffDay);
+    const v = cfAsOf(month, key, FULL_MONTH_CUTOFF);
     return Number.isFinite(v) ? v : null;
   };
 
@@ -339,9 +345,9 @@ export async function computeUsCpiNowcast(now = new Date(), opts: { dbOnly?: boo
       : null,
     cutoffCurve,
     backtest: {
-      from: rows[0]?.month ?? BACKTEST_FROM,
-      to: rows[rows.length - 1]?.month ?? loaded.latestCpiMonth,
-      rows: rows.map((r) => ({
+      from: historyRows[0]?.month ?? BACKTEST_FROM,
+      to: historyRows.at(-1)?.month ?? loaded.latestCpiMonth,
+      rows: historyRows.map((r) => ({
         month: r.month,
         covid: r.covid,
         forecastAll: r.forecast.ALL,
