@@ -106,7 +106,21 @@ export function buildSecFundamentalVintages(
   const filings = listSecPeriodicFilings(facts);
   if (!filings.length) return [];
 
-  const progressive: CompanyFactsShape = { ...shape, facts: {} };
+  const supplement = Array.isArray(shape.statementSupplement) ? shape.statementSupplement : null;
+  const visibleSupplement: unknown[] = [];
+  const supplementByAccession = new Map<string, Array<{ filed: string; fact: unknown }>>();
+  for (const fact of supplement ?? []) {
+    const point = fact as { accn?: unknown; filed?: unknown } | null;
+    if (typeof point?.accn !== "string" || typeof point.filed !== "string") continue;
+    const points = supplementByAccession.get(point.accn) ?? [];
+    points.push({ filed: point.filed, fact });
+    supplementByAccession.set(point.accn, points);
+  }
+  const progressive: CompanyFactsShape = {
+    ...shape,
+    facts: {},
+    statementSupplement: supplement ? visibleSupplement : shape.statementSupplement,
+  };
   const pointsByAccession = new Map<string, Array<{ target: SecFactPoint[]; point: SecFactPoint }>>();
   for (const [namespaceName, namespace] of Object.entries(shape.facts ?? {})) {
     const targetNamespace: Record<string, SecConceptShape> = {};
@@ -136,9 +150,13 @@ export function buildSecFundamentalVintages(
     for (const item of pointsByAccession.get(filing.accession) ?? []) {
       item.target.push(item.point);
     }
+    for (const point of supplementByAccession.get(filing.accession) ?? []) {
+      if (point.filed === filing.filedAt) visibleSupplement.push(point.fact);
+    }
     const rows = extractQuarterlyFundamentals(progressive, {
       maxQuarters: opts.maxQuarters ?? 80,
-    });
+    }).filter((row) => row.fiscalDate <= filing.filedAt
+      && (!row.firstReportedAt || row.firstReportedAt <= filing.filedAt));
     const current = new Map(rows.map((row) => [row.period, row]));
     if (filingIndex >= emitFrom) {
       const checkpoint = filingIndex === emitFrom;

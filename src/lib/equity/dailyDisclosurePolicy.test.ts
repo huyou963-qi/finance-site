@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   accessionFilingCik, companyFactsCikCandidates, disclosureDays, parseSecDailyIndex, financialVersionReady,
 } from "./dailyDisclosurePolicy";
-import { parseSecReleaseAttachments } from "./secEdgar";
+import { fetchSecDailyIndex, parseSecReleaseAttachments } from "./secEdgar";
 
 test("default range ends on the previous Eastern date, including UTC/Eastern midnight and DST", () => {
   assert.deepEqual(disclosureDays(new Date("2026-10-25T02:00:00Z"), 2), ["2026-10-22", "2026-10-23"]);
@@ -37,6 +37,22 @@ test("a successful download containing only older financial versions cannot comp
   assert.deepEqual(companyFactsCikCandidates("0000071508", "0000065984-26-000325"), ["0000071508", "0000065984"]);
   assert.deepEqual(companyFactsCikCandidates("0002017950", "0001493152-26-047784"), ["0002017950", "0001493152"]);
   assert.deepEqual(companyFactsCikCandidates("0000320193", "0000320193-20-000001"), ["0000320193"]);
+});
+
+test("a forbidden daily index uses only the requested day from the official quarter archive", async (t) => {
+  const archive = [
+    "CIK|Company Name|Form Type|Date Filed|Filename",
+    "320193|Apple Inc.|8-K|2026-12-08|edgar/data/320193/0000320193-26-000001.txt",
+    "320193|Apple Inc.|10-Q|20261209|edgar/data/320193/0000320193-26-000002.txt",
+  ].join("\n");
+  const fetch = t.mock.method(globalThis, "fetch", async (url: string) =>
+    url.includes("/full-index/") ? new Response(archive) : new Response("", { status: 403 }));
+  assert.deepEqual(await fetchSecDailyIndex("2026-12-09"), [{
+    cik: "0000320193", form: "10-Q", filedAt: "2026-12-09", accession: "0000320193-26-000002",
+  }]);
+  assert.deepEqual(await fetchSecDailyIndex("2026-12-08", new Set(["10-Q"])), []);
+  await assert.rejects(fetchSecDailyIndex("2026-12-10"), /SEC HTTP 403/);
+  assert.equal(fetch.mock.calls.filter(({ arguments: [url] }) => String(url).includes("/full-index/")).length, 1);
 });
 
 test("earnings attachments retain evidence links and readable text, excluding scripts and unsafe filenames", () => {

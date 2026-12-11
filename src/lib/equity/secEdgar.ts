@@ -103,11 +103,41 @@ export async function discoverSecFilings(cik: string, since: string, history = f
   return [...new Map(rows.filter(r => r.filedAt >= since).map(r => [r.accession, r])).values()].sort((a,b) => a.filedAt.localeCompare(b.filedAt) || a.accession.localeCompare(b.accession));
 }
 
-/** Daily discovery is one shared index request per date, never one request per security. */
+const secQuarterIndex = new Map<string, { expiresAt: number; body: Promise<string> }>();
+
+/** Daily and quarterly indexes are both published by EDGAR. */
 export async function fetchSecDailyIndex(day: string, forms?: ReadonlySet<string>) {
   const quarter = Math.ceil(Number(day.slice(5, 7)) / 3);
-  const url = `https://www.sec.gov/Archives/edgar/daily-index/${day.slice(0, 4)}/QTR${quarter}/master.${day.replace(/-/g, "")}.idx`;
-  return parseSecDailyIndex(await fetchSecText(url, 60_000), forms);
+  const quarterPath = `${day.slice(0, 4)}/QTR${quarter}`;
+  const url = `https://www.sec.gov/Archives/edgar/daily-index/${quarterPath}/master.${day.replace(/-/g, "")}.idx`;
+  try {
+    return parseSecDailyIndex(await fetchSecText(url, 60_000), forms);
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== "SEC HTTP 403") throw error;
+    const now = Date.now();
+    for (const [key, value] of secQuarterIndex) if (value.expiresAt <= now) secQuarterIndex.delete(key);
+    let entry = secQuarterIndex.get(quarterPath);
+    if (!entry) {
+      const archive = `https://www.sec.gov/Archives/edgar/full-index/${quarterPath}/master.idx`;
+      entry = { expiresAt: now + 5 * 60_000, body: fetchSecText(archive, 60_000) };
+      secQuarterIndex.set(quarterPath, entry);
+    }
+    // A quarterly file can lag the official daily release. Require evidence for the day before
+    // applying the caller's form filter, so an absent session still marks the batch incomplete.
+    try {
+      const body = await entry.body;
+      const targetDate = day.replace(/-/g, "");
+      const lines = body.split(/\r?\n/).filter((line) => {
+        const date = line.split("|", 4)[3];
+        return date === day || date === targetDate;
+      });
+      if (!lines.length || !/CIK\|Company Name\|Form Type\|Date Filed\|File\s*Name/i.test(body)) throw error;
+      return parseSecDailyIndex(["CIK|Company Name|Form Type|Date Filed|File Name", ...lines].join("\n"), forms);
+    } catch (archiveError) {
+      secQuarterIndex.delete(quarterPath);
+      throw archiveError;
+    }
+  }
 }
 
 export type SecReleaseAttachment = { filename: string; url: string; text: string };
