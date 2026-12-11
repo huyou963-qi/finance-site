@@ -56,3 +56,24 @@ test("buildSecFundamentalVintages preserves the original and amended filing valu
     ],
   );
 });
+
+test("quarter replay admits supplemental cash flow only at its own filing", () => {
+  const older = { ...facts.facts["us-gaap"].Revenues.units.USD[0]!, accn: "0000000001-23-000001" };
+  const next = {
+    ...older, accn: "0000000001-23-000002", filed: "2023-08-01", start: "2023-04-01", end: "2023-06-30", fp: "Q2",
+  };
+  const fixture = {
+    cik: 1,
+    facts: { "us-gaap": { Revenues: { units: { USD: [older, next] } } } },
+    statementSupplement: [{
+      ...next, cik: 1, statement: "CF", unit: "USD", coreg: "", segments: "", parenthetical: false,
+      taxonomy: "us-gaap/2023", tag: "NetCashProvidedByUsedInOperatingActivities",
+      label: "Net cash provided by operating activities", val: 42, sha256: "a".repeat(64),
+      source: "https://www.sec.gov/files/dera/data/financial-statement-data-sets/2023q3.zip",
+    }],
+  };
+  const rows = buildSecFundamentalVintages(fixture);
+  assert.equal(rows.find(row => row.accession === older.accn)?.ocf, null);
+  assert.ok(rows.every(row => row.period !== "2023Q2" || row.accession === next.accn));
+  assert.equal(rows.find(row => row.period === "2023Q2")?.ocf, 42);
+});
