@@ -165,6 +165,7 @@ export function MacroChartPanel({
   const isCnCpiMomMatrix = slotMode === "cnCpiMomMatrix";
   const isCotReport = slotMode === "cotReport";
   const isPie = slotMode === "pie" && Boolean(pieYear);
+  const seasonalRange = displayConfig?.slotSeasonalYearRanges?.[slotIndex];
   const isSeasonal = slotMode === "seasonal";
   const isWaterfall = slotMode === "waterfall" && Boolean(waterfallYear);
   const isHeatmap = slotMode === "heatmap";
@@ -194,6 +195,7 @@ export function MacroChartPanel({
         series: slice.series.slice(0, 1),
       };
       return macroSliceToSeasonalChartOption(seasonalSlice, seasonalYearCount, {
+        yearRange: seasonalRange,
         compact,
         seriesVisualMap,
         displayConfig,
@@ -261,6 +263,7 @@ export function MacroChartPanel({
     pieYear,
     isSeasonal,
     seasonalYearCount,
+    seasonalRange,
     isWaterfall,
     waterfallYear,
     isHeatmap,
@@ -278,7 +281,7 @@ export function MacroChartPanel({
         pieYear ?? "",
         waterfallYear ?? "",
         radarYear ?? "",
-        isSeasonal ? seasonalYearCount : "",
+        isSeasonal ? JSON.stringify(seasonalRange ?? seasonalYearCount) : "",
         ...(slice?.series.map((series) => series.name) ?? []),
       ].join("\u0001"),
     [
@@ -288,6 +291,7 @@ export function MacroChartPanel({
       radarYear,
       isSeasonal,
       seasonalYearCount,
+      seasonalRange,
       slice?.series,
     ],
   );
@@ -567,7 +571,9 @@ export function MacroChartPanel({
         {isPie && pieYear
           ? tr("{pieYear} 年暂无可用数据，请换一年份或检查指标数值", { pieYear })
           : isSeasonal
-            ? describeSeasonalChartEmptyReason(
+            ? seasonalRange && slice?.series.length
+              ? tr("所选年份暂无数据，请调整起止年份")
+              : describeSeasonalChartEmptyReason(
                 slice ? { ...slice, series: slice.series.slice(0, 1) } : slice,
                 seasonalYearCount,
               )

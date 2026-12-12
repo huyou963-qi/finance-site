@@ -3,6 +3,8 @@ import { formatMacroDisplayValue, normalizeMacroAxisExtent } from "@/lib/formatM
 import { CHART } from "@/lib/siteTheme";
 import type { UsFiscalViewId } from "@/lib/data/usFiscalViewTypes";
 
+export type SeasonalYearRange = { start: string; end: string };
+
 export type MacroChartSlice = Pick<MacroPayload, "categories" | "series"> & {
   title?: string;
 };
@@ -133,7 +135,8 @@ export type MacroChartDisplayConfig = {
   slotWaterfallYears?: Partial<Record<number, string>>;
   /** 雷达图各槽使用的年份 */
   slotRadarYears?: Partial<Record<number, string>>;
-  /** 季节图各槽展示的近年数量，默认 5 */
+  /** 固定起止年份（含两端），未设置时沿用旧模板的近年数量 */
+  slotSeasonalYearRanges?: Partial<Record<number, SeasonalYearRange>>;
   slotSeasonalYearCount?: Partial<Record<number, number>>;
   /** 各图槽自定义标题（留空则用默认「图 N」或单图时的数据标题） */
   slotTitles?: Partial<Record<number, string>>;

@@ -7,7 +7,7 @@ import {
 import { CHART, SITE } from "@/lib/siteTheme";
 import {
   DEFAULT_MACRO_CHART_DISPLAY_CONFIG,
-  DEFAULT_SEASONAL_YEAR_COUNT,
+  type SeasonalYearRange,
   MACRO_SERIES_COLOR_PALETTE,
   computePaddedValueExtent,
   defaultMacroSeriesColor,
@@ -147,10 +147,44 @@ export const SEASONAL_YEAR_COLORS = [
   "#86efac",
 ];
 
+function seasonalRows(categories: string[], data: (number | null)[], freq: SeasonalFreq) {
+  const periodCount = freq === "month" ? 12 : 4;
+  const byYear = new Map<string, Array<number | null>>();
+
+  for (let i = 0; i < categories.length; i++) {
+    const parsed = parseSeasonalPeriod(categories[i] ?? "", freq);
+    if (!parsed) continue;
+    const raw = data[i];
+    // 对齐其他指标时补出的空日期不能覆盖本月最后一个有效值。
+    if (typeof raw !== "number" || !Number.isFinite(raw)) continue;
+    let row = byYear.get(parsed.year);
+    if (!row) {
+      row = Array.from({ length: periodCount }, () => null);
+      byYear.set(parsed.year, row);
+    }
+    row[parsed.period - 1] = raw;
+  }
+
+  return byYear;
+}
+
+export function seasonalDataYears(categories: string[], data: (number | null)[]): string[] {
+  const freq = detectSeasonalFreq(categories);
+  return freq ? [...seasonalRows(categories, data, freq).keys()].sort() : [];
+}
+
+export function selectSeasonalYears(years: string[], count: number, range?: SeasonalYearRange) {
+  const sorted = [...years].sort();
+  return range
+    ? sorted.filter((year) => year >= range.start && year <= range.end)
+    : sorted.slice(-Math.max(2, Math.min(15, Math.floor(count))));
+}
+
 export function macroSliceToSeasonalChartOption(
   slice: MacroChartSlice,
   yearCount: number,
   opts?: {
+    yearRange?: SeasonalYearRange;
     compact?: boolean;
     seriesVisualMap?: MacroSeriesVisualConfigMap;
     displayConfig?: MacroChartDisplayConfig;
@@ -165,26 +199,9 @@ export function macroSliceToSeasonalChartOption(
 
   const periodCount = freq === "month" ? 12 : 4;
   const periodLabels = seasonalPeriodLabels(freq);
-  const byYear = new Map<string, Array<number | null>>();
-
-  for (let i = 0; i < slice.categories.length; i++) {
-    const parsed = parseSeasonalPeriod(slice.categories[i] ?? "", freq);
-    if (!parsed) continue;
-    const raw = series0.data[i];
-    const value = typeof raw === "number" && Number.isFinite(raw) ? raw : null;
-    let row = byYear.get(parsed.year);
-    if (!row) {
-      row = Array.from({ length: periodCount }, () => null);
-      byYear.set(parsed.year, row);
-    }
-    row[parsed.period - 1] = value;
-  }
-
-  const allYears = [...byYear.keys()].sort((a, b) => a.localeCompare(b));
-  if (allYears.length === 0) return null;
-
-  const n = Math.max(2, Math.min(15, Math.floor(yearCount)));
-  const selectedYears = allYears.slice(-n);
+  const byYear = seasonalRows(slice.categories, series0.data, freq);
+  const selectedYears = selectSeasonalYears([...byYear.keys()], yearCount, opts?.yearRange);
+  if (!selectedYears.length) return null;
   const avgYears = selectedYears.slice(0, -1);
 
   const visualMap = opts?.seriesVisualMap ?? {};

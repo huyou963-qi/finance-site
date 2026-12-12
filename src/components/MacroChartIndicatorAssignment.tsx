@@ -19,7 +19,8 @@ import type {
 } from "@/lib/macroChartOption";
 import {
   defaultMacroSeriesColor,
-  DEFAULT_SEASONAL_YEAR_COUNT,
+  seasonalDataYears,
+  selectSeasonalYears,
   effectiveMacroLayoutMode,
   isAltMacroSlotMode,
   resolveSlotSeasonalYearCount,
@@ -263,22 +264,50 @@ export function MacroChartIndicatorAssignment({
         }
       }
     }
-    if (mode === "seasonal" && displayConfig.slotSeasonalYearCount?.[slot] === undefined) {
-      patch.slotSeasonalYearCount = {
-        ...displayConfig.slotSeasonalYearCount,
-        [slot]: DEFAULT_SEASONAL_YEAR_COUNT,
-      };
-    }
     onUpdateDisplayConfig(patch);
   }
 
-  function setSlotSeasonalYearCount(slot: number, count: number) {
-    onUpdateDisplayConfig({
-      slotSeasonalYearCount: {
-        ...displayConfig.slotSeasonalYearCount,
-        [slot]: Math.max(2, Math.min(15, Math.floor(count))),
-      },
-    });
+  function seasonalYearControls(slot: number) {
+    const key = bySlot[slot]?.[0];
+    const series = key && chartPayload?.series.find((item) => (item.key ?? item.name) === key);
+    const years = series && chartPayload ? seasonalDataYears(chartPayload.categories, series.data) : [];
+    const saved = displayConfig.slotSeasonalYearRanges?.[slot];
+    const defaults = selectSeasonalYears(years, resolveSlotSeasonalYearCount(displayConfig.slotSeasonalYearCount, slot));
+    const start = saved?.start ?? defaults[0] ?? "";
+    const end = saved?.end ?? defaults.at(-1) ?? "";
+
+    function yearSelect(edge: "start" | "end", label: string) {
+      const value = edge === "start" ? start : end;
+      return (
+        <select
+          aria-label={label}
+          title={label}
+          className={`${ctrlSelect} min-w-16`}
+          value={value}
+          disabled={!years.length}
+          onChange={(event) => {
+            const year = event.target.value;
+            const range = edge === "start"
+              ? { start: year, end: year > end ? year : end }
+              : { start: year < start ? year : start, end: year };
+            onUpdateDisplayConfig({
+              slotSeasonalYearRanges: { ...displayConfig.slotSeasonalYearRanges, [slot]: range },
+            });
+          }}
+        >
+          {!years.includes(value) && <option value={value} disabled>{value || "—"}</option>}
+          {years.map((year) => <option key={year} value={year}>{year}</option>)}
+        </select>
+      );
+    }
+
+    return (
+      <div className="flex shrink-0 items-center gap-1 text-[11px] text-fs-muted">
+        {yearSelect("start", tr("开始年份"))}
+        {tr("至")}
+        {yearSelect("end", tr("结束年份"))}
+      </div>
+    );
   }
 
   function setSlotPieYear(slot: number, year: string) {
@@ -627,7 +656,7 @@ export function MacroChartIndicatorAssignment({
                 onChange={(e) => setSlotTitle(slot, e.target.value)}
                 disabled={!slotShowTitle(slot)}
                 placeholder={tr("图 {v0}", { v0: slot + 1 })}
-                className="min-w-0 flex-1 rounded border border-fs-border bg-fs-bg px-1.5 py-0.5 text-[11px] text-fs-secondary placeholder:text-fs-secondary disabled:opacity-40"
+                className="min-w-0 flex-1 basis-24 rounded border border-fs-border bg-fs-bg px-1.5 py-0.5 text-[11px] text-fs-secondary placeholder:text-fs-secondary disabled:opacity-40"
               />
               {slotMode(slot) === "timeSeries" ? (
                 <label
@@ -661,21 +690,7 @@ export function MacroChartIndicatorAssignment({
                 <option value="usFiscal">{tr("美国财政分析")}</option>
               </select>
               {slotMode(slot)==="usFiscal"?<select aria-label={tr("图{slot}财政分析内容",{slot:slot+1})} className={`${ctrlSelect} max-w-44`} value={displayConfig.slotFiscalViews?.[slot]??"A1"} onChange={e=>onUpdateDisplayConfig({slotFiscalViews:{...displayConfig.slotFiscalViews,[slot]:e.target.value as UsFiscalViewId}})}>{US_FISCAL_VIEW_IDS.map(id=><option key={id} value={id}>{id} {US_FISCAL_VIEW_LABELS[id]}</option>)}</select>:null}
-              {slotMode(slot) === "seasonal" ? (
-                <label className="flex shrink-0 items-center gap-0.5 text-[10px] text-fs-muted" title={tr("展示近几年")}>{tr("近")}<input
-                    type="number"
-                    min={2}
-                    max={15}
-                    value={resolveSlotSeasonalYearCount(displayConfig.slotSeasonalYearCount, slot)}
-                    onChange={(e) =>
-                      setSlotSeasonalYearCount(
-                        slot,
-                        parseIntSafe(e.target.value, DEFAULT_SEASONAL_YEAR_COUNT),
-                      )
-                    }
-                    className={`${ctrlNum} w-10`}
-                  />{tr("年")}</label>
-              ) : null}
+              {slotMode(slot) === "seasonal" ? seasonalYearControls(slot) : null}
               {slotMode(slot) === "pie" ? (
                 <select
                   value={displayConfig.slotPieYears?.[slot] ?? availableYears[0] ?? ""}
