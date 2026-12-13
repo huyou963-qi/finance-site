@@ -136,7 +136,7 @@ export async function listConstituentsBySector(
   const limit = opts?.limit && opts.limit > 0 ? Math.min(opts.limit, 600) : 600;
   const rows = await prisma.equitySecurity.findMany({
     where: { gicsSector: sector },
-    orderBy: [{ marketCap: "desc" }, { symbol: "asc" }],
+    orderBy: [{ marketCap: { sort: "desc", nulls: "last" } }, { symbol: "asc" }],
     take: limit,
   });
   return rows.map((r) => mapConstituentRow(r, sector));
@@ -174,7 +174,7 @@ export async function listConstituentsByIndustry(
   const limit = opts?.limit && opts.limit > 0 ? Math.min(opts.limit, 600) : 600;
   const rows = await prisma.equitySecurity.findMany({
     where: { gicsSector: sector, gicsIndustryCode: industryCode },
-    orderBy: [{ marketCap: "desc" }, { symbol: "asc" }],
+    orderBy: [{ marketCap: { sort: "desc", nulls: "last" } }, { symbol: "asc" }],
     take: limit,
   });
   return rows.map((r) => mapConstituentRow(r, sector));

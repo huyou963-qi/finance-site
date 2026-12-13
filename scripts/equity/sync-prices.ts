@@ -4,12 +4,14 @@
  *
  * Usage:
  *   npm run equity:sync-prices                           # 市值前 100 成分 + 11 Sector ETF + SPY + 大类资产代理
- *   npm run equity:sync-prices:daily                     # 每日盘后增量：SPY + 11 Sector ETF + 大类资产 + 最新 S&P500 全成分 + 活跃中大盘股
+ *   npm run equity:sync-prices:daily                     # 每日盘后增量：SPY + 11 Sector ETF + 大类资产 + 最新 S&P500 及 TOP3000 全成分，limit 仅限制附加数量
  *   npm run equity:sync-prices -- --limit=500            # 市值前 500
  *   npm run equity:sync-prices -- --symbols=AAPL,GME     # 任意美股代码（不限 S&P500）
  *   npm run equity:sync-prices -- --index-date=2026-08-31 # 指定 S&P500 宇宙快照
  *   npm run equity:sync-prices -- --full                 # 强制重拉全量历史（含拆股事件）
  */
+import { TOP_UNIVERSE_INDEX_CODE } from "../../src/lib/equity/fundamentalsUniverse";
+import { dailyPriceUniverse } from "../../src/lib/equity/dailyPriceUniverse";
 import { prisma } from "../../src/lib/prisma";
 import { syncSymbolFromRemote } from "../../src/lib/equity/equityPriceStore";
 import { BENCHMARK_ETF, SECTOR_ETF_SYMBOLS } from "../../src/lib/equity/gicsCatalog";
@@ -55,60 +57,35 @@ function latestCompletedTradingDay(): string {
   return cursor;
 }
 
-async function resolveDailySymbols(limit: number): Promise<string[]> {
-  const latestIndex = await prisma.indexConstituent.findFirst({
-    where: { indexCode: SP500_INDEX_CODE },
-    orderBy: { asOfDate: "desc" },
-    select: { asOfDate: true },
-  });
-  const [sp500Rows, coveredRows, topCapRows] = await Promise.all([
-    latestIndex
-      ? prisma.indexConstituent.findMany({
-          where: { indexCode: SP500_INDEX_CODE, asOfDate: latestIndex.asOfDate },
-          orderBy: { symbol: "asc" },
-          select: { symbol: true },
-        })
-      : Promise.resolve([] as { symbol: string }[]),
+async function resolveDailySymbols(limit: number, targetDay: string): Promise<string[]> {
+  async function currentMembers(indexCode: string) {
+    const head = await prisma.indexConstituent.findFirst({
+      where: { indexCode, asOfDate: { lte: new Date(targetDay + "T00:00:00Z") } },
+      orderBy: { asOfDate: "desc" }, select: { asOfDate: true },
+    });
+    if (!head) throw new Error("Missing daily price universe " + indexCode);
+    const rows = await prisma.indexConstituent.findMany({
+      where: { indexCode, asOfDate: head.asOfDate }, select: { symbol: true },
+      orderBy: { symbol: "asc" },
+    });
+    return rows.map(r => r.symbol);
+  }
+  const [sp, top, coverage, ranked] = await Promise.all([
+    currentMembers(SP500_INDEX_CODE), currentMembers(TOP_UNIVERSE_INDEX_CODE),
     prisma.equityPriceCoverage.findMany({
-      where: { notFound: false },
-      orderBy: [{ lastDate: "desc" }, { symbol: "asc" }],
-      take: limit,
+      where: { notFound: false, lastDate: { gte: new Date(shiftIsoDay(targetDay, -90)) } },
+      orderBy: [{ lastCheckedAt: { sort: "asc", nulls: "first" } }, { symbol: "asc" }],
       select: { symbol: true },
     }),
     prisma.equitySecurity.findMany({
-      orderBy: [{ marketCap: { sort: "desc", nulls: "last" } }, { symbol: "asc" }],
-      take: limit,
-      select: { symbol: true },
+      where: { marketCap: { gt: 0 } },
+      orderBy: [{ marketCap: "desc" }, { symbol: "asc" }], take: limit, select: { symbol: true },
     }),
   ]);
-
-  const ordered: string[] = [];
-  const seen = new Set<string>();
-  const add = (sym: string) => {
-    const key = sym.trim().toUpperCase();
-    if (!key || seen.has(key)) return;
-    seen.add(key);
-    ordered.push(key);
-  };
-
-  // ① 核心基准、11 只 Sector ETF、精选行业主题 ETF 与大类资产代理（始终优先同步）
-  add(BENCHMARK_ETF);
-  for (const s of SECTOR_ETF_SYMBOLS) add(s);
-  for (const s of CURATED_ETF_SYMBOLS) add(s);
-  for (const s of MACRO_ASSET_SYMBOLS) add(s);
-  // ② 最新 S&P 500 全部成分股
-  for (const r of sp500Rows) add(r.symbol);
-  // ③ 市值排名靠前的证券（NULLS LAST，修复旧版 NULL 顶掉大盘股的缺陷）
-  for (const r of topCapRows) {
-    if (ordered.length >= limit) break;
-    add(r.symbol);
-  }
-  // ④ 库内已有日线覆盖的活跃标的（如非标普中大盘股 TOL / RKT）
-  for (const r of coveredRows) {
-    if (ordered.length >= limit) break;
-    add(r.symbol);
-  }
-  return ordered;
+  return dailyPriceUniverse(
+    [BENCHMARK_ETF, ...SECTOR_ETF_SYMBOLS, ...CURATED_ETF_SYMBOLS, ...MACRO_ASSET_SYMBOLS, ...sp, ...top],
+    coverage.map(r => r.symbol), ranked.map(r => r.symbol), limit,
+  );
 }
 
 async function main() {
@@ -121,6 +98,7 @@ async function main() {
   const delayMs = Math.max(80, Number(argValue("--delay-ms") ?? 150) || 150);
   const concurrency = Math.max(1, Math.min(8, Number(argValue("--concurrency") ?? (daily ? 4 : 1)) || 1));
 
+  const targetDay = latestCompletedTradingDay();
   let symbols: string[];
   if (symbolsArg) {
     symbols = symbolsArg
@@ -139,7 +117,7 @@ async function main() {
     });
     symbols = members.map((row) => row.symbol);
   } else if (daily) {
-    symbols = await resolveDailySymbols(limit);
+    symbols = await resolveDailySymbols(limit, targetDay);
   } else {
     const rows = await prisma.equitySecurity.findMany({
       orderBy: [{ marketCap: { sort: "desc", nulls: "last" } }, { symbol: "asc" }],
@@ -169,7 +147,7 @@ async function main() {
     select: { symbol: true, lastDate: true, fullHistory: true },
   });
   const coverageMap = new Map(coverageRows.map((c) => [c.symbol, c]));
-  const targetDay = latestCompletedTradingDay();
+
 
   const queue: { symbol: string; sinceSec?: number }[] = [];
   let skippedFresh = 0;
@@ -191,6 +169,7 @@ async function main() {
     `syncing ${queue.length}/${symbols.length} symbols (skippedFresh=${skippedFresh}, targetDay=${targetDay}, concurrency=${concurrency}${full ? ", full" : ""})…`,
   );
 
+  if (hasFlag("--dry-run")) return;
   let ok = 0;
   let notFound = 0;
   let fail = 0;
@@ -222,9 +201,39 @@ async function main() {
 
   await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, queue.length)) }, () => worker()));
 
+  // Reprice previously verified market caps only. A new share basis requires reconciliation.
+  if (daily && !symbolsArg && !indexDate) {
+    const day = new Date(targetDay);
+    const repriced = await prisma.$executeRaw`
+      WITH eligible AS (
+        SELECT e.symbol, latest.shares_outstanding * b.close AS cap, e.market_cap_as_of AS prior
+        FROM mds.equity_security e
+        JOIN mds.equity_daily_bar b ON b.symbol=e.symbol AND b.date=${day}::date
+        JOIN mds.equity_daily_bar old ON old.symbol=e.symbol AND old.date=e.market_cap_as_of
+        CROSS JOIN LATERAL (
+          SELECT shares_outstanding, shares_anomaly, fiscal_date
+          FROM mds.equity_fundamental_snapshot f
+          WHERE f.symbol=e.symbol AND f.period_type='Q' AND f.first_reported_at<=b.date
+          ORDER BY fiscal_date DESC NULLS LAST LIMIT 1
+        ) latest
+        WHERE e.market_cap>0 AND e.market_cap_as_of<b.date AND b.close>0 AND b.volume>0
+          AND e.symbol=ANY(${symbols}) AND latest.shares_anomaly IS NULL AND latest.shares_outstanding>0
+          AND latest.fiscal_date>=b.date-180
+          AND abs(old.close*latest.shares_outstanding/e.market_cap-1)<0.000001
+          AND NOT EXISTS (SELECT 1 FROM mds.equity_split s WHERE s.symbol=e.symbol AND s.ex_date>latest.fiscal_date)
+      )
+      UPDATE mds.equity_security e SET market_cap=x.cap, market_cap_as_of=${day}::date, updated_at=now() AT TIME ZONE 'UTC'
+      FROM eligible x WHERE e.symbol=x.symbol AND e.market_cap_as_of=x.prior
+    `;
+    console.log({ repriced, targetDay });
+  }
+  const remaining = daily ? symbols.length - await prisma.equityPriceCoverage.count({
+    where: { symbol: { in: symbols }, lastDate: { gte: new Date(targetDay) }, notFound: false },
+  }) : null;
+  if (daily && (fail || (remaining ?? 0) > Math.max(10, symbols.length * 0.05))) process.exitCode = 1;
   console.log(
     JSON.stringify(
-      { attempted: queue.length, total: symbols.length, skippedFresh, targetDay, ok, notFound, fail },
+      { attempted: queue.length, total: symbols.length, skippedFresh, targetDay, ok, notFound, fail, remaining },
       null,
       2,
     ),

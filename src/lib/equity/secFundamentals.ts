@@ -1540,7 +1540,7 @@ export function extractQuarterlyFundamentals(
     if (!sanitizeWeightedShare(lines.sharesDiluted)) delete lines.sharesDiluted;
     if (!sanitizeWeightedShare(lines.sharesBasic)) delete lines.sharesBasic;
 
-    let sharesOutstanding: number | null = sharesPt?.val ?? null;
+    let sharesOutstanding: number | null = sharesPt && Number.isFinite(sharesPt.val) && sharesPt.val > 0 ? sharesPt.val : null;
     let sharesAnomaly: SharesAnomaly | null = null;
     if (sharesOutstanding != null && sharesSource != null) {
       const annDil = annualDilutedAt.get(q.end);

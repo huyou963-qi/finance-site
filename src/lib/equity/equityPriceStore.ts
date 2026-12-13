@@ -9,6 +9,7 @@
  * 设计依据：docs/research/US_EQUITY_STOCK_DRILLDOWN_DESIGN.md
  */
 
+import { validEquityQuote } from "./dailyPriceUniverse";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -73,6 +74,7 @@ async function upsertBars(
   symbol: string,
   bars: readonly YahooBar[],
   source: string,
+  db: Prisma.TransactionClient,
 ): Promise<number> {
   if (bars.length === 0) return 0;
 
@@ -87,7 +89,7 @@ async function upsertBars(
     const values = chunk.map(([daySec, b]) =>
       Prisma.sql`(${randomUUID()}::uuid, ${symbol}, ${dateOnly(daySec)}::date, ${b.open}, ${b.high}, ${b.low}, ${b.close}, ${b.adjClose}, ${b.volume}, ${source}, CURRENT_TIMESTAMP)`,
     );
-    written += await prisma.$executeRaw`
+    written += await db.$executeRaw`
       INSERT INTO "mds"."equity_daily_bar"
         ("id", "symbol", "date", "open", "high", "low", "close", "adj_close", "volume", "source", "updated_at")
       VALUES ${Prisma.join(values)}
@@ -105,13 +107,13 @@ async function upsertBars(
   return written;
 }
 
-async function upsertSplits(symbol: string, splits: readonly YahooSplit[]): Promise<void> {
+async function upsertSplits(symbol: string, splits: readonly YahooSplit[], db: Prisma.TransactionClient): Promise<void> {
   if (splits.length === 0) return;
   const values = splits.map(
     (s) =>
       Prisma.sql`(${randomUUID()}::uuid, ${symbol}, ${new Date(`${s.exDate}T00:00:00.000Z`)}::date, ${s.ratio}, ${s.numerator}, ${s.denominator})`,
   );
-  await prisma.$executeRaw`
+  await db.$executeRaw`
     INSERT INTO "mds"."equity_split"
       ("id", "symbol", "ex_date", "ratio", "numerator", "denominator")
     VALUES ${Prisma.join(values)}
@@ -145,8 +147,9 @@ async function readCoverage(symbols: string[]): Promise<Map<string, CoverageRow>
 async function writeCoverage(
   symbol: string,
   patch: Partial<Omit<CoverageRow, "symbol">>,
+  db: Prisma.TransactionClient = prisma,
 ): Promise<void> {
-  await prisma.equityPriceCoverage.upsert({
+  await db.equityPriceCoverage.upsert({
     where: { symbol },
     create: { symbol, ...patch },
     update: patch,
@@ -172,26 +175,50 @@ export async function syncSymbolFromRemote(
       interval: "1d",
     });
 
+    // A new split changes the scale of all Yahoo quotes, including history outside the tail.
+    if (!wantFull && chart.splits.length) {
+      const known = await prisma.equitySplit.findMany({
+        where: { symbol: sym, exDate: { in: chart.splits.map(s => new Date(s.exDate)) } },
+        select: { exDate: true, ratio: true },
+      });
+      if (chart.splits.some(s => !known.some(k => k.exDate.toISOString().slice(0, 10) === s.exDate && k.ratio === s.ratio))) {
+        return syncSymbolFromRemote(sym, { full: true });
+      }
+    }
     if (chart.bars.length === 0) {
       await writeCoverage(sym, { lastCheckedAt: new Date() });
       return null;
     }
 
-    await upsertBars(sym, chart.bars, "yahoo");
-    // 拆股只在全量拉取时可靠（增量窗口不含历史事件）
-    if (wantFull) await upsertSplits(sym, chart.splits);
+    // Exclude non-equity proxies (forex, yields, futures, crypto) with other price conventions.
+    const quotes = /^[A-Z][A-Z0-9.-]*$/.test(sym) ? chart.bars.filter(validEquityQuote) : chart.bars;
+    if (quotes.length !== chart.bars.length) {
+      console.warn("equity quote rejected", sym, chart.bars.length - quotes.length);
+      if (!quotes.length || quotes.at(-1) !== chart.bars.at(-1)) throw new Error("Invalid closing quote " + sym);
+    }
+    const first = toUtcDayStartSec(quotes[0]!.time);
+    const last = toUtcDayStartSec(quotes[quotes.length - 1]!.time);
+    // A split changes the entire price scale. Never leave a partially rewritten series.
+    await prisma.$transaction(async db => {
+      if (wantFull && chart.splits.length) {
+        const prior = await db.equityDailyBar.findMany({ where: { symbol: sym }, select: { date: true } });
+        const days = new Set(quotes.map(b => toUtcDayStartSec(b.time)));
+        if (prior.some(b => !days.has(b.date.getTime() / 1000))) {
+          throw new Error("Incomplete history for split refresh " + sym);
+        }
+      }
+      await upsertBars(sym, quotes, "yahoo", db);
+      if (wantFull) await upsertSplits(sym, chart.splits, db);
+      await writeCoverage(sym, {
+        lastCheckedAt: new Date(),
+        notFound: false,
+        source: "yahoo",
+        lastDate: dateOnly(last),
+        ...(wantFull ? { firstDate: dateOnly(first), fullHistory: true } : {}),
+      }, db);
+    }, { timeout: 60_000 });
 
-    const first = toUtcDayStartSec(chart.bars[0]!.time);
-    const last = toUtcDayStartSec(chart.bars[chart.bars.length - 1]!.time);
-    await writeCoverage(sym, {
-      lastCheckedAt: new Date(),
-      notFound: false,
-      source: "yahoo",
-      lastDate: dateOnly(last),
-      ...(wantFull ? { firstDate: dateOnly(first), fullHistory: true } : {}),
-    });
-
-    return { barCount: chart.bars.length, splitCount: chart.splits.length, source: "yahoo" };
+    return { barCount: quotes.length, splitCount: chart.splits.length, source: "yahoo" };
   } catch (e) {
     if (e instanceof YahooSymbolNotFoundError) {
       await writeCoverage(sym, { notFound: true, lastCheckedAt: new Date() });

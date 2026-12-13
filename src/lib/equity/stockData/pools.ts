@@ -67,7 +67,7 @@ export async function loadPoolMembers(id: string): Promise<PoolMember[] | null> 
     if (!isGicsSector(sector)) return null;
     const rows = await prisma.equitySecurity.findMany({
       where: { gicsSector: sector },
-      orderBy: [{ marketCap: "desc" }, { symbol: "asc" }],
+      orderBy: [{ marketCap: { sort: "desc", nulls: "last" } }, { symbol: "asc" }],
       select: { symbol: true, name: true },
     });
     return rows.map((r) => ({ symbol: r.symbol.replace(".", "-"), name: r.name }));
