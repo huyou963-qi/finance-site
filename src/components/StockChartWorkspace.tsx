@@ -65,8 +65,8 @@ import { useChartLayers } from "@/hooks/useChartLayers";
 import { useVisibleFeatures } from "@/hooks/useVisibleFeatures";
 import { MARKET_ADVANCED_OVERLAYS_FEATURE_ID } from "@/lib/access/featureCatalog";
 import {
-  resolvePriceScaleId,
-  type AxisBinding,
+  layerSeriesAxisTitle,
+  resolveDerivedLayerPlacements,
 } from "@/lib/chart/chartLayers";
 import {
   DEFAULT_EVENT_VIEW_FILTERS,
@@ -297,28 +297,49 @@ type CrosshairOhlcv = {
   layers?: { label: string; color: string; value: number | null }[];
 };
 
-/** Layer 绑到哪个 pane / priceScale */
-function resolveLayerPlacement(
-  axis: AxisBinding,
-  sub1Visible: boolean,
-  sub2Visible: boolean,
-): { paneIndex: number; priceScaleId: string } {
-  if (axis.mode === "pane") {
-    if (axis.paneSlot === "sub1" && sub1Visible) {
-      return { paneIndex: 1, priceScaleId: "right" };
+type LayerSubPaneGeom = {
+  top: number;
+  height: number;
+  left: number;
+  right: number;
+};
+
+/** 独立叠加副图顶部为左上角标签预留的像素高度（通过 scaleMargins 留白，避免遮挡曲线） */
+const LAYER_SUBPANE_LABEL_RESERVE_PX = 28;
+
+function sameLayerPaneGeom(
+  a: Record<number, LayerSubPaneGeom>,
+  b: Record<number, LayerSubPaneGeom>,
+): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    const idx = Number(key);
+    const va = a[idx];
+    const vb = b[idx];
+    if (!va || !vb) return false;
+    if (
+      Math.abs(va.top - vb.top) > 0.5 ||
+      Math.abs(va.height - vb.height) > 0.5 ||
+      Math.abs(va.left - vb.left) > 0.5 ||
+      Math.abs(va.right - vb.right) > 0.5
+    ) {
+      return false;
     }
-    if (axis.paneSlot === "sub2" && sub2Visible) {
-      return { paneIndex: sub1Visible ? 2 : 1, priceScaleId: "right" };
-    }
-    return {
-      paneIndex: 0,
-      priceScaleId: resolvePriceScaleId({
-        mode: "scale",
-        scaleId: `pane_fb_${axis.paneSlot}`,
-      }),
-    };
   }
-  return { paneIndex: 0, priceScaleId: resolvePriceScaleId(axis) };
+  return true;
+}
+
+function readPriceScaleWidth(
+  chart: IChartApi,
+  priceScaleId: "left" | "right",
+): number {
+  try {
+    return Math.max(0, chart.priceScale(priceScaleId).width());
+  } catch {
+    return 0;
+  }
 }
 
 function valueAtTime(
@@ -687,6 +708,10 @@ export function StockChartWorkspace({
     slot1: { top: number; height: number } | null;
     slot2: { top: number; height: number } | null;
   }>({ slot1: null, slot2: null });
+  /** 副图叠加指标所在 pane 的像素位置（相对 chart 容器），用于将标签定位在副图左上角 */
+  const [layerPaneGeom, setLayerPaneGeom] = useState<
+    Record<number, LayerSubPaneGeom>
+  >({});
   const rangeDragRef = useRef<{ start: number; cur: number } | null>(null);
   /** 多点画线草稿 + 十字跟随预览（虚线辅助） */
   const [plotDraft, setPlotDraft] = useState<DrawingDraftPreview | null>(null);
@@ -1011,6 +1036,45 @@ export function StockChartWorkspace({
       top: r0.top - ar.top,
       height: r0.height,
     });
+
+    const leftScaleWidth = readPriceScaleWidth(chart, "left");
+    const rightScaleWidth = readPriceScaleWidth(chart, "right");
+    const nextLayerPaneGeom: Record<number, LayerSubPaneGeom> = {};
+    const placedLayers = resolveDerivedLayerPlacements(
+      derivedLayersRef.current,
+      subPane1.visible,
+      subPane2.visible,
+    );
+    for (const placed of placedLayers) {
+      if (placed.paneIndex <= 0) continue;
+      const pane = panes[placed.paneIndex];
+      const paneEl = pane?.getHTMLElement();
+      if (!pane || !paneEl) continue;
+      const pr = paneEl.getBoundingClientRect();
+      const paneHeight = pane.getHeight() || pr.height;
+      nextLayerPaneGeom[placed.paneIndex] = {
+        top: pr.top - ar.top,
+        height: paneHeight,
+        left: leftScaleWidth,
+        right: rightScaleWidth,
+      };
+      if (placed.isDedicatedSubpane && paneHeight > 0) {
+        const topMargin = Math.max(
+          0.18,
+          Math.min(0.45, LAYER_SUBPANE_LABEL_RESERVE_PX / paneHeight),
+        );
+        try {
+          chart.priceScale(placed.priceScaleId, placed.paneIndex).applyOptions({
+            scaleMargins: { top: topMargin, bottom: 0.08 },
+          });
+        } catch {
+          /* scale may not exist yet */
+        }
+      }
+    }
+    setLayerPaneGeom((prev) =>
+      sameLayerPaneGeom(prev, nextLayerPaneGeom) ? prev : nextLayerPaneGeom,
+    );
 
     let slot1Geom: { top: number; height: number } | null = null;
     let slot2Geom: { top: number; height: number } | null = null;
@@ -1637,19 +1701,20 @@ export function StockChartWorkspace({
 
     // 多资产 / 基本面 Layer（结构变才重建；数据走独立 setData effect）
     nativeHandlesRef.current.layerSeries = [];
-    const derivedSnapshot = derivedLayersRef.current;
-    let layerPaneIndex = nSub + 1;
-    const layerPaneCount = derivedSnapshot.filter(layer => layer.axis.mode === "subpane").length;
+    const placedLayersSnapshot = resolveDerivedLayerPlacements(
+      derivedLayersRef.current,
+      subPane1.visible,
+      subPane2.visible,
+    );
+    const layerPaneCount = placedLayersSnapshot.filter(
+      (layer) => layer.isDedicatedSubpane,
+    ).length;
     for (let i = 0; i < layerPaneCount; i++) {
       const pane = chart.addPane();
       pane.setStretchFactor(layerPaneCount > 2 ? 15 : 22);
     }
-    for (const d of derivedSnapshot) {
-      const place = d.axis.mode === "subpane" ? { paneIndex: layerPaneIndex++, priceScaleId: "right" } : resolveLayerPlacement(
-        d.axis,
-        subPane1.visible,
-        subPane2.visible,
-      );
+    for (const d of placedLayersSnapshot) {
+      const formattedTitle = d.unit ? `${d.label} · ${tx(d.unit)}` : d.label;
       const s = chart.addSeries(
         LineSeries,
         {
@@ -1657,20 +1722,20 @@ export function StockChartWorkspace({
           lineWidth: d.lineWidth,
           priceLineVisible: false,
           lastValueVisible: true,
-          title: d.unit ? `${d.label} · ${tx(d.unit)}` : d.label,
+          title: layerSeriesAxisTitle(d.paneIndex, formattedTitle),
           ...(d.fixedRange ? { autoscaleInfoProvider: () => ({ priceRange: d.fixedRange! }) } : {}),
           ...(d.unit === "%" ? { priceFormat: { type: "percent" as const } } : {}),
-          priceScaleId: place.priceScaleId,
+          priceScaleId: d.priceScaleId,
           lineType:
             d.style === "step" ? LineType.WithSteps : LineType.Simple,
         },
-        place.paneIndex,
+        d.paneIndex,
       );
       if (d.points.length) s.setData(d.renderPoints ?? d.points);
       nativeHandlesRef.current.layerSeries.push({ id: d.layerId, api: s });
-      if (place.priceScaleId !== "right" && place.priceScaleId !== "left") {
+      if (d.priceScaleId !== "right" && d.priceScaleId !== "left") {
         try {
-          chart.priceScale(place.priceScaleId, place.paneIndex).applyOptions({
+          chart.priceScale(d.priceScaleId, d.paneIndex).applyOptions({
             scaleMargins: { top: 0.08, bottom: 0.08 },
           });
         } catch {
@@ -2745,24 +2810,102 @@ export function StockChartWorkspace({
               : "h-full w-full min-h-[520px]"
           }
         />
-        {layersApi.derived.length > 0 ? (
-          <div className="pointer-events-none absolute left-2 top-2 z-[18] flex max-w-[min(70%,20rem)] flex-col gap-0.5 rounded border border-fs-border/60 bg-white/85 px-2 py-1 text-[10px] shadow-sm backdrop-blur-[1px]">
-            {layersApi.derived.map((d) => (
-              <div key={d.layerId} className="flex items-center gap-1.5 truncate">
-                <span
-                  className="inline-block h-1.5 w-3 shrink-0 rounded-sm"
-                  style={{ background: d.color }}
-                />
-                <span className="truncate text-fs-secondary">{tx(d.label)}</span>
-                {d.lastValue != null ? (
-                  <span className="ml-auto font-mono text-fs-text">
-                    {d.lastValue.toPrecision(4)}
-                  </span>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        ) : null}
+        {(() => {
+          const placed = resolveDerivedLayerPlacements(
+            layersApi.derived,
+            subPane1.visible,
+            subPane2.visible,
+          );
+          const mainPaneLayers = placed.filter((d) => d.paneIndex === 0);
+          const subPaneGroups = new Map<
+            number,
+            { isDedicatedSubpane: boolean; layers: typeof placed }
+          >();
+          for (const item of placed) {
+            if (item.paneIndex <= 0) continue;
+            const existing = subPaneGroups.get(item.paneIndex);
+            if (existing) {
+              existing.layers.push(item);
+            } else {
+              subPaneGroups.set(item.paneIndex, {
+                isDedicatedSubpane: item.isDedicatedSubpane,
+                layers: [item],
+              });
+            }
+          }
+          return (
+            <>
+              {mainPaneLayers.length > 0 ? (
+                <div className="pointer-events-none absolute left-2 top-2 z-[18] flex max-w-[min(70%,20rem)] flex-col gap-0.5 rounded border border-fs-border/60 bg-white/85 px-2 py-1 text-[10px] shadow-sm backdrop-blur-[1px]">
+                  {mainPaneLayers.map((d) => (
+                    <div key={d.layerId} className="flex items-center gap-1.5 truncate">
+                      <span
+                        className="inline-block h-1.5 w-3 shrink-0 rounded-sm"
+                        style={{ background: d.color }}
+                      />
+                      <span className="truncate text-fs-secondary">{tx(d.label)}</span>
+                      {d.lastValue != null ? (
+                        <span className="ml-auto font-mono text-fs-text">
+                          {d.lastValue.toPrecision(4)}
+                        </span>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              {Array.from(subPaneGroups.entries()).map(([paneIndex, group]) => {
+                const geom = layerPaneGeom[paneIndex];
+                if (!geom) return null;
+                const topOffset = group.isDedicatedSubpane
+                  ? 6
+                  : SUB_PANE_TOOLBAR_PX + 4;
+                return (
+                  <div
+                    key={paneIndex}
+                    className="pointer-events-none absolute z-[18] flex flex-col items-start gap-1"
+                    style={{
+                      top: geom.top + topOffset,
+                      left: geom.left + 8,
+                      right: geom.right + 8,
+                    }}
+                  >
+                    {group.layers.map((d) => {
+                      const labelText = d.unit
+                        ? `${tx(d.label)} · ${tx(d.unit)}`
+                        : tx(d.label);
+                      const displayValue =
+                        crosshairOhlcv?.time != null
+                          ? (valueAtTime(d.points, crosshairOhlcv.time) ?? d.lastValue)
+                          : d.lastValue;
+                      return (
+                        <div
+                          key={d.layerId}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded border border-fs-border/60 bg-white/85 px-2 py-0.5 text-[11px] leading-tight shadow-sm backdrop-blur-[1px]"
+                          title={labelText}
+                        >
+                          <span
+                            className="inline-block h-2 w-2 shrink-0 rounded-full"
+                            style={{ background: d.color }}
+                          />
+                          <span className="min-w-0 truncate text-fs-secondary">
+                            {labelText}
+                          </span>
+                          {displayValue != null ? (
+                            <span className="shrink-0 font-mono text-fs-text">
+                              {d.unit === "%"
+                                ? `${displayValue.toFixed(2)}%`
+                                : displayValue.toPrecision(4)}
+                            </span>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </>
+          );
+        })()}
         <StockChartSubPaneChrome
           slotPanes={slotPanes}
           slotUnavailable={slotUnavailable}

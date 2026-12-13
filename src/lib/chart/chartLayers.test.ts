@@ -6,6 +6,8 @@ import {
   CHART_LAYER_MAX,
   createChartLayer,
   defaultAxisForSource,
+  layerSeriesAxisTitle,
+  resolveDerivedLayerPlacements,
   sanitizeChartLayersPrefs,
 } from "./chartLayers";
 
@@ -54,5 +56,46 @@ describe("chartLayers", () => {
         (l) => l.source.kind === "expr" && /AAPL\s*\/\s*SPY/.test(l.source.expr),
       ),
     );
+  });
+
+  it("places dedicated subpane layers after visible technical subpanes and suppresses axis title on subpanes", () => {
+    const placedHidden = resolveDerivedLayerPlacements(
+      [
+        { layerId: "main", axis: { mode: "left" } },
+        { layerId: "corr", axis: { mode: "subpane" } },
+        { layerId: "beta", axis: { mode: "subpane" } },
+      ],
+      false,
+      false,
+    );
+    assert.deepEqual(
+      placedHidden.map((p) => ({
+        layerId: p.layerId,
+        paneIndex: p.paneIndex,
+        isDedicatedSubpane: p.isDedicatedSubpane,
+      })),
+      [
+        { layerId: "main", paneIndex: 0, isDedicatedSubpane: false },
+        { layerId: "corr", paneIndex: 1, isDedicatedSubpane: true },
+        { layerId: "beta", paneIndex: 2, isDedicatedSubpane: true },
+      ],
+    );
+
+    const placedWithSub1 = resolveDerivedLayerPlacements(
+      [
+        { layerId: "onSub1", axis: { mode: "pane", paneSlot: "sub1" } },
+        { layerId: "corr", axis: { mode: "subpane" } },
+      ],
+      true,
+      false,
+    );
+    assert.equal(placedWithSub1[0]?.paneIndex, 1);
+    assert.equal(placedWithSub1[0]?.isDedicatedSubpane, false);
+    assert.equal(placedWithSub1[1]?.paneIndex, 2);
+    assert.equal(placedWithSub1[1]?.isDedicatedSubpane, true);
+
+    assert.equal(layerSeriesAxisTitle(0, "XAUUSD · USD/盎司"), "XAUUSD · USD/盎司");
+    assert.equal(layerSeriesAxisTitle(1, "滚动相关性 · 相关系数"), "");
+    assert.equal(layerSeriesAxisTitle(2, "滚动 Beta"), "");
   });
 });

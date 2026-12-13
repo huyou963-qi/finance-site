@@ -444,6 +444,79 @@ export function applyLayerTemplate(
   return out;
 }
 
+export type ResolvedLayerPlacement = {
+  paneIndex: number;
+  priceScaleId: string;
+  isDedicatedSubpane: boolean;
+};
+
+/** 单个叠加层的窗格与坐标轴映射（独立副图由批量解析按顺序递增分配） */
+export function resolveLayerPlacement(
+  axis: AxisBinding,
+  sub1Visible: boolean,
+  sub2Visible: boolean,
+): ResolvedLayerPlacement {
+  if (axis.mode === "pane") {
+    if (axis.paneSlot === "sub1" && sub1Visible) {
+      return { paneIndex: 1, priceScaleId: "right", isDedicatedSubpane: false };
+    }
+    if (axis.paneSlot === "sub2" && sub2Visible) {
+      return {
+        paneIndex: sub1Visible ? 2 : 1,
+        priceScaleId: "right",
+        isDedicatedSubpane: false,
+      };
+    }
+    return {
+      paneIndex: 0,
+      priceScaleId: resolvePriceScaleId({
+        mode: "scale",
+        scaleId: `pane_fb_${axis.paneSlot}`,
+      }),
+      isDedicatedSubpane: false,
+    };
+  }
+  return {
+    paneIndex: 0,
+    priceScaleId: resolvePriceScaleId(axis),
+    isDedicatedSubpane: false,
+  };
+}
+
+/** 批量解析派生叠加层的窗格位置，保证建图、布局测量与副图左上角标签一致 */
+export function resolveDerivedLayerPlacements<
+  T extends { layerId: string; axis: AxisBinding },
+>(
+  layers: readonly T[],
+  sub1Visible: boolean,
+  sub2Visible: boolean,
+): Array<T & ResolvedLayerPlacement> {
+  const nSub = (sub1Visible ? 1 : 0) + (sub2Visible ? 1 : 0);
+  let nextSubpaneIndex = nSub + 1;
+  return layers.map((layer) => {
+    const placement =
+      layer.axis.mode === "subpane"
+        ? {
+            paneIndex: nextSubpaneIndex++,
+            priceScaleId: "right",
+            isDedicatedSubpane: true,
+          }
+        : resolveLayerPlacement(layer.axis, sub1Visible, sub2Visible);
+    return { ...layer, ...placement };
+  });
+}
+
+/**
+ * 副图叠加层不在价格轴内侧绘制长标题（避免挡住副图内容，改由副图左上角标签展示）；
+ * 主图叠加层维持原有坐标轴标题。
+ */
+export function layerSeriesAxisTitle(
+  paneIndex: number,
+  formattedLabel: string,
+): string {
+  return paneIndex > 0 ? "" : formattedLabel;
+}
+
 /** LWC priceScaleId：right 用默认 ""；left 用 "left"；scale/pane 用自定义 */
 export function resolvePriceScaleId(axis: AxisBinding): string {
   if (axis.mode === "right") return "right";
