@@ -13,6 +13,7 @@
  */
 
 import type { QuarterFundamentalRow } from "./ttm";
+import { resolveQuarterEbit, resolveQuarterInterestBurden } from "./fundamentalRatios";
 import { detectStatementProfile, type StatementLines, type StatementProfile } from "./statementTemplate";
 
 export type DimensionId = "growth" | "profitability" | "quality" | "cashflow" | "balance" | "efficiency";
@@ -217,14 +218,9 @@ function depreciation(s: QuarterSeries, q: OverviewQuarter): number | null {
   return s.line(q, "depreciationAmortization") ?? s.line(q, "depreciationAmortizationIs");
 }
 
-/** 营业利润；不列营业利润小计的公司（能源、REIT 常见）退化为 EBIT = 税前利润 + 利息费用 */
-function operatingIncome(s: QuarterSeries, q: OverviewQuarter): number | null {
-  const direct = s.line(q, "operatingIncome");
-  if (direct != null) return direct;
-  if (q.revenue != null && q.opMargin != null) return q.revenue * q.opMargin;
-  const pretax = s.line(q, "pretaxIncome");
-  const interest = s.line(q, "interestExpense");
-  return pretax != null && interest != null ? pretax + Math.abs(interest) : null;
+/** 营业利润；不列营业利润小计的公司（能源、REIT、住宅建筑商）退化为 EBIT = 税前利润 + 利息费用（含资本化利息转入成本） */
+function operatingIncome(_s: QuarterSeries, q: OverviewQuarter): number | null {
+  return resolveQuarterEbit(q);
 }
 
 /**
@@ -532,10 +528,7 @@ function generalBalance(s: QuarterSeries): DimensionChart {
         data: s.map((_q, i) =>
           divPos(
             s.ttm(i, (x) => operatingIncome(s, x)),
-            s.ttm(i, (x) => {
-              const v = s.line(x, "interestExpense");
-              return v == null ? null : Math.abs(v);
-            }),
+            s.ttm(i, (x) => resolveQuarterInterestBurden(x)),
           ),
         ),
       },

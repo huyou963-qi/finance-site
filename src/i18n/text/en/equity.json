@@ -2032,5 +2032,9 @@
   "正在读取我的模板…": "Loading my templates…",
   "行业 / 专题模板": "Sector / theme templates",
   "包含公司、表格指标与图表，一键还原整套研究。": "Includes stocks, table metrics & charts to restore a full workflow.",
-  "固定财务 / 估值 / 技术维度，默认保留当前所选公司。": "Fixed financial, valuation or technical views; keeps your current stocks."
+  "固定财务 / 估值 / 技术维度，默认保留当前所选公司。": "Fixed financial, valuation or technical views; keeps your current stocks.",
+  "发生利息总额（含资本化）": "Total interest incurred (incl. capitalized)",
+  "资本化利息转入营业成本": "Capitalized interest amortized to COGS",
+  "EBITDA（TTM，推导）": "EBITDA (TTM, derived)",
+  "EV / EBITDA（TTM）": "EV / EBITDA (TTM)"
 }

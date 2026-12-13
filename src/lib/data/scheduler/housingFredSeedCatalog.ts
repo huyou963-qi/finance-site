@@ -42,7 +42,7 @@ function housingFredSourceMeta(fredId: string): { source: string; sourceUpdateNo
     return { source: "Census/FRED", sourceUpdateNote: "新屋销售月报（New Residential Sales）" };
   }
   if (fredId === "EXHOSLUSM495S") {
-    return { source: "NAR/FRED", sourceUpdateNote: "成屋销售月报（NAR 许可仅滚动提供近 1 年历史，站内持续累积；长周期分析可用 HSN1F/HOUST/PERMIT）" };
+    return { source: "NAR/FRED (历史补全: HUD USHMC)", sourceUpdateNote: "成屋销售月报（最新滚动期由 FRED 接续更新；2012-01 起月度长历史由美国住建部 HUD HousingDemand.xlsx 同口径补全；1968 起年度历史见 mds:hud_us_existing_home_sales_annual）" };
   }
   if (fredId === "HPIPONM226S") {
     return { source: "FHFA/FRED", sourceUpdateNote: "FHFA 购房房价指数月报（Purchase-Only，季调，1991 起）" };

@@ -29,7 +29,16 @@ const fields = {
   operatingIncome: [["OperatingIncomeLoss"], ["ProfitLossFromOperatingActivities"]],
   currentAssets: [["AssetsCurrent"], ["CurrentAssets"]],
   currentLiabilities: [["LiabilitiesCurrent"], ["CurrentLiabilities"]],
-  inventory: [["InventoryNet"], ["Inventories"]],
+  inventory: [
+    [
+      "InventoryNet",
+      "InventoryOperativeBuilders",
+      "InventoryRealEstate",
+      "RealEstateInventory",
+      "InventoryRealEstateHeldForSale",
+    ],
+    ["Inventories"],
+  ],
   investingCashFlow: [["NetCashProvidedByUsedInInvestingActivities"], ["CashFlowsFromUsedInInvestingActivities"]],
   financingCashFlow: [["NetCashProvidedByUsedInFinancingActivities"], ["CashFlowsFromUsedInFinancingActivities"]],
 } as const;

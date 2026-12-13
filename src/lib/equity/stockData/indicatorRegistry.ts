@@ -34,7 +34,7 @@ export type SecurityField =
   | "marketCap" | "website" | "statementProfile" | "latestFiscalDate" | "latestReportedAt";
 
 export type RatioField =
-  | "roeTtm" | "roaTtm" | "netMarginTtm" | "assetTurnoverTtm" | "equityMultiplier" | "debtRatio"
+  | "roeTtm" | "roaTtm" | "netMarginTtm" | "ebitdaTtm" | "assetTurnoverTtm" | "equityMultiplier" | "debtRatio"
   | "netDebt" | "payoutRatioTtm" | "buybackRate" | "bvps" | "fcfPerShareTtm" | "epsTtm" | "ffoPerShareTtm"
   | "ocfToNetIncome" | "accrualsToAssets" | "currentRatio" | "interestCoverage";
 
@@ -42,7 +42,7 @@ export type GrowthField = "revenueYoY" | "epsYoY" | "revenueAccel";
 
 /** 估值：全部由 factorCompute.computeFundamentalFactors 的收益率口径换算，市值取截止日 */
 export type ValuationField =
-  | "marketCap" | "pe" | "pb" | "ps" | "evToOcf"
+  | "marketCap" | "pe" | "pb" | "ps" | "evToOcf" | "evToEbitda"
   | "earningsYield" | "fcfYield" | "dividendYield" | "buybackYield";
 
 export type PriceField = "close" | "rangeReturn" | "rangeAmount" | "rangeTurnover";
@@ -145,13 +145,18 @@ export const INDICATORS: readonly RegisteredIndicator[] = [
     path: [ROOT_FS, STATEMENT_NAMES[line.statement], line.group],
     unit: unitOfLine(line.kind),
     params: lineParams(line.kind),
-    note: line.outflow ? "现金流出按负数显示" : undefined,
+    note: line.code === "ebitda"
+      ? "仅收发行人直接披露的 XBRL EBITDA 标签（美股极少打标）；推导口径请用 ratio.ebitdaTtm 与 val.evToEbitda"
+      : line.outflow
+        ? "现金流出按负数显示"
+        : undefined,
     source: { kind: "statement", line },
   })),
 
   ratio("盈利能力", "roeTtm", "ROE（TTM）", "pct", "滚动 4 季净利润 / 平均股东权益"),
   ratio("盈利能力", "roaTtm", "ROA（TTM）", "pct", "滚动 4 季净利润 / 平均总资产"),
   ratio("盈利能力", "netMarginTtm", "净利率（TTM）", "pct", "滚动 4 季净利润 / 滚动 4 季营收"),
+  ratio("盈利能力", "ebitdaTtm", "EBITDA（TTM，推导）", "money", "滚动 4 季（营业利润或 EBIT + 折旧摊销），读时计算不落库；美股财报极少直接打标 fs.ebitda"),
   ratio("营运与杠杆", "assetTurnoverTtm", "总资产周转率（TTM）", "multiple", "滚动 4 季营收 / 平均总资产"),
   ratio("营运与杠杆", "equityMultiplier", "权益乘数", "multiple", "平均总资产 / 平均股东权益"),
   ratio("营运与杠杆", "debtRatio", "资产负债率", "pct", "期末总负债 / 总资产"),
@@ -159,7 +164,7 @@ export const INDICATORS: readonly RegisteredIndicator[] = [
   ratio("盈余质量", "ocfToNetIncome", "现金含量（TTM）", "multiple", "滚动 4 季经营现金流 / 滚动 4 季净利润；净利≤0 时无法计算"),
   ratio("盈余质量", "accrualsToAssets", "应计比率（TTM）", "pct", "（滚动 4 季净利 − 滚动 4 季经营现金流）/ 平均总资产；越高盈余质量越差"),
   ratio("营运与杠杆", "currentRatio", "流动比率", "multiple", "期末流动资产 / 流动负债；缺披露时无法计算"),
-  ratio("营运与杠杆", "interestCoverage", "利息保障倍数（TTM）", "multiple", "滚动 4 季营业利润 / 滚动 4 季利息费用绝对值；缺披露或利息为 0 时无法计算"),
+  ratio("营运与杠杆", "interestCoverage", "利息保障倍数（TTM）", "multiple", "滚动 4 季 EBIT / 滚动 4 季利息负担（利润表利息费用；住宅建筑商等利息资本化公司取发生利息总额）；缺披露或利息为 0 时无法计算"),
   ratio("股东回报", "payoutRatioTtm", "派息率（TTM）", "pct", "滚动 4 季分红 / 滚动 4 季净利润"),
   ratio("股东回报", "buybackRate", "近 4 季净回购率", "pct", "（4 季前股本 − 期末股本）/ 4 季前股本"),
   ratio("每股指标", "epsTtm", "EPS（TTM）", "perShare", "滚动 4 季稀释 EPS 之和"),
@@ -175,6 +180,7 @@ export const INDICATORS: readonly RegisteredIndicator[] = [
   valuation("pb", "市净率 PB", "multiple", "截止日市值 / 截止日前已披露的最新股东权益"),
   valuation("ps", "市销率 PS（TTM）", "multiple", "截止日市值 / 截止日前已披露的滚动 4 季营收"),
   valuation("evToOcf", "EV / 经营现金流（TTM）", "multiple", "（市值 + 长期债务 − 现金）/ 滚动 4 季经营现金流"),
+  valuation("evToEbitda", "EV / EBITDA（TTM）", "multiple", "（市值 + 长期债务 − 现金）/ 滚动 4 季推导 EBITDA（EBIT + 折旧摊销）；EBITDA ≤ 0 时留空"),
   valuation("earningsYield", "盈利收益率（E/P）", "pct", "滚动 4 季净利润 / 截止日市值，即 PE 的倒数"),
   valuation("fcfYield", "自由现金流收益率", "pct", "滚动 4 季（经营现金流 − 资本开支）/ 截止日市值"),
   valuation("dividendYield", "股息率（TTM）", "pct", "滚动 4 季分红 / 截止日市值"),

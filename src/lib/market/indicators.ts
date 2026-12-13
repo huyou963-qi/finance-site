@@ -34,8 +34,23 @@ const HOUSING_PRICE_ALIASES: Record<string, readonly string[]> = {
   USSTHPI: ["FHFA", "FHFA房价", "FHFA全交易房价", "美国FHFA房价", "FHFA All-Transactions House Price Index"],
 };
 
+const US_HOUSING_OFFICIAL_ALIASES: Record<string, readonly string[]> = {
+  nahb_us_hmi_sa: ["NAHB", "NAHB HMI", "NAHB建筑商信心", "NAHB建筑商信心指数", "美国NAHB建筑商信心", "建筑商信心", "建筑商信心指数", "住宅建筑商信心指数", "住宅建筑商指数", "homebuilder confidence", "home builder confidence", "housing market index"],
+  nahb_us_hmi_present_sa: ["NAHB", "NAHB当前销售", "建筑商当前销售", "HMI present sales"],
+  nahb_us_hmi_future_6m_sa: ["NAHB", "NAHB销售预期", "建筑商销售预期", "HMI future sales"],
+  nahb_us_hmi_traffic_sa: ["NAHB", "NAHB买家客流", "建筑商客流", "HMI buyer traffic"],
+  fhfa_nmdb_us_effective_mortgage_rate_upb: ["存量房贷利率", "存量房贷加权平均利率", "加权平均房贷利率", "有效房贷利率", "effective mortgage rate", "NMDB", "FHFA NMDB", "outstanding mortgage rate"],
+  fhfa_nmdb_us_effective_mortgage_rate_count: ["存量房贷平均利率", "存量房贷利率", "effective mortgage rate", "NMDB"],
+  fhfa_nmdb_us_mortgage_share_lt_3: ["存量房贷利率分布", "低息房贷占比", "锁息效应", "lock-in effect", "NMDB"],
+  fhfa_nmdb_us_mortgage_share_3_4: ["存量房贷利率分布", "锁息效应", "NMDB"],
+  fhfa_nmdb_us_mortgage_share_4_5: ["存量房贷利率分布", "锁息效应", "NMDB"],
+  fhfa_nmdb_us_mortgage_share_5_6: ["存量房贷利率分布", "锁息效应", "NMDB"],
+  fhfa_nmdb_us_mortgage_share_ge_6: ["存量房贷利率分布", "高息房贷占比", "锁息效应", "NMDB"],
+  hud_us_existing_home_sales_annual: ["成屋销售", "成屋销售长历史", "成屋销售年度", "existing home sales", "HUD existing home sales"],
+};
+
 const INDICATOR_HISTORY_NOTES: Record<string, string> = {
-  EXHOSLUSM495S: "NAR 许可限制 FRED 仅滚动提供近 1 年历史，站内持续向后累积；若需 2000 年前长周期住房销量分析，请改用新屋销售（fred:HSN1F，1963 起）、新屋开工（fred:HOUST，1959 起）或建筑许可（fred:PERMIT，1960 起）。",
+  EXHOSLUSM495S: "最新滚动月度期由 FRED 接续更新；2012-01 起月度长历史由美国住建部 HUD HousingDemand.xlsx 同口径补全（重叠期与 FRED 逐月一致）；1968 起年度成屋销售可查 mds:hud_us_existing_home_sales_annual。",
 };
 
 const NAHB_QUERY_PATTERN = /\bnahb\b|建筑商信心|住宅建筑商指数|home\s*builder\s*confidence|housing\s*market\s*index/i;
@@ -115,7 +130,7 @@ export function describeIndicator(row: Instrument) {
     unit: known?.unit ?? row.unit, nativeUnit: row.unit, currency: known?.currency ?? m.currency ?? null,
     market: inferInstrumentCountryCode(row), location: known?.location ?? m.location ?? m.countryNameZh ?? null,
     instrumentType, basis,
-    aliases: known?.aliases ?? WPSR_ALIASES[row.code] ?? housing?.aliases ?? HOUSING_PRICE_ALIASES[row.fredSeriesId ?? ""] ?? [],
+    aliases: known?.aliases ?? WPSR_ALIASES[row.code] ?? US_HOUSING_OFFICIAL_ALIASES[row.code] ?? housing?.aliases ?? HOUSING_PRICE_ALIASES[row.fredSeriesId ?? ""] ?? [],
     historyNote: INDICATOR_HISTORY_NOTES[row.fredSeriesId ?? ""] ?? null,
     contractMonth: null,
     continuousContractRule: instrumentType === "futures" ? (row.code === "nymex_wti_futures" ? "Yahoo CL=F 连续合约；供应商未公开可核实的逐日换月表，不视为固定月份合约" : "未知，不自动推断换月或复权规则") : null,
@@ -156,7 +171,10 @@ export async function searchMarketIndicators(raw: unknown, options?: { unrestric
     return normalized === subject || tokens.some(token => normalized.includes(token));
   });
   const ids = Object.entries(ENERGY_IDENTITIES).filter(([, x]) => matchesAlias(x.aliases)).map(([id]) => id);
-  const codes = Object.entries(WPSR_ALIASES).filter(([, aliases]) => matchesAlias(aliases)).map(([code]) => code);
+  const codes = [
+    ...Object.entries(WPSR_ALIASES).filter(([, aliases]) => matchesAlias(aliases)).map(([code]) => code),
+    ...Object.entries(US_HOUSING_OFFICIAL_ALIASES).filter(([, aliases]) => matchesAlias([...aliases])).map(([code]) => code),
+  ];
   if (tokens.includes("cpi")) ids.push(...Object.keys(CPI_BASIS));
   ids.push(...HOUSING_ACTIVITY.filter(item => item.measure === housingRequest?.measure || matchesAlias([...item.aliases])).map(item => item.id));
   ids.push(...Object.entries(HOUSING_PRICE_ALIASES).filter(([, aliases]) => matchesAlias([...aliases])).map(([id]) => id));
@@ -222,7 +240,7 @@ export async function searchMarketIndicators(raw: unknown, options?: { unrestric
     ? HOUSING_ACTIVITY.find(item => item.measure === housingRequest.measure && item.scope !== housingRequest.scope &&
       rows.some(row => row.fredSeriesId === item.id)) : null;
   const nahbNote = !ranked.length && NAHB_QUERY_PATTERN.test(p.query)
-    ? "NAHB 建筑商信心指数（HMI）为 NAHB 专有付费指标，FRED 未开放免费历史序列；可使用站内公开替代指标：建筑许可（fred:PERMIT）、单户新屋开工（fred:HOUST1F）、新屋销售（fred:HSN1F）、30Y 房贷利率（fred:MORTGAGE30US）、FHFA 房价指数（fred:HPIPONM226S）与 Case-Shiller 房价（fred:CSUSHPINSA）。"
+    ? "当前数据库尚未落库 NAHB HMI（mds:nahb_us_hmi_sa，请运行 npm run data:seed-us-housing-official）；临时可使用公开替代指标：建筑许可（fred:PERMIT）、单户新屋开工（fred:HOUST1F）、新屋销售（fred:HSN1F）、30Y 房贷利率（fred:MORTGAGE30US）、FHFA 房价指数（fred:HPIPONM226S）与 Case-Shiller 房价（fred:CSUSHPINSA）。"
     : undefined;
   return {
     ...(housingRequest && !ranked.length && {

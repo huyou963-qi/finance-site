@@ -126,3 +126,46 @@ test("homebuilder XBRL tags map real-estate inventory and cost of real-estate re
   // 方案 A 严谨口径：无 OperatingIncomeLoss 披露时 opMargin 保持 null，不拿税前利润充当营业利润
   assert.equal(q.opMargin, null);
 });
+
+test("homebuilder Domestic pretax fallback and ASC 835-20 capitalized interest tags extract cleanly without affecting multinationals", () => {
+  const domesticBuilder = {
+    cik: 822416,
+    facts: {
+      "us-gaap": {
+        Revenues: { units: { USD: [dur("2026-07-01", "2026-09-30", 4_400_000_000)] } },
+        InventoryOperativeBuilders: { units: { USD: [inst("2026-09-30", 14_090_000_000)] } },
+        IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic: {
+          units: { USD: [dur("2026-07-01", "2026-09-30", 600_000_000)] },
+        },
+        RealEstateInventoryCapitalizedInterestCostsIncurred: {
+          units: { USD: [dur("2026-07-01", "2026-09-30", 30_000_000)] },
+        },
+        RealEstateInventoryCapitalizedInterestCostsCostOfSales1: {
+          units: { USD: [dur("2026-07-01", "2026-09-30", 28_000_000)] },
+        },
+      },
+    },
+  };
+  const qBuilder = extractQuarterlyFundamentals(domesticBuilder, { maxQuarters: 4 })[0]!;
+  assert.equal(qBuilder.lines?.pretaxIncome, 600_000_000);
+  assert.equal(qBuilder.lines?.interestIncurred, 30_000_000);
+  assert.equal(qBuilder.lines?.capitalizedInterestInCogs, 28_000_000);
+
+  // Multinational with Foreign pretax present must NEVER fall back to Domestic-only pretax
+  const multinational = {
+    cik: 999999,
+    facts: {
+      "us-gaap": {
+        Revenues: { units: { USD: [dur("2026-07-01", "2026-09-30", 10_000_000_000)] } },
+        IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic: {
+          units: { USD: [dur("2026-07-01", "2026-09-30", 400_000_000)] },
+        },
+        IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign: {
+          units: { USD: [dur("2026-07-01", "2026-09-30", 600_000_000)] },
+        },
+      },
+    },
+  };
+  const qMulti = extractQuarterlyFundamentals(multinational, { maxQuarters: 4 })[0]!;
+  assert.equal(qMulti.lines?.pretaxIncome, undefined);
+});

@@ -984,13 +984,19 @@ function statementLineSeries(gaap: Record<string, SecConcept>): LineSeries[] {
   for (const [code, tags] of Object.entries(STATEMENT_LINE_TAGS)) {
     const kind = statementLineKind(code);
     if (!kind || kind === "ratio") continue;
+    // 纯美国本土公司（如 PHM/NVR/TOL/KBH/MHO）常只申报 Domestic 税前利润；
+    // 仅当公司完全未申报 Foreign 税前利润时，才允许将其作为税前利润兜底，绝不影响跨国公司。
+    const effectiveTags =
+      code === "pretaxIncome" && !gaap["IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign"]
+        ? [...tags, "IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic"]
+        : tags;
     const at = new Map<string, number>();
     const latestFiledAt = kind === "instant" || kind === "sharesInstant" ? undefined : new Map<string, string>();
     if (kind === "instant" || kind === "sharesInstant") {
-      for (const [end, p] of pickInstantSeries(gaap, tags, [kind === "instant" ? "USD" : "shares"])) at.set(end, p.val);
+      for (const [end, p] of pickInstantSeries(gaap, effectiveTags, [kind === "instant" ? "USD" : "shares"])) at.set(end, p.val);
     } else {
       const unit = kind === "flow" ? ["USD"] : kind === "perShare" ? ["USD/shares"] : ["shares"];
-      for (const q of pickFlowQuarterSeries(gaap, tags, unit)) {
+      for (const q of pickFlowQuarterSeries(gaap, effectiveTags, unit)) {
         // 加权平均股数不可由「全年 − 九个月」差分得到单季，只收直接披露的季度。
         if (kind === "sharesFlow" && q.derived) continue;
         at.set(q.end, q.val);

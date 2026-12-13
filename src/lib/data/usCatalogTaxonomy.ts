@@ -42,7 +42,7 @@ export const US_CATALOG_SUBGROUPS: Record<UsCatalogTopLevel, readonly string[]> 
     "结构占比",
     "政府支出核算",
   ],
-  地产与建筑: ["开工与销售", "抵押利率", "房价与可负担性", "住房拖欠"],
+  地产与建筑: ["开工与销售", "建筑商景气", "抵押利率", "房价与可负担性", "住房拖欠"],
   对外与汇率: [
     "贸易",
     "贸易商品：出口·食品与饮料", "贸易商品：出口·工业原料·能源", "贸易商品：出口·工业原料·其他", "贸易商品：出口·资本品", "贸易商品：出口·汽车及零件", "贸易商品：出口·消费品", "贸易商品：出口·其他商品",
@@ -393,6 +393,18 @@ function placementFromMdsCode(code: string): UsCatalogPlacement | null {
   // Zillow 观测租金指数（zillowZori/catalog.ts）：市场租金，与 Case-Shiller 同属市场价格口径
   if (code.startsWith("zillow_")) {
     return p("地产与建筑", "房价与可负担性");
+  }
+  // NAHB/Wells Fargo 住宅建筑商信心指数（usHousingOfficial/catalog.ts）
+  if (code.startsWith("nahb_us_hmi_")) {
+    return p("地产与建筑", "建筑商景气");
+  }
+  // FHFA NMDB 存量房贷加权平均利率与利率分桶占比（usHousingOfficial/catalog.ts）
+  if (code.startsWith("fhfa_nmdb_us_")) {
+    return p("地产与建筑", "抵押利率");
+  }
+  // HUD USHMC / NAR 成屋销售长历史（usHousingOfficial/catalog.ts）
+  if (code.startsWith("hud_us_existing_home_sales_")) {
+    return p("地产与建筑", "开工与销售");
   }
   if (code.startsWith("tsa_")) {
     return p("国民经济", "物流与出行");

@@ -116,6 +116,8 @@ export const FRED_RELEASE_IDS_BY_PACKAGE: Readonly<Record<string, readonly numbe
   [Z1_PACKAGE_ID]: [52],
   /** Weekly Economic Index (Lewis-Mertens-Stock) (release:465:1) */
   "us.fred.weekly_economic_index": [465],
+  /** House Price Index (FHFA) (release:171:2) */
+  "us.fhfa.hpi": [171],
   /** Primary Mortgage Market Survey (release:190:2) */
   "us.freddiemac.pmms": [190],
   /** ICE BofA Indices (release:209:2) */
@@ -175,6 +177,7 @@ export const FRED_RELEASE_NAMES: Readonly<Record<number, string>> = {
   95: "Manufacturer's Shipments, Inventories, and Orders (M3) Survey",
   97: "New Residential Sales",
   101: "FOMC Press Release",
+  171: "House Price Index",
   180: "Unemployment Insurance Weekly Claims Report",
   183: "Gasoline and Diesel Fuel Update",
   185: "Interest Rate on Reserve Balances",

@@ -62,6 +62,9 @@ describe("fetchIncrementalRegistry", () => {
     assert.ok(listed.restExact.includes("ism_official"));
     assert.ok(listed.bulkExact.includes("eia_wpsr_xls"));
     assert.ok(listed.bulkExact.includes("manheim_muvvi_official_xlsx"));
+    assert.ok(listed.bulkExact.includes("us_nahb_hmi"));
+    assert.ok(listed.bulkExact.includes("us_fhfa_nmdb_outstanding"));
+    assert.ok(listed.bulkExact.includes("us_hud_existing_home_sales"));
     assert.deepEqual(listed.restPrefixes, ["ritter_ipo_", "nfra_banking_"]);
   });
 

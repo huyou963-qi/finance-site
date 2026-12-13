@@ -146,6 +146,89 @@ export type QuarterWithMargins = QuarterFundamentalRow & {
 
 const DAY_MS = 86_400_000;
 
+function finiteVal(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+/**
+ * 单季利息负担（绝对值）：
+ * - 一般企业取利润表 interestExpense；
+ * - 住宅建筑商等按 ASC 835-20 将借款利息资本化计入存货的公司，利润表 interestExpense 常缺失或仅为极小残值，
+ *   此时优先取标准 US-GAAP 披露的 interestIncurred（发生利息总额）以反映真实债务付息压力。
+ */
+export function resolveQuarterInterestBurden(row: Pick<QuarterWithMargins, "lines">): number | null {
+  const expensed = finiteVal(row.lines?.interestExpense);
+  const incurred = finiteVal(row.lines?.interestIncurred);
+  if (incurred != null && Math.abs(incurred) > 0) {
+    return expensed != null ? Math.max(Math.abs(expensed), Math.abs(incurred)) : Math.abs(incurred);
+  }
+  return expensed != null ? Math.abs(expensed) : null;
+}
+
+/**
+ * 单季 EBIT（息税前利润，读时推导不落库）：
+ * - 优先取直接披露的 operatingIncome（或 revenue × opMargin）；若公司按 ASC 835-20 资本化利息且在
+ *   COGS 中摊销了 capitalizedInterestInCogs，加回该部分资本化利息摊销；
+ * - 未列营业利润小计时，按 pretaxIncome + |interestExpense| + |capitalizedInterestInCogs| 推导
+ *   （要求至少披露 interestExpense 或 interestIncurred 之一，避免把税前利润误充 EBIT）。
+ */
+export function resolveQuarterEbit(
+  row: Pick<QuarterWithMargins, "revenue" | "opMargin" | "lines">,
+): number | null {
+  const expensed = finiteVal(row.lines?.interestExpense);
+  const incurred = finiteVal(row.lines?.interestIncurred);
+  const capInCogs = finiteVal(row.lines?.capitalizedInterestInCogs);
+  const directOi =
+    finiteVal(row.lines?.operatingIncome) ??
+    (row.revenue != null && row.opMargin != null ? finiteVal(row.revenue * row.opMargin) : null);
+  if (directOi != null) {
+    return directOi + (incurred != null && capInCogs != null ? Math.abs(capInCogs) : 0);
+  }
+  const pretax = finiteVal(row.lines?.pretaxIncome);
+  if (pretax == null) return null;
+  if (expensed == null && incurred == null) return null;
+  return pretax + Math.abs(expensed ?? 0) + Math.abs(capInCogs ?? 0);
+}
+
+/** 滚动 4 季利息保障倍数 = TTM EBIT / TTM 利息负担（缺披露或分母为 0 返回 null） */
+export function computeInterestCoverageTtm(
+  rows: readonly Pick<QuarterWithMargins, "revenue" | "opMargin" | "lines">[],
+  end: number,
+): number | null {
+  if (end < 3 || end >= rows.length) return null;
+  let ebitSum = 0;
+  let intSum = 0;
+  for (let k = end - 3; k <= end; k++) {
+    const q = rows[k]!;
+    const burden = resolveQuarterInterestBurden(q);
+    if (burden == null) return null;
+    const ebit = resolveQuarterEbit(q);
+    if (ebit == null) return null;
+    ebitSum += ebit;
+    intSum += burden;
+  }
+  return intSum > 0 ? ebitSum / intSum : null;
+}
+
+/** 滚动 4 季推导 EBITDA = TTM(EBIT + 折旧摊销)，要求连续 4 季（240–300 天），读时计算不落库 */
+export function computeDerivedEbitdaTtm(
+  rows: readonly Pick<QuarterWithMargins, "fiscalDate" | "revenue" | "opMargin" | "lines">[],
+  end: number,
+): number | null {
+  if (end < 3 || end >= rows.length) return null;
+  const span = spanDays(rows[end - 3]!.fiscalDate, rows[end]!.fiscalDate);
+  if (span < 240 || span > 300) return null;
+  let sum = 0;
+  for (let k = end - 3; k <= end; k++) {
+    const q = rows[k]!;
+    const ebit = resolveQuarterEbit(q);
+    const da = finiteVal(q.lines?.depreciationAmortization) ?? finiteVal(q.lines?.depreciationAmortizationIs);
+    if (ebit == null || da == null) return null;
+    sum += ebit + Math.abs(da);
+  }
+  return Number.isFinite(sum) ? sum : null;
+}
+
 function spanDays(a: string, b: string): number {
   return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
 }

@@ -47,7 +47,6 @@ async function main() {
   console.log("[data:seed-housing] 写入住房与地产 FRED 序列与订阅…");
   for (const row of HOUSING_FRED_SERIES) {
     const rule = releaseRuleForHousingFred(row);
-    const nextRunAt = computeNextRunAt(rule, new Date());
 
     const existing = await prisma.instrument.findUnique({ where: { code: row.code } });
     if (existing) updated++;
@@ -59,6 +58,7 @@ async function main() {
       select: { obsDate: true },
     });
     const dataLastObsDateIso = latestObs?.obsDate.toISOString().slice(0, 10) ?? null;
+    const nextRunAt = dataLastObsDateIso ? computeNextRunAt(rule, new Date()) : new Date();
     const existingMeta =
       existing?.metadata && typeof existing.metadata === "object" && !Array.isArray(existing.metadata)
         ? (existing.metadata as Record<string, unknown>)

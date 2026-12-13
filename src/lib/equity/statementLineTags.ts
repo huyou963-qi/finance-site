@@ -51,6 +51,15 @@ export const STATEMENT_LINE_TAGS: Record<string, readonly string[]> = {
     "EarningsBeforeInterestTaxDepreciationAndAmortization",
   ],
   interestExpense: ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt"],
+  // 住宅建筑商等按 ASC 835-20 将借款利息资本化计入存货并在结转销售成本时摊销：
+  // 单独保留披露科目，不污染利润表 interestExpense，供利息保障倍数与 EBIT 推导使用。
+  interestIncurred: [
+    "RealEstateInventoryCapitalizedInterestCostsIncurred",
+    "InterestCostsIncurred",
+  ],
+  capitalizedInterestInCogs: [
+    "RealEstateInventoryCapitalizedInterestCostsCostOfSales1",
+  ],
   interestIncomeNonoperating: ["InvestmentIncomeInterest", "InvestmentIncomeInterestAndDividend"],
   equityMethodIncome: ["IncomeLossFromEquityMethodInvestments"],
   otherNonoperating: ["OtherNonoperatingIncomeExpense", "NonoperatingIncomeExpense"],

@@ -78,6 +78,8 @@ export const STATEMENT_LINES: StatementLine[] = [
     { code: "operatingIncome", label: "营业利润", kind: "flow", total: true },
     { code: "ebitda", label: "EBITDA", kind: "flow", total: true },
     { code: "interestExpense", label: "利息费用", kind: "flow" },
+    { code: "interestIncurred", label: "发生利息总额（含资本化）", kind: "flow" },
+    { code: "capitalizedInterestInCogs", label: "资本化利息转入营业成本", kind: "flow" },
     { code: "interestIncomeNonoperating", label: "利息收入（营业外）", kind: "flow" },
     { code: "equityMethodIncome", label: "权益法投资收益", kind: "flow" },
     { code: "investmentGains", label: "投资损益", kind: "flow" },

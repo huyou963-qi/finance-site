@@ -550,14 +550,41 @@ test("P1-4: FHFA HPI discovery, EXHOSLUSM495S historyNote, NAHB scopeNote, and e
     assert.equal(res.indicators[0]?.catalogKey, "fred:HPIPONM226S", q);
   }
 
-  // 2. EXHOSLUSM495S carries explicit NAR historyNote
+  // 2. EXHOSLUSM495S carries explicit HUD long-history backfill note
   const exDesc = indicators.describeIndicator(exHome);
-  assert.match(exDesc.historyNote ?? "", /NAR.*HSN1F/);
+  assert.match(exDesc.historyNote ?? "", /HUD.*hud_us_existing_home_sales_annual/);
 
-  // 3. NAHB search returns clear proprietary scopeNote pointing to public alternatives
-  const nahb = await indicators.searchMarketIndicators({ query: "美国NAHB建筑商信心" });
-  assert.equal(nahb.indicators.length, 0);
-  assert.match(nahb.scopeNote ?? "", /NAHB.*HPIPONM226S/);
+  // 3. NAHB search returns clear fallback scopeNote when unseeded, and returns mds:nahb_us_hmi_sa when seeded
+  const nahbUnseeded = await indicators.searchMarketIndicators({ query: "美国NAHB建筑商信心" });
+  assert.equal(nahbUnseeded.indicators.length, 0);
+  assert.match(nahbUnseeded.scopeNote ?? "", /NAHB.*HPIPONM226S/);
+
+  const nahbRow = {
+    ...wti,
+    id: "66666666-6666-4666-8666-666666666666",
+    code: "nahb_us_hmi_sa",
+    fredSeriesId: null,
+    name: "美国：NAHB/富国银行住宅建筑商信心指数（HMI，季调）",
+    freqLabel: "月",
+    unit: "指数(0-100)",
+    metadata: { countryCode: "US" },
+  } as unknown as Instrument;
+  const nmdbRow = {
+    ...wti,
+    id: "77777777-7777-4777-8777-777777777777",
+    code: "fhfa_nmdb_us_effective_mortgage_rate_upb",
+    fredSeriesId: null,
+    name: "美国：存量房贷加权平均利率（余额加权，FHFA NMDB）",
+    freqLabel: "季",
+    unit: "%",
+    metadata: { countryCode: "US" },
+  } as unknown as Instrument;
+  t.mock.method(prisma.instrument, "findMany", async () => [fhfaMonthly, exHome, nahbRow, nmdbRow]);
+  const nahbSeeded = await indicators.searchMarketIndicators({ query: "美国NAHB建筑商信心" });
+  assert.equal(nahbSeeded.indicators[0]?.catalogKey, "mds:nahb_us_hmi_sa");
+  assert.equal(nahbSeeded.scopeNote, undefined);
+  const effRate = await indicators.searchMarketIndicators({ query: "Effective Mortgage Rate" });
+  assert.equal(effRate.indicators[0]?.catalogKey, "mds:fhfa_nmdb_us_effective_mortgage_rate_upb");
 
   // 4. Bidirectional event <-> macro release package linkage
   const inferred = inferReleasePackagesForEvent("美国 FHFA 房价指数月率公布", []);

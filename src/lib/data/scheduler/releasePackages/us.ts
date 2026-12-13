@@ -8,6 +8,20 @@ import { US_BOP_INTERNATIONAL_TRANSACTIONS_FRED_IDS } from "../usBalanceOfPaymen
 import { MANHEIM_MUVVI_CODE, MANHEIM_MUVVI_PACKAGE_ID } from "../manheimMuvvi/catalog";
 import { EIA_WPSR_PACKAGE_ID, EIA_WPSR_SERIES } from "../eiaWpsr/catalog";
 import { ZILLOW_ZORI_PROBE_HOURS } from "../zillowZori/catalog";
+import {
+  FHFA_NMDB_AGENCY_ID,
+  FHFA_NMDB_PACKAGE_ID,
+  FHFA_NMDB_PROBE_HOURS,
+  FHFA_NMDB_SERIES,
+  HUD_EHS_AGENCY_ID,
+  HUD_EHS_PACKAGE_ID,
+  HUD_EHS_PROBE_HOURS,
+  HUD_EHS_SERIES,
+  NAHB_HMI_AGENCY_ID,
+  NAHB_HMI_PACKAGE_ID,
+  NAHB_HMI_PROBE_HOURS,
+  NAHB_HMI_SERIES,
+} from "../usHousingOfficial/catalog";
 import { FISCAL_NATIVE_TREASURY, FISCAL_HOLDER_FRED } from "../usFiscalFoundation/catalog";
 import { ecRule, fredIdsFromLabor, pkg, probePkg, usovCodesForFred } from "./helpers";
 
@@ -935,6 +949,33 @@ export const US_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
     intervalHours: ZILLOW_ZORI_PROBE_HOURS,
     sortOrder: 238,
     members: { instrumentCodes: ["zillow_us_zori_sa"] },
+  }),
+  // NAHB/Wells Fargo HMI 官方月度 XLS（1985-01 起；含总指数与 3 个分项，整表回读修订）
+  probePkg(NAHB_HMI_PACKAGE_ID, "美国 NAHB/富国银行建筑商信心指数（HMI）", {
+    labelEn: "NAHB/Wells Fargo Housing Market Index (HMI)",
+    agencyId: NAHB_HMI_AGENCY_ID,
+    granularity: "MONTHLY",
+    intervalHours: NAHB_HMI_PROBE_HOURS,
+    sortOrder: 239,
+    members: { instrumentCodes: NAHB_HMI_SERIES.map((row) => row.code) },
+  }),
+  // FHFA NMDB 季度存量房贷官方 ZIP/CSV（2013Q1 起；余额/笔数加权平均利率 + 利率分桶占比）
+  probePkg(FHFA_NMDB_PACKAGE_ID, "美国 FHFA NMDB 存量房贷利率与分布", {
+    labelEn: "FHFA NMDB Outstanding Residential Mortgage Statistics",
+    agencyId: FHFA_NMDB_AGENCY_ID,
+    granularity: "QUARTERLY",
+    intervalHours: FHFA_NMDB_PROBE_HOURS,
+    sortOrder: 240,
+    members: { instrumentCodes: FHFA_NMDB_SERIES.map((row) => row.code) },
+  }),
+  // 美国住建部 HUD USHMC HousingDemand.xlsx（1968 起年度成屋销售；同时用于 2012-01 起月频历史回填）
+  probePkg(HUD_EHS_PACKAGE_ID, "美国 HUD/NAR 成屋销售长历史", {
+    labelEn: "HUD USHMC / NAR Existing Home Sales Historical Data",
+    agencyId: HUD_EHS_AGENCY_ID,
+    granularity: "ANNUAL",
+    intervalHours: HUD_EHS_PROBE_HOURS,
+    sortOrder: 241,
+    members: { instrumentCodes: HUD_EHS_SERIES.map((row) => row.code) },
   }),
   // BTS 运输服务指数：货运 TSI、卡车及两条铁路货运序列（月度、滞后约 2 个月）
   probePkg("us.bts.rail_freight", "美国运输服务指数（BTS）", {

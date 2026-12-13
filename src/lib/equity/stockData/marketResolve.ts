@@ -6,9 +6,11 @@
  *   截止日可见数据上计算（同上），这里只把收益率换算成倍数。
  */
 
+import { computeDerivedEbitdaTtm } from "@/lib/equity/fundamentalRatios";
 import { adjustDailyBars, sanitizeRawDailyBars, type RawDailyBar, type SplitEvent } from "@/lib/equity/priceAdjustment";
 import { formatSharesAnomalySummary } from "@/lib/equity/sharesValidation";
 import {
+  MAX_QUARTER_STALE_DAYS,
   buildBenchmarkReturns,
   buildTechSeries,
   computeFundamentalFactors,
@@ -280,6 +282,19 @@ export function createMarketResolver(input: MarketInput, ctx: MarketContext) {
       case "pb": return inverse("bookYield");
       case "ps": return inverse("salesYield");
       case "evToOcf": return inverse("ocfToEv");
+      case "evToEbitda": {
+        const latest = pit.latestQuarter;
+        if (!latest || pit.marketCap == null || pit.marketCap <= 0) {
+          return { v: null, s: "noValue", p: label };
+        }
+        const staleDays = (Date.parse(`${calcAsOf}T00:00:00Z`) - Date.parse(`${latest.fiscalDate}T00:00:00Z`)) / DAY_MS;
+        if (staleDays > MAX_QUARTER_STALE_DAYS) return { v: null, s: "noValue", p: label };
+        const ev = pit.marketCap + (latest.longTermDebt ?? 0) - (latest.cash ?? 0);
+        const ebitdaTtm = computeDerivedEbitdaTtm(pit.quarters, pit.quarters.length - 1);
+        return ev > 0 && ebitdaTtm != null && ebitdaTtm > 0
+          ? withStale({ ...ok(ev / ebitdaTtm, label), ...basisMeta }, stale)
+          : { v: null, s: "noValue", p: label };
+      }
       default: return direct(field);
     }
   }

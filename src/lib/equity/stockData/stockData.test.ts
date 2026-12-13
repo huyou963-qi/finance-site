@@ -221,7 +221,7 @@ test("currentRatio and interestCoverage read statement lines", () => {
   assert.equal(row.cells.ic!.v, 5); // TTM OI 100 / TTM |IE| 20
 });
 
-test("FY/TTM grossMargin derives from revenue - costOfRevenue and interestCoverage falls back to EBIT without conflating opMargin", () => {
+test("FY/TTM grossMargin derives from revenue - costOfRevenue and interestCoverage falls back to EBIT without conflating opMargin", async () => {
   const homebuilderQuarters = QUARTERS.map((q) => ({
     ...q,
     grossMargin: null,
@@ -249,7 +249,7 @@ test("FY/TTM grossMargin derives from revenue - costOfRevenue and interestCovera
   assert.equal(row.cells.opmQ!.s, "na");
   assert.equal(row.cells.ic!.v, 5);
 
-  // 若利息全额资本化（利润表无 interestExpense），interestCoverage 严格保持 na
+  // 若利息全额资本化且既无 interestExpense 也无 interestIncurred 披露，interestCoverage 严格保持 na
   const capitalizedInterestQuarters = homebuilderQuarters.map((q) => ({
     ...q,
     lines: { costOfRevenue: q.lines.costOfRevenue, pretaxIncome: 20 },
@@ -259,6 +259,55 @@ test("FY/TTM grossMargin derives from revenue - costOfRevenue and interestCovera
     [col("ic", "ratio.interestCoverage", { period: { kind: "latestQ" } })],
   );
   assert.equal(capRow.cells.ic!.s, "na");
+
+  // 住宅建筑商按 ASC 835-20 披露发生利息总额（interestIncurred）与资本化利息转入成本（capitalizedInterestInCogs）时，
+  // 利息保障倍数 = (pretax + capIntCogs) / interestIncurred，同时可推导 ratio.ebitdaTtm 与 val.evToEbitda
+  const asc835Quarters = homebuilderQuarters.map((q) => ({
+    ...q,
+    longTermDebt: 200,
+    cash: 100,
+    lines: {
+      costOfRevenue: q.lines.costOfRevenue,
+      pretaxIncome: 95,
+      interestIncurred: 10,
+      capitalizedInterestInCogs: 5,
+      depreciationAmortization: 5,
+    },
+  }));
+  const asc835Row = resolveRow(
+    { symbol: "DHI", isFund: false, security: SECURITY, quarters: asc835Quarters },
+    [
+      col("ic", "ratio.interestCoverage", { period: { kind: "latestQ" } }),
+      col("ebitda", "ratio.ebitdaTtm", { period: { kind: "latestQ" } }),
+    ],
+  );
+  assert.equal(asc835Row.cells.ic!.v, 10); // TTM EBIT 4*(95+5)=400 / TTM incurred 4*10=40
+  assert.equal(asc835Row.cells.ebitda!.v, 420); // TTM (100 + 5) * 4 = 420
+  assert.ok(getIndicator("ratio.ebitdaTtm"));
+  assert.ok(getIndicator("val.evToEbitda"));
+
+  // val.evToEbitda 经 createMarketResolver 读时计算：(marketCap + longTermDebt - cash) / ebitdaTtm
+  const { createMarketResolver, LATEST_PIT_KEY } = await import("./marketResolve");
+  const pitRow = {
+    symbol: "DHI",
+    quarters: asc835Quarters.map((q) => ({ ...q, firstReportedAt: q.fiscalDate })),
+    latestQuarter: { ...asc835Quarters.at(-1)!, firstReportedAt: asc835Quarters.at(-1)!.fiscalDate },
+    close: 100,
+    closeDate: "2026-01-15",
+    sharesCurrent: 41,
+    marketCap: 4100,
+  };
+  const market = createMarketResolver(
+    { bars: [], splits: [], pitByDate: new Map([[LATEST_PIT_KEY, pitRow]]), isFund: false },
+    { today: "2026-01-15", benchmark: null },
+  );
+  const valRow = resolveRow(
+    { symbol: "DHI", isFund: false, security: SECURITY, quarters: asc835Quarters },
+    [col("evEbitda", "val.evToEbitda")],
+    market,
+  );
+  // EV = 4100 + 200 - 100 = 4200; EBITDA(TTM) = 420 => EV/EBITDA = 10
+  assert.equal(valRow.cells.evEbitda!.v, 10);
 });
 
 test("uncovered stocks and funds get explicit statuses instead of blanks", () => {

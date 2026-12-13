@@ -412,6 +412,18 @@ export const BULK_SCRAPE_PROVIDER_HANDLERS: Readonly<Record<string, FetchIncreme
     const { fetchManheimMuvviIncremental } = await import("./adapters/manheimMuvviAdapter");
     return fetchManheimMuvviIncremental;
   }),
+  us_nahb_hmi: metaCodeStart(async () => {
+    const { fetchNahbHmiIncremental } = await import("./adapters/usHousingOfficialAdapter");
+    return fetchNahbHmiIncremental;
+  }),
+  us_fhfa_nmdb_outstanding: metaCodeStart(async () => {
+    const { fetchFhfaNmdbIncremental } = await import("./adapters/usHousingOfficialAdapter");
+    return fetchFhfaNmdbIncremental;
+  }),
+  us_hud_existing_home_sales: metaCodeStart(async () => {
+    const { fetchHudExistingHomeSalesIncremental } = await import("./adapters/usHousingOfficialAdapter");
+    return fetchHudExistingHomeSalesIncremental;
+  }),
   jp_mof_external_position: metaCodeStart(async () => {
     const { fetchJpMofExternalPositionIncremental } = await import(
       "./adapters/jpMofExternalPositionAdapter"
