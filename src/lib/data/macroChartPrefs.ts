@@ -76,6 +76,9 @@ export type SystemMacroChartPrefsPayload = {
   hiddenBuiltinTemplateIds?: string[];
 };
 
+export const MAX_USER_MACRO_TEMPLATES = 30;
+export const MAX_USER_MACRO_FOLDERS = 40;
+
 const SERIES_OPS = new Set<MacroSeriesCalcOp>(["none", "pctChange", "yoy", "diff", "cumsum", "logReturn"]);
 const FREQ_OPS = new Set<MacroFrequencyAdjust>(["keep", "month", "quarter", "year"]);
 const UNIT_OPS = new Set<MacroUnitAdjust>(["keep", "x0.01", "x100"]);
@@ -141,7 +144,7 @@ function sanitizeTemplateFolders(input: unknown): MacroTemplateFolder[] {
       return { id, name, scope } as MacroTemplateFolder;
     })
     .filter((x): x is MacroTemplateFolder => Boolean(x))
-    .slice(0, 40);
+    .slice(0, MAX_USER_MACRO_FOLDERS);
 }
 
 function sanitizeBuiltinTemplateFolderIds(input: unknown): Record<string, string | null> {
@@ -436,7 +439,7 @@ function sanitizeDerivedCalcs(input: unknown): MacroDerivedCalc[] {
     .slice(0, 60);
 }
 
-function sanitizeMacroChartTemplates(input: unknown, max = 30): MacroChartTemplate[] {
+function sanitizeMacroChartTemplates(input: unknown, max = MAX_USER_MACRO_TEMPLATES): MacroChartTemplate[] {
   if (!Array.isArray(input)) return [];
   return input
     .map((row) => {
@@ -509,7 +512,7 @@ function sanitizeMacroChartTemplates(input: unknown, max = 30): MacroChartTempla
     .slice(0, max);
 }
 
-function sanitize(input: unknown): MacroChartPrefs | null {
+export function sanitizeMacroChartPrefs(input: unknown): MacroChartPrefs | null {
   if (!input || typeof input !== "object") return null;
   const o = input as Record<string, unknown>;
   const lm = Number(o.layoutMode);
@@ -695,14 +698,14 @@ export async function loadMacroChartPrefsForUser(
     where: { userId },
   });
   if (!row) return null;
-  return sanitize(row.prefs as unknown);
+  return sanitizeMacroChartPrefs(row.prefs as unknown);
 }
 
 export async function saveMacroChartPrefsForUser(
   userId: string,
   input: unknown,
 ): Promise<MacroChartPrefs> {
-  const prefs = sanitize(input);
+  const prefs = sanitizeMacroChartPrefs(input);
   if (!prefs) throw new Error("图形配置格式不合法");
   const json = prefs as unknown as Prisma.InputJsonValue;
   await prisma.userMacroChartPrefs.upsert({

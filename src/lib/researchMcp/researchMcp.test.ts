@@ -16,6 +16,7 @@ const prisma = {
   equityDailyBar: { findMany() {} },
   equityPriceCoverage: { findUnique() {} },
   userMacroChartPrefs: { findUnique() {} },
+  instrument: { findMany() {} },
   strategyDefinition: { findFirst() {}, findMany() {} },
   macroRegime: { findMany() {} },
   factorSnapshot: { findMany() {} },
@@ -125,10 +126,11 @@ test("SDK discovery exposes separate personal scopes and enforces them before qu
     "get_usage", "search_market_indicators", "query_macro_data", "calculate_macro_series",
     "search_system_charts", "get_system_chart_data", "search_securities", "search_stock_indicators", "query_stock_data",
     "query_stock_quarterly_financials", "compare_stock_macro_quarters",
-    "list_my_stock_templates", "get_my_stock_template", "preview_stock_template_periods", "get_my_macro_templates", "save_my_stock_template",
+    "list_my_stock_templates", "get_my_stock_template", "preview_stock_template_periods", "get_my_macro_templates",
+    "save_my_stock_template", "save_my_macro_template",
   ]);
   for (const tool of result.tools) {
-    const write = tool.name === "save_my_stock_template";
+    const write = tool.name === "save_my_stock_template" || tool.name === "save_my_macro_template";
     const personal = /^(get|list|save)_my_/.test(tool.name);
     const extraScope = tool.name === "get_my_macro_templates" ? workspaceReadScope : write ? personalWriteScope : personalReadScope;
     const scopes = personal ? [researchScope, extraScope] : [researchScope];
@@ -994,4 +996,127 @@ test("render_stock_chart_png and render_stock_event_pack_chart support curated a
   });
   assert.equal(missingRes.isError, true);
   assert.equal(missingRes.structuredContent.error.code, "NOT_FOUND");
+});
+
+test("save_my_macro_template requires personal write scope, validates inputs, and round-trips through get_my_macro_templates", async t => {
+  const macroStore = new Map<string, { prefs: unknown; updatedAt: Date }>();
+  const mockInstruments = [
+    { id: "1c1c7faf-6224-4ccb-858b-02a08ebbd688", code: "sched_fred_MORTGAGE30US", fredSeriesId: "MORTGAGE30US" },
+    { id: "be9d7f04-4f4c-4377-a0ee-f61a33fe3d86", code: "sched_fred_WALCL", fredSeriesId: "WALCL" },
+    { id: "10eaadc6-a73f-4564-b47f-29c14e92e0df", code: "nahb_us_hmi_sa", fredSeriesId: null },
+    { id: "4e4fedee-613f-49d8-8e6c-197376496b9d", code: "fhfa_nmdb_us_effective_mortgage_rate_upb", fredSeriesId: null },
+  ];
+  t.mock.method(prisma.instrument, "findMany", async ({ where }: { where: { OR?: Array<Record<string, { in: string[] }>> } }) => {
+    const clauses = where.OR ?? [];
+    return mockInstruments.filter(row => clauses.some(clause =>
+      (clause.id?.in && clause.id.in.includes(row.id))
+      || (clause.fredSeriesId?.in && row.fredSeriesId !== null && clause.fredSeriesId.in.includes(row.fredSeriesId))
+      || (clause.code?.in && clause.code.in.includes(row.code))));
+  });
+  t.mock.method(prisma.userMacroChartPrefs, "findUnique", async ({ where }: { where: { userId: string } }) =>
+    macroStore.get(where.userId) ?? null);
+  const tx = {
+    $queryRaw: async (strings: TemplateStringsArray) => strings[0]?.includes("pg_try_advisory")
+      ? [{ locked: true }] : [{ now: new Date("2026-12-13T12:00:00.000Z"), id: paid.id }],
+    researchMcpCall: { deleteMany: async () => ({}), count: async () => 0, groupBy: async () => [], create: async () => ({}) },
+    user: { findUnique: async () => ({ researchMcpMonthlyPoints: null }) },
+    researchMcpUsage: { findUnique: async () => null, upsert: async () => ({}) },
+    userMacroChartPrefs: {
+      findUnique: async ({ where }: { where: { userId: string } }) => macroStore.get(where.userId) ?? null,
+      upsert: async ({ where, create, update }: { where: { userId: string }; create: { prefs: unknown }; update: { prefs: unknown } }) => {
+        const next = { prefs: macroStore.has(where.userId) ? update.prefs : create.prefs, updatedAt: new Date("2026-12-13T12:00:00.000Z") };
+        macroStore.set(where.userId, next);
+        return next;
+      },
+    },
+  };
+  t.mock.method(prisma, "$transaction", async (work: (client: typeof tx) => unknown) => work(tx));
+  t.mock.method(prisma.researchMcpCall, "updateMany", async () => ({ count: 1 }));
+
+  const readOnlyUser: ResearchPrincipal = { ...paid, enabledFeatures: ["macro"], scopes: ["research:read", "research:workspace:read"] };
+  const fullUser: ResearchPrincipal = { ...paid, enabledFeatures: ["macro"], scopes: ["research:read", "research:workspace:read", "research:personal:write"] };
+
+  const sampleArgs = {
+    name: "美国房地产监控测试",
+    folderName: "地产专题",
+    charts: [
+      {
+        title: "利率之锚与美联储政策",
+        series: [
+          { indicatorId: "1c1c7faf-6224-4ccb-858b-02a08ebbd688", axis: "left", color: "#5470c6" },
+          { indicatorId: "be9d7f04-4f4c-4377-a0ee-f61a33fe3d86", axis: "right", chartType: "area" },
+        ],
+      },
+      {
+        title: "建筑商信心与锁房利率",
+        series: [
+          { indicatorId: "10eaadc6-a73f-4564-b47f-29c14e92e0df", axis: "left" },
+          { indicatorId: "4e4fedee-613f-49d8-8e6c-197376496b9d", axis: "right" },
+          { indicatorId: "1c1c7faf-6224-4ccb-858b-02a08ebbd688", axis: "right", transform: { op: "none", frequency: "month", resampleMethod: "avg" } },
+        ],
+      },
+    ],
+  };
+
+  // 1. Scope check before execution
+  const denied = await send("tools/call", { name: "save_my_macro_template", arguments: sampleArgs }, readOnlyUser);
+  assert.equal(denied.result.isError, true);
+  assert.equal(denied.result.structuredContent.error.code, "insufficient_scope");
+  assert.match(denied.result._meta["mcp/www_authenticate"][0], /research:personal:write/);
+
+  // 2. Save template via MCP
+  const savedRes = await send("tools/call", { name: "save_my_macro_template", arguments: sampleArgs }, fullUser);
+  assert.equal(savedRes.result.isError, false, JSON.stringify(savedRes.result.structuredContent));
+  const saved = savedRes.result.structuredContent;
+  assert.equal(saved.created, true);
+  assert.equal(saved.name, "美国房地产监控测试");
+  assert.equal(saved.chartCount, 2);
+  assert.equal(saved.indicatorCount, 5);
+  assert.ok(saved.folderId);
+  assert.match(saved.websiteUrl, /\/macro$/);
+
+  // 3. Idempotent retry returns created: false with same ID
+  const retryRes = await send("tools/call", { name: "save_my_macro_template", arguments: sampleArgs }, fullUser);
+  assert.equal(retryRes.result.isError, false);
+  assert.equal(retryRes.result.structuredContent.created, false);
+  assert.equal(retryRes.result.structuredContent.id, saved.id);
+
+  // 4. Conflict with same name and different content returns TEMPLATE_NAME_EXISTS
+  const conflictRes = await send("tools/call", {
+    name: "save_my_macro_template",
+    arguments: { ...sampleArgs, charts: [sampleArgs.charts[0]] },
+  }, fullUser);
+  assert.equal(conflictRes.result.isError, true);
+  assert.equal(conflictRes.result.structuredContent.error.code, "TEMPLATE_NAME_EXISTS");
+
+  // 5. Read back via get_my_macro_templates (list + detail)
+  const listed = (await send("tools/call", { name: "get_my_macro_templates", arguments: {} }, fullUser)).result.structuredContent;
+  assert.equal(listed.templates.length, 1);
+  assert.equal(listed.templates[0].id, saved.id);
+  assert.equal(listed.templates[0].folderId, saved.folderId);
+  assert.equal(listed.folders[0].name, "地产专题");
+
+  const detail = (await send("tools/call", { name: "get_my_macro_templates", arguments: { id: saved.id } }, fullUser)).result.structuredContent;
+  assert.equal(detail.template.id, saved.id);
+  assert.equal(detail.template.folderId, saved.folderId);
+  assert.equal(detail.template.charts.length, 2);
+  assert.equal(detail.template.charts[0].title, "利率之锚与美联储政策");
+  assert.deepEqual(detail.template.charts[0].series.map((s: { key: string; axis: string }) => [s.key, s.axis]), [
+    ["fred:MORTGAGE30US", "left"],
+    ["fred:WALCL", "right"],
+  ]);
+  assert.equal(detail.template.charts[1].title, "建筑商信心与锁房利率");
+  assert.deepEqual(detail.template.charts[1].series.map((s: { key: string; axis: string }) => [s.key, s.axis]), [
+    ["mds:nahb_us_hmi_sa", "left"],
+    ["mds:fhfa_nmdb_us_effective_mortgage_rate_upb", "right"],
+    ["fred:MORTGAGE30US::level", "right"],
+  ]);
+  assert.equal(detail.template.seriesTransforms["fred:MORTGAGE30US::level"].frequency, "month");
+  assert.equal(detail.template.seriesTransforms["fred:MORTGAGE30US::level"].resampleMethod, "avg");
+  assert.deepEqual(detail.queryMacroIndicatorIds, [
+    "fred:MORTGAGE30US",
+    "fred:WALCL",
+    "mds:nahb_us_hmi_sa",
+    "mds:fhfa_nmdb_us_effective_mortgage_rate_upb",
+  ]);
 });

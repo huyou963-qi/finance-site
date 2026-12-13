@@ -6,10 +6,13 @@ import { normalizeUsTicker } from "@/lib/equity/stockData/request";
 import { listStockDataTemplates, getStockDataTemplate } from "@/lib/equity/stockData/templateStore";
 import type { ColumnSpec } from "@/lib/equity/stockData/types";
 import { loadMacroChartPrefsForUser } from "@/lib/data/macroChartPrefs";
+import { saveMacroTemplateForUser, type SaveMacroTemplateInput } from "@/lib/data/macroTemplateStore";
+import { orderMacroSeriesByKey } from "@/lib/macroPartition";
 import { toStrategyRow } from "@/lib/quant/screenerStrategies";
 
 const marketsUrl = () => absoluteUrl("/markets");
 export const stockDataUrl = () => absoluteUrl("/equity/data");
+export const macroUrl = () => absoluteUrl("/macro");
 
 export async function getMyWatchlist(userId: string, groupId: string | null | undefined, offset: number, limit: number) {
   const { stocks, groups, tabOrder } = await listMarketWatchlist(userId, 2000);
@@ -73,7 +76,7 @@ export async function getMyTemplate(userId: string, id: string, includeCharts = 
 export async function getMyMacroTemplates(userId: string, id?: string) {
   const prefs = await loadMacroChartPrefsForUser(userId);
   const templates = (prefs?.templates ?? []).filter(template => !template.builtIn);
-  const websiteUrl = absoluteUrl("/macro");
+  const websiteUrl = macroUrl();
   if (!id) {
     return {
       templates: templates.map(template => ({
@@ -93,17 +96,56 @@ export async function getMyMacroTemplates(userId: string, id?: string) {
   const directIds = inputs.map(key => key.split("::")[0]!).filter(key => /^(fred:|mds:)/.test(key));
   return {
     template: {
-      id: template.id, name: template.name, description: template.description?.slice(0, 1500) ?? null,
-      charts: Array.from({ length: template.layoutMode }, (_, slot) => ({
-        slot, title: template.displayConfig?.slotTitles?.[slot] ?? null,
-        indicatorKeys: keys.filter(key => template.slotAssignment[key] === slot),
-      })),
+      id: template.id,
+      name: template.name,
+      folderId: template.folderId ?? null,
+      description: template.description?.slice(0, 1500) ?? null,
+      charts: Array.from({ length: template.layoutMode }, (_, slot) => {
+        const slotKeys = keys.filter(key => template.slotAssignment[key] === slot);
+        const orderedKeys = orderMacroSeriesByKey(
+          slotKeys.map(key => ({ key })),
+          template.displayConfig?.slotSeriesOrder?.[slot],
+        ).map(item => item.key);
+        return {
+          slot,
+          title: template.displayConfig?.slotTitles?.[slot] ?? null,
+          indicatorKeys: orderedKeys,
+          series: orderedKeys.map(key => {
+            const visual = template.seriesVisualMap?.[key];
+            const calc = template.seriesCalcConfigMap?.[key];
+            return {
+              key,
+              baseIndicatorKey: key.startsWith("calc:") ? null : key.split("::")[0]!,
+              axis: visual?.axis ?? "left",
+              chartType: visual?.chartType ?? "line",
+              ...(visual?.color ? { color: visual.color } : {}),
+              ...(visual?.inverse ? { inverse: true } : {}),
+              ...(calc ? { transform: calc } : {}),
+            };
+          }),
+        };
+      }),
+      seriesVisuals: Object.fromEntries(Object.entries(template.seriesVisualMap ?? {}).filter(([key]) => inputs.includes(key))),
       seriesTransforms: Object.fromEntries(Object.entries(template.seriesCalcConfigMap ?? {}).filter(([key]) => inputs.includes(key))),
       derivedSeries: derived,
     },
     truncated: allKeys.length > keys.length,
     queryMacroIndicatorIds: [...new Set(directIds)],
     websiteUrl,
+  };
+}
+
+export async function saveMyMacroTemplate(userId: string, input: SaveMacroTemplateInput) {
+  const { created, template, updatedAt } = await saveMacroTemplateForUser(userId, input);
+  return {
+    id: template.id,
+    name: template.name,
+    folderId: template.folderId ?? null,
+    chartCount: template.layoutMode,
+    indicatorCount: template.selectedKeys.length,
+    created,
+    updatedAt,
+    websiteUrl: macroUrl(),
   };
 }
 

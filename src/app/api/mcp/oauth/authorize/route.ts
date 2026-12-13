@@ -13,7 +13,7 @@ export const { GET, POST } = createConsentHandlers({
   description: "允许此客户端使用你的 Pro 额度查询宏观、美股、研究内容和预测数据。",
   optionalScopes: [
     { scope: personalReadScope, label: "读取你的自选股及股票数据模板" },
-    { scope: personalWriteScope, label: "添加自选股或另存新的股票数据模板" },
+    { scope: personalWriteScope, label: "添加自选股或另存新的股票/宏观模板" },
     { scope: workspaceReadScope, label: "读取你的宏观模板、选股策略和已完成的量化报告" },
   ],
   links: '<p><a href="/ai-connections">管理 AI 数据授权</a></p>',

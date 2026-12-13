@@ -44,7 +44,7 @@
     "authorizedClients": "Authorized clients",
     "researchRead": "Read research data",
     "personalRead": "Read personal watchlists and stock templates",
-    "personalWrite": "Add watchlist stocks and save stock templates",
+    "personalWrite": "Add watchlist stocks and save stock or macro templates",
     "workspaceRead": "Read macro templates, screening strategies, and completed quantitative reports",
     "noConnections": "No active connections.",
     "expires": "Expires at {date} (UTC)",

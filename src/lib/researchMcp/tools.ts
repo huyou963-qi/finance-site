@@ -33,8 +33,9 @@ import { MAX_COLUMNS, MAX_SYMBOLS, RANGE_PRESETS } from "@/lib/equity/stockData/
 import { parseTemplateInput, MAX_TEMPLATE_NAME } from "@/lib/equity/stockData/templates";
 import { saveStockDataTemplate, TemplateStoreError } from "@/lib/equity/stockData/templateStore";
 import { WatchlistStoreError } from "@/lib/data/marketWatchlistStore";
+import { saveMacroTemplateInputSchema, validateMacroTemplateStructure } from "@/lib/data/macroTemplateStore";
 import {
-  addMyWatchlistStocks, getMyMacroTemplates, getMyScreenerStrategies, getMyTemplate, getMyWatchlist, listMyTemplates, stockDataUrl, stockTemplateQueryColumns,
+  addMyWatchlistStocks, getMyMacroTemplates, getMyScreenerStrategies, getMyTemplate, getMyWatchlist, listMyTemplates, saveMyMacroTemplate, stockDataUrl, stockTemplateQueryColumns,
 } from "./personal";
 import { personalReadScope, personalWriteScope, researchScope, researchScopeChallenge, workspaceReadScope, type ResearchScope, type ResearchFeature, type ResearchPrincipal } from "./oauth";
 import { createLogger } from "@/lib/observability/logger";
@@ -350,7 +351,10 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
         }
         if (error instanceof StockDataRequestError || error instanceof z.ZodError) {
           const code = "INVALID_INPUT";
-          const message = error instanceof z.ZodError ? "工具参数无效，请核对日期和查询范围" : error.message;
+          const firstIssue = error instanceof z.ZodError ? error.issues[0]?.message : undefined;
+          const message = error instanceof z.ZodError
+            ? (firstIssue && /[\u4e00-\u9fff]/.test(firstIssue) ? firstIssue : "工具参数无效，请核对日期和查询范围")
+            : error.message;
           return auditAndReturn(
             result({ success: false, error: { code, message } }, true),
             "invalid_input",
@@ -610,6 +614,13 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
         const { created, template: saved } = await saveStockDataTemplate(user.id, template, "create-only");
         return { created, template: saved, websiteUrl: stockDataUrl() };
       } };
+    }, personalWriteScope);
+  register("save_my_macro_template",
+    "仅在用户明确要求时另存宏观模板。支持多图表分组、左右双轴、指标变换/计算配置及归入文件夹，同名内容冲突时须换名。",
+    saveMacroTemplateInputSchema, "macro",
+    input => {
+      validateMacroTemplateStructure(input);
+      return { cost: 2, run: () => saveMyMacroTemplate(user.id, input) };
     }, personalWriteScope);
 
   server.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: descriptors }));

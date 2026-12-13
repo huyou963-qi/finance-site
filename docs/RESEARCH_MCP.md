@@ -51,6 +51,7 @@
 | `list_my_stock_templates`、`get_my_stock_template` | 个人读取。查看本人保存的股票数据模板及可传给取数工具的列参数。 |
 | `add_to_my_watchlist` | 个人写入。一次添加最多 10 只站内已登记美股。已存在的标的保留原分组。 |
 | `save_my_stock_template` | 个人写入。另存新的股票数据模板。相同名称及内容可重试，同名不同内容需要换名。 |
+| `save_my_macro_template` | 个人写入。另存新的宏观监控模板，支持 1–6 图表分组（总计最多 30 条指标序列）、左右双轴、线型/配色、单指标变换、跨指标派生计算及个人文件夹归类。写入前批量核验宏观指标与文件夹归属；同名同内容幂等返回，同名不同内容拒绝覆盖。 |
 | `preview_stock_template_periods` | 基础研究读取权限。输入现有 `columns` 与 `batchPeriods`，返回展开前后的列数、可保存的 `columns` 和可分批取数的 `queryColumns`。 |
 
 基础权限仍为 `research:read`。客户端可额外请求 `research:personal:read` 或 `research:personal:write`，用户在授权页分别勾选。已有连接可继续读取研究数据，增加个人权限时需重新授权。连接管理页会显示每个授权实际拥有的权限。
@@ -81,6 +82,6 @@
 | `get_factor_research_summary` | 按站内月度截面研究最多 4 个因子、5 年历史。提供 IC、分层收益、IC 衰减、按宏观环境汇总的 IC 和因子相关矩阵。 |
 | `list_my_quant_reports`、`get_my_quant_report` | 查看本人已完成的回测与稳健性报告。回测提供净值和调仓期宏观状态，稳健性报告提供已有的参数扫描、样本外或滚动检验结果。详情可分页。 |
 | `get_stock_ownership_monitor` | 读取已核实的内部人买卖、按证券类别区分的 90 日净卖出统计，以及有证据支持的 10b5-1 计划。覆盖不足时比率或计划剩余额度为空。历史结果依据当前核实的披露重建。`resultSummary` 区分同步覆盖、已核实匹配数和本页行数。`form4Coverage` 按请求区间申报日统计站内 Form 4/4-A 索引、v2 结构化文档及可由该标的读取的文档。 |
-| `get_my_macro_templates`、`get_my_screener_strategies` | 不带 ID 时列出本人保存的宏观模板或选股策略；提供 ID 时读取指标配置或筛选条件。 |
+| `get_my_macro_templates`、`get_my_screener_strategies` | 不带 ID 时列出本人保存的宏观模板或选股策略；提供 ID 时读取图表分组、双轴与视觉配置、变换/派生配置或筛选条件。 |
 
 本人报告、宏观模板和策略使用可选权限 `research:workspace:read`。用户通过授权页勾选后可使用，新权限不会加入旧授权。工具发现和执行检查对应的网站功能权限。此批工具均为只读，回测任务在网站提交。

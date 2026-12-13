@@ -67,7 +67,7 @@ export function effectiveMacroSeriesUnit(
   }
   if (cfg.op === "yoy" || cfg.op === "pctChange" || cfg.op === "logReturn") return "%";
   if (cfg.unitLabel?.trim()) return cfg.unitLabel.trim();
-  const lookupKey = key.startsWith("fred:") ? fredCatalogBaseKey(key) : key;
+  const lookupKey = key.startsWith("fred:") ? fredCatalogBaseKey(key) : key.split("::")[0]!;
   const raw = mdsUnitByKey?.get(key) ?? mdsUnitByKey?.get(lookupKey);
   if (!raw || raw.trim() === "" || raw === "-") return null;
   return raw.trim();
