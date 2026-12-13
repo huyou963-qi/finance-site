@@ -3,11 +3,13 @@ import { absoluteUrl } from "@/lib/seo/siteUrl";
 import { aggregateDailyBars } from "@/lib/data/providers/yahooKlineProvider";
 import { easternParts, equitySession } from "@/lib/equity/disclosureTiming";
 import { ensureDailyBars, getAdjustedDailyBars, getDailyCloseRowsDbOnly } from "@/lib/equity/equityPriceStore";
+import { getCuratedEtf } from "@/lib/equity/etfCatalog";
 import { BENCHMARK_ETF } from "@/lib/equity/gicsCatalog";
 import { loadStockContext, type StockContext } from "@/lib/equity/stockDetail";
 import { loadStockEvents, type StockEvent } from "@/lib/equity/stockEvents";
 import { loadStockPeers } from "@/lib/equity/stockPeers";
 import { day, MarketError } from "@/lib/market/schema";
+import { prisma } from "@/lib/prisma";
 import { stockEvidence } from "./equity";
 import { isCompleteChartBar, renderStockChartPng } from "./stockChartPng";
 import { saveStockChartImage, saveStockEventPack } from "./stockChartArtifacts";
@@ -52,6 +54,30 @@ async function stockContext(symbol: string) {
     ?? (canonical.includes("-") ? await loadStockContext(canonical.replace("-", ".")) : null);
   if (!stock) throw new MarketError("NOT_FOUND", "站内证券目录未找到该标的");
   return stock;
+}
+
+type ChartTarget = {
+  symbol: string;
+  cik: string | null;
+  isEtf: boolean;
+};
+
+async function chartTarget(symbol: string): Promise<ChartTarget> {
+  const canonical = symbol.toUpperCase();
+  const stock = await loadStockContext(canonical)
+    ?? (canonical.includes("-") ? await loadStockContext(canonical.replace("-", ".")) : null);
+  if (stock) return { symbol: stock.symbol, cik: stock.cik, isEtf: false };
+  const etf = getCuratedEtf(canonical)
+    ?? (canonical.includes("-") ? getCuratedEtf(canonical.replace("-", ".")) : null);
+  if (etf) return { symbol: etf.symbol, cik: null, isEtf: true };
+  const coverage = await prisma.equityPriceCoverage.findUnique({
+    where: { symbol: canonical },
+    select: { symbol: true, firstDate: true, notFound: true },
+  });
+  if (coverage?.firstDate && !coverage.notFound) {
+    return { symbol: coverage.symbol, cik: null, isEtf: true };
+  }
+  throw new MarketError("NOT_FOUND", "站内证券目录未找到该标的");
 }
 
 type CloseBook = Map<string, Map<string, number>>;
@@ -259,17 +285,20 @@ export function prepareStockChart(
 ) {
   const days = rangeDays(input, input.interval === "1d" ? 366 : 5 * 366);
   return { cost: 6 + Math.ceil(days / 366) * 2, run: async () => {
-    const stock = await stockContext(input.symbol);
-    const research = eventPack && prepareResearchEventPack(eventPack, stock.symbol);
+    const target = await chartTarget(input.symbol);
+    const research = eventPack && prepareResearchEventPack(eventPack, target.symbol);
     const cutoff = completedSessionCutoff();
     const endDate = input.endDate < cutoff ? input.endDate : cutoff;
     if (input.startDate > endDate) throw new MarketError("DATA_UNAVAILABLE", "所选区间还没有已完成的交易日");
+    if (process.env.NODE_ENV !== "test") {
+      await ensureDailyBars([target.symbol], { concurrency: 1, budgetMs: 2_500 }).catch(() => ({ missing: [] as string[] }));
+    }
     const [prices, events] = await Promise.all([
-      getAdjustedDailyBars(stock.symbol, {
+      getAdjustedDailyBars(target.symbol, {
         mode: input.adjustment, fromSec: Date.parse(input.startDate) / 1000, toSec: Date.parse(endDate) / 1000,
       }, { dbOnly: true }),
-      input.showEarnings ? loadStockEvents(stock.symbol, {
-        cik: stock.cik, from: input.startDate, to: endDate, types: ["8k"],
+      input.showEarnings && !target.isEtf ? loadStockEvents(target.symbol, {
+        cik: target.cik, from: input.startDate, to: endDate, types: ["8k"],
         earningsReleasesOnly: true, dbOnly: true, limit: 61,
       }) : [],
     ]);
@@ -308,17 +337,17 @@ export function prepareStockChart(
     });
     const researchMarkers = researchEvents?.flatMap(event => event.number !== null && event.candleDate
       ? [{ number: event.number, candleDate: event.candleDate, color: event.color }] : []);
-    const png = await renderStockChartPng(stock.symbol, bars, markers.map(event => event.date), input, researchMarkers);
-    const delivery = await saveStockChartImage(stock.symbol, png.image).catch(error => {
+    const png = await renderStockChartPng(target.symbol, bars, markers.map(event => event.date), input, researchMarkers);
+    const delivery = await saveStockChartImage(target.symbol, png.image).catch(error => {
       console.error("[research-mcp] chart image delivery failed", error);
       return { imageDeliveryNote: "浏览器预览与下载链接暂不可用，原始 PNG 仍在工具的图片响应中。" };
     });
-    const researchDelivery = research && await saveStockEventPack(stock.symbol, research.document).catch(error => {
+    const researchDelivery = research && await saveStockEventPack(target.symbol, research.document).catch(error => {
       console.error("[research-mcp] event pack delivery failed", error);
       return { eventPack: research.document, eventPackDeliveryNote: "下载链接暂不可用，可将 eventPack 对象直接保存为 JSON。" };
     });
     return {
-      image: png.image, symbol: stock.symbol, interval: input.interval, adjustment: input.adjustment,
+      image: png.image, symbol: target.symbol, interval: input.interval, adjustment: input.adjustment,
       ...delivery,
       ...(research && {
         ...researchDelivery, researchEvents, plottedEventCount: markerNumber,
@@ -328,7 +357,7 @@ export function prepareStockChart(
       firstTradingDate, lastTradingDate,
       bars: png.candleCount, events: earnings, earningsTruncated: events.length > 60,
       coverageNote: "按请求区间内已有的完整日线绘制。周线和月线只聚合区间内的交易日，首尾周期可能不足整周或整月。",
-      websiteUrl: absoluteUrl(`/markets?symbol=${encodeURIComponent(stock.symbol)}`),
+      websiteUrl: absoluteUrl(`/markets?symbol=${encodeURIComponent(target.symbol)}`),
     };
   } };
 }

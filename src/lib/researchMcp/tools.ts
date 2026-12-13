@@ -485,9 +485,9 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
     prepareStockPeers);
   register("get_stock_event_returns", "按财报业绩公告、申报、8-K 或拆股事件比较后续交易日的前复权收益，返回公告来源、窗口及相对同业和 SPY 的表现。", stockEventReturnsInput, "markets",
     prepareStockEventReturns);
-  register("render_stock_chart_png", "用站内行情绘制一只美股指定区间的 K 线和成交量 PNG，可叠加财报业绩公告标记。支持日、周、月和复权选择。使用返回的 imageUrl 展示原图，并将 downloadUrl 提供给用户下载。链接 24 小时内有效。", stockChartInput, "markets",
+  register("render_stock_chart_png", "用站内行情绘制一只美股或 ETF 指定区间的 K 线和成交量 PNG，个股可叠加财报业绩公告标记。支持日、周、月和复权选择。使用返回的 imageUrl 展示原图，并将 downloadUrl 提供给用户下载。链接 24 小时内有效。", stockChartInput, "markets",
     prepareStockChart);
-  register("render_stock_event_pack_chart", "把外部 AI 已查证的公开事件直接叠加到站内美股 K 线并生成 PNG 和行情页可导入的 v2 事件 JSON，用户无需操作行情页。先用客户端搜索核实事件与日期，提供原始公开来源，不确定的事件放入 skipped。工具在服务端临时预览事件包，按编号标注并返回编号对应事件及未上图原因；用 imageUrl 展示 PNG、downloadUrl 下载 PNG、eventPackDownloadUrl 下载事件包，链接 24 小时内有效。", stockEventPackChartInput, "markets",
+  register("render_stock_event_pack_chart", "把外部 AI 已查证的公开事件直接叠加到站内美股或 ETF K 线并生成 PNG 和行情页可导入的 v2 事件 JSON，用户无需操作行情页。先用客户端搜索核实事件与日期，提供原始公开来源，不确定的事件放入 skipped。工具在服务端临时预览事件包，按编号标注并返回编号对应事件及未上图原因；用 imageUrl 展示 PNG、downloadUrl 下载 PNG、eventPackDownloadUrl 下载事件包，链接 24 小时内有效。", stockEventPackChartInput, "markets",
     prepareStockEventPackChart);
   register("render_research_chart_png", "生成机构级研报分析图 PNG（24 小时有效 imageUrl + downloadUrl）：支持 (1) multi_stock_compare 多只美股/ETF 归一化走势对比图（起点=100 或累计收益率%）；(2) stock_vs_macro 个股股价/毛利率/营收同比/PE 与宏观指标双轴叠加图（可选反转右轴）。",
     researchChartInput, "markets", prepareResearchChart);

@@ -891,3 +891,107 @@ test("P1-2: search_securities and screen_stocks support GICS sub-industries, cur
   assert.equal(adminScreened.result.isError, false, JSON.stringify(adminScreened.result));
   assert.deepEqual(adminScreened.result.structuredContent.rows.map((r: { symbol: string }) => r.symbol), ["DHI", "LEN"]);
 });
+
+test("render_stock_chart_png and render_stock_event_pack_chart support curated and stored ETFs", async t => {
+  const imageRoot = await mkdtemp(join(tmpdir(), "mcp-etf-chart-"));
+  t.after(() => rm(imageRoot, { recursive: true }));
+  t.mock.method(process, "cwd", () => imageRoot);
+
+  // ETFs are not in equitySecurity table
+  t.mock.method(prisma.equitySecurity, "findUnique", async () => null);
+  t.mock.method(prisma.equitySplit, "findMany", async () => []);
+  const secFilingSpy = t.mock.method(prisma.secFiling, "findMany", async () => []);
+  t.mock.method(prisma.equityPriceCoverage, "findUnique", async ({ where }: { where: { symbol: string } }) => {
+    if (where.symbol === "SCHD") {
+      return { symbol: "SCHD", firstDate: new Date("2020-01-02"), notFound: false, source: "yahoo" };
+    }
+    return null;
+  });
+
+  const dates = ["2026-10-29", "2026-10-30", "2026-11-02"];
+  t.mock.method(prisma.equityDailyBar, "findMany", async ({ where }: { where: { symbol: string; date: { gte: Date; lte: Date } } }) =>
+    dates.map((date, index) => {
+      const close = 100 + index * 2;
+      return {
+        symbol: where.symbol,
+        date: new Date(date),
+        close,
+        adjClose: close,
+        open: close - 1,
+        high: close + 1,
+        low: close - 2,
+        volume: 500_000,
+      };
+    }).filter(row => row.date >= where.date.gte && row.date <= where.date.lte));
+
+  const budget = {
+    $queryRaw: async (strings: TemplateStringsArray) => strings[0]?.includes("pg_try_advisory")
+      ? [{ locked: true }] : [{ now: new Date("2026-11-26") }],
+    researchMcpCall: { deleteMany: async () => ({}), count: async () => 0, groupBy: async () => [], create: async () => ({}) },
+    user: { findUnique: async () => ({ researchMcpMonthlyPoints: null }) },
+    researchMcpUsage: { findUnique: async () => null, upsert: async () => ({}) },
+  };
+  t.mock.method(prisma, "$transaction", async (work: (tx: typeof budget) => unknown) => work(budget));
+  t.mock.method(prisma.researchMcpCall, "updateMany", async () => ({ count: 1 }));
+
+  const user: ResearchPrincipal = { ...paid, enabledFeatures: ["markets"] };
+  const call = async (name: string, args: Record<string, unknown>) =>
+    (await send("tools/call", { name, arguments: args }, user)).result;
+
+  // 1. Curated ETFs (ITB, XHB) render PNG without NOT_FOUND and skip corporate 8-K earnings query
+  for (const symbol of ["ITB", "XHB"]) {
+    const res = await call("render_stock_chart_png", { symbol, startDate: dates[0], endDate: dates[2] });
+    assert.equal(res.isError, false, `${symbol}: ${JSON.stringify(res.structuredContent)}`);
+    assert.equal(res.structuredContent.symbol, symbol);
+    assert.equal(res.structuredContent.bars, 3);
+    assert.deepEqual(res.structuredContent.events, []);
+    assert.equal(res.content[1].mimeType, "image/png");
+    const png = Buffer.from(res.content[1].data, "base64");
+    assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+  }
+  assert.equal(secFilingSpy.mock.callCount(), 0);
+
+  // 2. render_stock_event_pack_chart also works for curated ETF (ITB)
+  const eventPack = {
+    pack: { id: "itb-macro", name: "ITB Housing Catalysts", color: "#13579B" },
+    events: [{
+      externalId: "mortgage-rate-drop",
+      title: "30Y mortgage rate eased",
+      content: "Freddie Mac PMMS weekly survey declined.",
+      occurredAt: "2026-10-30",
+      datePrecision: "DATE",
+      eventType: "macro.release",
+      markerLabel: "Rates",
+      sources: [{ url: "https://example.org/pmms", note: "Primary release" }],
+      payload: { impact: { summary: "Lower financing cost for homebuyers", channels: ["demand"] } },
+    }],
+  };
+  const eventRes = await call("render_stock_event_pack_chart", {
+    symbol: "ITB",
+    startDate: dates[0],
+    endDate: dates[2],
+    eventPack,
+  });
+  assert.equal(eventRes.isError, false, JSON.stringify(eventRes.structuredContent));
+  assert.equal(eventRes.structuredContent.symbol, "ITB");
+  assert.equal(eventRes.structuredContent.plottedEventCount, 1);
+  assert.equal(eventRes.content[1].mimeType, "image/png");
+
+  // 3. Non-curated ETF with stored price coverage (SCHD) also renders
+  const storedEtfRes = await call("render_stock_chart_png", {
+    symbol: "SCHD",
+    startDate: dates[0],
+    endDate: dates[2],
+  });
+  assert.equal(storedEtfRes.isError, false, JSON.stringify(storedEtfRes.structuredContent));
+  assert.equal(storedEtfRes.structuredContent.symbol, "SCHD");
+
+  // 4. Unknown ticker still returns NOT_FOUND
+  const missingRes = await call("render_stock_chart_png", {
+    symbol: "ZZZZZZ",
+    startDate: dates[0],
+    endDate: dates[2],
+  });
+  assert.equal(missingRes.isError, true);
+  assert.equal(missingRes.structuredContent.error.code, "NOT_FOUND");
+});
