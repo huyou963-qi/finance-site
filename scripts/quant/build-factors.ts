@@ -35,6 +35,7 @@ import {
   type TechSeries,
 } from "../../src/lib/quant/factorCompute";
 import { computeFundingFactors, MIN_FILER_COVERAGE, type PeriodAgg } from "../../src/lib/quant/fundingFactors";
+import { reconcileReportedYields, REPORTED_YIELDS } from "../../src/lib/quant/historicalQuarterRows";
 import { loadFundingPeriods, loadAdequatePeriods } from "../../src/lib/quant/fundingData";
 import { computeInsiderFactors } from "../../src/lib/quant/insiderFactors";
 import { loadInsiderMonths } from "../../src/lib/quant/insiderFactorsData";
@@ -258,10 +259,26 @@ async function main() {
   for (const d of fundDates) {
     const closes = await loadClosesAsOf(universeByDate.get(d) ?? [], d);
     const cs = await buildPitCrossSection(d, { closes });
+    const replay = await buildPitCrossSection(d, { closes, reportedVintages: true });
+    const reports = new Map(replay.rows.map(r => [r.symbol, r]));
+    const saved = new Map<string, Map<string, number>>();
+    for (const f of await prisma.factorSnapshot.findMany({
+      where: { date: new Date(d), factorKey: { in: [...REPORTED_YIELDS, "logMarketCap"] } },
+      select: { symbol: true, factorKey: true, value: true },
+    })) {
+      if (!saved.has(f.symbol)) saved.set(f.symbol, new Map());
+      saved.get(f.symbol)!.set(f.factorKey, f.value);
+    }
     let n = 0;
     const advol = advolStore.get(d);
     for (const row of cs.rows) {
-      const vals = computeFundamentalFactors(row, d);
+      const report = reports.get(row.symbol);
+      // Compare numerators on the same denominator. A later share restatement cannot
+      // independently validate the historical filing or justify a change in market cap.
+      const reported = report ? computeFundamentalFactors({ ...report, marketCap: row.marketCap }, d) : {};
+      const vals = reconcileReportedYields(
+        computeFundamentalFactors(row, d), reported, saved.get(row.symbol) ?? new Map(),
+      );
       const adv = advol?.get(row.symbol);
       if (adv != null && row.marketCap != null && row.marketCap > 0) {
         vals["turnover20d"] = adv / row.marketCap;

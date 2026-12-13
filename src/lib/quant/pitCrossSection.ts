@@ -5,17 +5,11 @@
  * - 宇宙：asOfDate ≤ T 的最近一期 SP500 历史成分（月末粒度，天然对齐）
  * - 每股可见季度序列：periodType=Q 且 firstReportedAt ≤ T（升序，供 computeTtm / computeQuarterRatios）
  * - close(T)：T 日或之前最近收盘（现拆股刻度；超过 staleDays 视为无价，如已退市）
- * - 股本刻度：EquityFundamentalSnapshot.sharesOutstanding / eps 在摄入时已由
- *   scaleFactorsBackward 归一到**最新拆股刻度**（NVDA 2020Q3 存 24.68B 可证），
- *   与 EquityDailyBar.close 的现刻度一致 —— 市值 = close(T) × shares 直乘，
- *   **不得**再乘 computeSplitFactors（会重复 N 倍）。前提：拆股后 sync-fundamentals
- *   已重跑；若基本面同步落后于新拆股，该股刻度会错位（运维口径，文档标注）。
- *   股本回溯限 4 季 / 500 天且市值有绝对下限——深历史里 BRK-B（只有 2011 前的 A 类股本）、
- *   SPG（8000 股脏值）会让 PIT 市值差几个数量级，宁可缺失（见常量注释）。
- *
- * 装配逻辑参考 scripts/verify-phase0-pit.ts；无前视性质由 firstReportedAt 过滤天然保证。
+ * - reportedVintages selects filings visible at the close. Never fill missing lines with later data.
+ * - Default retains snapshot compatibility until historical share references are reconciled.
  */
 
+import { historicalQuarterRows, scaleAfterVersion } from "./historicalQuarterRows";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { SP500_INDEX_CODE } from "@/lib/equity/equitySecurities";
@@ -116,6 +110,8 @@ export async function loadClosesAsOf(
 }
 
 export type BuildPitCrossSectionOptions = {
+  /** Strict filing replay leaves missing fields empty, including share references. */
+  reportedVintages?: boolean;
   /** close 允许的最大陈旧天数（T − closeDate），默认 7；超过按无价处理（退市股月中停牌等） */
   staleDays?: number;
   /** 预载的 close(T) 表（build 脚本批量场景注入，省去逐月查询）；缺省自查库 */
@@ -157,7 +153,7 @@ export async function buildPitRows(
   const minMarketCap = opts.minPlausibleMarketCap ?? MIN_PLAUSIBLE_MARKET_CAP;
   const tDate = new Date(`${t}T00:00:00.000Z`);
   const [snaps, closes] = await Promise.all([
-    db.equityFundamentalSnapshot.findMany({
+    !opts.reportedVintages ? db.equityFundamentalSnapshot.findMany({
       where: {
         symbol: { in: symbols },
         periodType: "Q",
@@ -189,7 +185,7 @@ export async function buildPitRows(
         lines: true,
         sharesAnomaly: true,
       },
-    }),
+    }) : historicalQuarterRows(db, symbols, t),
     opts.closes ?? loadClosesAsOf(symbols, t, db),
   ]);
 
@@ -202,12 +198,12 @@ export async function buildPitRows(
   // 注：锚点季取该股**全部**季度里的最新一条（含 T 之后），这只是单位换算不是信息——
   // 价格与股本同乘一个常数，市值不变，故不构成前视。
   const [anchors, splits] = await Promise.all([
-    db.equityFundamentalSnapshot.findMany({
+    !opts.reportedVintages ? db.equityFundamentalSnapshot.findMany({
       where: { symbol: { in: symbols }, periodType: "Q" },
       orderBy: [{ symbol: "asc" }, { fiscalDate: "desc" }],
       distinct: ["symbol"],
       select: { symbol: true, fiscalDate: true, firstReportedAt: true },
-    }),
+    }) : [],
     db.equitySplit.findMany({
       where: { symbol: { in: symbols } },
       select: { symbol: true, exDate: true, ratio: true },
@@ -226,15 +222,25 @@ export async function buildPitRows(
     lateSplitFactor.set(s.symbol, (lateSplitFactor.get(s.symbol) ?? 1) * s.ratio);
   }
 
+  const splitsBySymbol = new Map<string, typeof splits>();
+  for (const split of splits) {
+    const list = splitsBySymbol.get(split.symbol) ?? [];
+    list.push(split);
+    splitsBySymbol.set(split.symbol, list);
+  }
+
   const quartersBySymbol = new Map<string, PitQuarterRow[]>();
   for (const s of snaps) {
     if (!s.fiscalDate) continue; // 无财季末日期的行无法参与 TTM 连续性判断，弃用
+    const units = "versionDate" in s
+      ? scaleAfterVersion(s.versionDate, splitsBySymbol.get(s.symbol) ?? [])
+      : 1;
     const row: PitQuarterRow = {
       period: s.period,
       fiscalDate: iso(s.fiscalDate),
       revenue: s.revenue,
       netIncome: s.netIncome,
-      eps: s.eps,
+      eps: s.eps == null ? null : s.eps / units,
       ocf: s.ocf,
       capex: s.capex,
       dividendsPaid: s.dividendsPaid,
@@ -244,7 +250,7 @@ export async function buildPitRows(
       equity: s.equity,
       longTermDebt: s.longTermDebt,
       cash: s.cash,
-      sharesOutstanding: s.sharesOutstanding,
+      sharesOutstanding: s.sharesOutstanding == null ? null : s.sharesOutstanding * units,
       grossMargin: s.grossMargin,
       opMargin: s.opMargin,
       revenueYoY: s.revenueYoY,
