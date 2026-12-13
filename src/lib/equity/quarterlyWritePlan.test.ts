@@ -126,3 +126,15 @@ test("普通重导时允许用 null 清除零资产、超资产现金与小于�
   const r2 = planQuarterlyWrite([cleanCash], [oldCash], false).rows[0]!;
   assert.equal(r2.cash, null);
 });
+
+test("a refresh cannot drop independently reported mezzanine equity and break the identity", () => {
+  const prior = { ...row("2025Q1", "2025-03-31"), totalAssets: 500, totalLiabilities: 20,
+    equity: -120, lines: { temporaryEquity: 600, currentAssets: 400 } };
+  const bad = { ...prior, revenue: 105, totalAssets: 510, lines: { currentAssets: 450, incomeTax: 3 } };
+  const result = planQuarterlyWrite([bad], [prior]).rows[0]!;
+  assert.equal(result.totalAssets, 500);
+  assert.deepEqual(result.lines, { temporaryEquity: 600, currentAssets: 400, incomeTax: 3 });
+  assert.equal(result.revenue, 105);
+  const revision = { ...bad, equity: 490 };
+  assert.equal(planQuarterlyWrite([revision], [prior]).rows[0]!.totalAssets, 510);
+});

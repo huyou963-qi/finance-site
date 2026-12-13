@@ -162,7 +162,7 @@ async function writeCoverage(
  */
 export async function syncSymbolFromRemote(
   symbol: string,
-  opts: { full?: boolean; sinceSec?: number } = {},
+  opts: { full?: boolean; sinceSec?: number; expectedSplits?: readonly YahooSplit[] } = {},
 ): Promise<{ barCount: number; splitCount: number; source: string } | null> {
   const sym = normalizeSymbol(symbol);
   try {
@@ -176,13 +176,17 @@ export async function syncSymbolFromRemote(
     });
 
     // A new split changes the scale of all Yahoo quotes, including history outside the tail.
+    if (opts.expectedSplits?.some(event => !chart.splits.some(s =>
+      s.exDate === event.exDate && s.ratio === event.ratio))) {
+      throw new Error("Split disappeared during history refresh " + sym);
+    }
     if (!wantFull && chart.splits.length) {
       const known = await prisma.equitySplit.findMany({
         where: { symbol: sym, exDate: { in: chart.splits.map(s => new Date(s.exDate)) } },
         select: { exDate: true, ratio: true },
       });
       if (chart.splits.some(s => !known.some(k => k.exDate.toISOString().slice(0, 10) === s.exDate && k.ratio === s.ratio))) {
-        return syncSymbolFromRemote(sym, { full: true });
+        return syncSymbolFromRemote(sym, { full: true, expectedSplits: chart.splits });
       }
     }
     if (chart.bars.length === 0) {

@@ -1,6 +1,6 @@
 import { calendarQuarterLabel, type SecQuarterlyFundamentals as Quarter } from "./secFundamentals";
 import { shiftFinancialQuarter } from "./industryFinancials";
-import { readStatementLines, type StatementLines } from "./statementTemplate";
+import { readStatementLines, statementLineKind, type StatementLines } from "./statementTemplate";
 import { readSharesAnomaly, sharesAnomalyKey } from "./sharesValidation";
 
 export const QUARTER_VALUE_FIELDS = ["fiscalQuarter", "revenue", "revenueYoY", "grossMargin", "opMargin", "netIncome", "eps", "epsYoY", "ocf", "capex", "dividendsPaid", "buybackPaid", "totalAssets", "totalLiabilities", "equity", "longTermDebt", "cash", "sharesOutstanding"] as const;
@@ -14,6 +14,30 @@ function mergeLines(preferred: StatementLines | undefined, fallback: StatementLi
 }
 const linesKey = (lines: StatementLines | undefined) => JSON.stringify(Object.entries(lines ?? {}).sort(([a], [b]) => a.localeCompare(b)));
 const iso = (value: Date | string | null | undefined) => value instanceof Date ? value.toISOString().slice(0, 10) : value?.slice(0, 10) ?? null;
+
+// A Companyfacts refresh can omit temporary equity or combine incompatible totals.
+// Keep the previous balance sheet as a unit when the same fiscal date regresses.
+function residual(q: Quarter): number | null {
+  const { totalAssets: a, totalLiabilities: l, equity: e, lines } = q;
+  if (a == null || a <= 0 || l == null || l < 0 || e == null) return null;
+  const equity = lines?.totalEquity ?? e + (lines?.noncontrollingInterest ?? 0);
+  return Math.abs(a - l - equity - (lines?.temporaryEquity ?? 0)) / a;
+}
+
+function protectBalance(merged: Quarter, old: Quarter) {
+  const previous = residual(old), next = residual(merged);
+  if (previous == null || previous > 0.05 || next == null || next <= 0.05) return;
+  for (const key of ["totalAssets", "totalLiabilities", "equity", "cash", "longTermDebt"] as const)
+    merged[key] = old[key];
+  const lines = { ...merged.lines };
+  for (const key of new Set([...Object.keys(lines), ...Object.keys(old.lines ?? {})])) {
+    if (statementLineKind(key) !== "instant") continue;
+    const prior = old.lines?.[key];
+    if (prior == null) delete lines[key];
+    else lines[key] = prior;
+  }
+  merged.lines = lines;
+}
 
 export function quarterlyWriteWindow(rows: Quarter[]) {
   if (!rows.length || rows.length > 80) throw new Error("季度写入批次须为1–80条");
@@ -131,6 +155,7 @@ export function planQuarterlyWrite(incoming: Quarter[], existing: StoredQuarter[
     // lines 总是来自同一次完整提取：普通写入整体替换（模板或口径调整后不残留旧科目），
     // 补空模式只增不改；调用方未提供 lines（旧路径）时原样保留库内科目。
     merged.lines = row.lines === undefined ? old.lines : fillMissing ? mergeLines(old.lines, row.lines) : { ...row.lines };
+    protectBalance(merged, old);
     if (linesKey(merged.lines) !== linesKey(old.lines)) changed = true;
     merged.firstReportedAt = changed || !fillMissing
       ? [old.firstReportedAt ?? "", row.firstReportedAt ?? ""].sort().at(-1) || null : old.firstReportedAt;
