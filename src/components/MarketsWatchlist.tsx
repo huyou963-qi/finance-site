@@ -273,13 +273,25 @@ export function MarketsWatchlist({ children, toolbar, symbol, name, canAddCurren
   const panel = (
     <aside id="markets-watchlist-panel" aria-label={tr("行情自选股")} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }} className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden bg-fs-bg" style={isMobile ? { flex: "1 1 auto", width: "100%" } : { width: sidebarWidth, maxWidth: 520 }}>
       <header className="shrink-0 space-y-2.5 border-b border-fs-border bg-fs-bg px-2 pt-2 md:px-3 md:pt-3">
-        <div className="flex min-h-10 items-center justify-between gap-1">
-          <h2 className="min-w-0 break-words text-sm font-semibold text-fs-text">{tr("自选股")}</h2>
-          {isMobile ? <button ref={closeRef} type="button" onClick={close} className="min-h-11 shrink-0 rounded-md px-2 text-xs text-fs-accent-text">{tr("返回行情")}</button> : null}
-        </div>
+        {isMobile ? <div className="flex justify-end">
+          <button ref={closeRef} type="button" onClick={close} className="min-h-11 shrink-0 rounded-md px-2 text-xs text-fs-accent-text">{tr("返回行情")}</button>
+        </div> : null}
         <div className="flex flex-wrap items-center gap-1.5">
-          <button type="button" disabled={!ready || saving} aria-expanded={managing} onClick={() => { setManaging((value) => !value); setTransferOpen(false); }} className="min-h-9 rounded-md border border-fs-border px-2 text-xs text-fs-text hover:bg-fs-elevated disabled:opacity-50">{managing ? tr("完成") : tr("管理分组")}</button>
-          <button type="button" disabled={!ready || saving} aria-expanded={transferOpen} onClick={() => { setTransferOpen((value) => !value); setManaging(false); }} className="min-h-9 rounded-md border border-fs-border px-2 text-xs text-fs-text hover:bg-fs-elevated disabled:opacity-50">{tr("导入 / 导出")}</button>
+          {ready && symbol ? <div className="min-w-[7rem] flex-1">
+            <button
+              type="button"
+              disabled={saving || !canAddCurrent || currentAdded}
+              onClick={() => void addCurrent()}
+              title={!currentAdded && canAddCurrent ? `${tr("☆ 添加当前标的")} · ${marketSymbolLabel(symbol)} (${destination})` : `${currentAdded ? tr("已在自选股") : tr("☆ 添加当前标的")} · ${marketSymbolLabel(symbol)}`}
+              className="inline-flex min-h-9 max-w-full items-center rounded-md border border-fs-border bg-fs-elevated/50 px-2 text-left text-xs text-fs-accent-text hover:bg-fs-accent-soft disabled:text-fs-muted"
+            >
+              <span className="min-w-0 truncate font-semibold">{currentAdded ? tr("已在自选股") : tr("☆ 添加当前标的")} · {marketSymbolLabel(symbol)}</span>
+            </button>
+          </div> : null}
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            <button type="button" disabled={!ready || saving} aria-expanded={managing} onClick={() => { setManaging((value) => !value); setTransferOpen(false); }} className="min-h-9 shrink-0 whitespace-nowrap rounded-md border border-fs-border px-2 text-xs text-fs-text hover:bg-fs-elevated disabled:opacity-50">{managing ? tr("完成") : tr("管理分组")}</button>
+            <button type="button" disabled={!ready || saving} aria-expanded={transferOpen} onClick={() => { setTransferOpen((value) => !value); setManaging(false); }} className="min-h-9 shrink-0 whitespace-nowrap rounded-md border border-fs-border px-2 text-xs text-fs-text hover:bg-fs-elevated disabled:opacity-50">{tr("导入 / 导出")}</button>
+          </div>
         </div>
         <nav ref={tabsRef} aria-label={tr("自选股分组")} className={`flex min-w-0 gap-1.5 pb-2 ${managing ? "max-h-32 flex-wrap overflow-y-auto" : "overflow-x-auto"}`}>
           {orderedIds.map((id) => <span key={id} data-watchlist-tab={id} className={`flex shrink-0 items-center rounded-lg text-xs ${activeGroup === id ? "bg-fs-accent-soft font-semibold text-fs-accent-text" : "bg-fs-elevated text-fs-muted"} ${draggingTab === id ? "opacity-50 ring-1 ring-fs-accent" : ""}`}>
@@ -325,10 +337,6 @@ export function MarketsWatchlist({ children, toolbar, symbol, name, canAddCurren
             })}
           </ul>
         </section> : null}
-        {ready && symbol ? <button type="button" disabled={saving || !canAddCurrent || currentAdded} onClick={() => void addCurrent()} className="flex min-h-10 w-full flex-wrap items-center justify-between gap-x-2 rounded-lg border border-fs-border bg-fs-elevated/50 px-2.5 py-1.5 text-left text-xs text-fs-accent-text hover:bg-fs-accent-soft disabled:text-fs-muted">
-          <span className="min-w-0 truncate font-semibold">{currentAdded ? tr("已在自选股") : tr("☆ 添加当前标的")} · {marketSymbolLabel(symbol)}</span>
-          {!currentAdded && canAddCurrent ? <span className="min-w-0 max-w-full truncate text-fs-muted">{destination}</span> : null}
-        </button> : null}
             {!ready ? <p className="text-sm text-fs-muted">{tr("加载自选股…")}</p> : !visibleStocks.length ? <p className="rounded-lg border border-dashed border-fs-border p-3 text-xs leading-5 text-fs-muted">{stocks.length ? tr("此分组暂无股票，可在股票卡片中调整分组。") : tr("在行情页顶部选择标的后，点击添加当前标的。")}</p> : <ul className="divide-y divide-fs-border overflow-hidden rounded-xl border border-fs-border bg-fs-bg">
               {visibleStocks.map((stock) => <li key={stock.symbol} data-watchlist-stock={stock.symbol} className={`flex flex-wrap items-center border-l-2 ${symbol === stock.symbol ? "border-l-fs-accent bg-fs-accent-soft" : "border-l-transparent hover:bg-fs-elevated/50"} ${stockSort.dragging === stock.symbol ? "opacity-50 ring-1 ring-inset ring-fs-accent" : ""}`}>
                 <button type="button" aria-label={tr("拖动 {symbol} 排序", { symbol: stock.symbol })} title={tr("拖动排序；方向键上移或下移")} disabled={!ready || saving || visibleStocks.length < 2} onPointerDown={event => stockSort.start(event, stock.symbol)} onKeyDown={event => { if (["ArrowUp", "ArrowDown"].includes(event.key)) { event.preventDefault(); stockSort.shift(stock.symbol, event.key === "ArrowUp" ? -1 : 1); } }} className="min-h-11 w-6 shrink-0 cursor-grab touch-none select-none text-xs text-fs-muted active:cursor-grabbing disabled:opacity-30">⋮⋮</button>
