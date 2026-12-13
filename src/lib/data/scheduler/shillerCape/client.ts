@@ -48,7 +48,13 @@ export async function fetchShillerCapePage(opts?: {
       if (res.ok || (res.status !== 429 && res.status < 500) || attempt === 2) break;
       await res.body?.cancel();
     } catch (error) {
-      if (attempt === 2) throw error;
+      if (attempt === 2) {
+        const cause = error instanceof Error ? error.cause : undefined;
+        const code = cause && typeof cause === "object" && "code" in cause ? cause.code : null;
+        const reason = typeof code === "string" && /^[A-Z_0-9]+$/.test(code) ? code
+          : error instanceof Error && error.name === "TimeoutError" ? "TimeoutError" : "fetch failed";
+        throw new Error(`Multpl ${new URL(url).hostname} 连接失败（3 次尝试）：${reason}`);
+      }
     }
     await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
   }

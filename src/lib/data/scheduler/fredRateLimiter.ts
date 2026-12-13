@@ -44,9 +44,8 @@ export class FredRateLimiter {
       init?.signal?.throwIfAborted();
       try {
         const res = await fetch(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(30_000) });
-        // FRED's 502/503/504 responses are gateway-side transients, just like
-        // rate limiting. Do not retry client errors or a genuine API response.
-        if (res.status !== 429 && res.status !== 502 && res.status !== 503 && res.status !== 504) {
+        // FRED can also return a transient JSON "Internal Server Error" (500).
+        if (![429, 500, 502, 503, 504].includes(res.status)) {
           if (res.ok && expectsJson) {
             try {
               // Preserve the original body for callers; never log gateway
@@ -60,6 +59,7 @@ export class FredRateLimiter {
         }
         attempt += 1;
         if (attempt >= this.maxRetries) return res;
+        await res.body?.cancel().catch(() => undefined);
       } catch (error) {
         if (init?.signal?.aborted) throw error;
         attempt += 1;

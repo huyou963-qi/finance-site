@@ -104,6 +104,9 @@ export async function fetchWgcGoldEtfWorkbook(
   }
   const url = await discoverWgcGoldEtfXlsxUrl(pageUrl);
   const response = await fetchWgc(url);
+  if (response.status === 403 && /<title>\s*Your session has expired\b/i.test(await response.text())) {
+    throw new Error("WGC Gold ETF 月表下载失败 HTTP 403：Goldhub 会话已过期，请更新 WGC_GOLDHUB_COOKIE");
+  }
   if (!response.ok) throw new Error(`WGC Gold ETF 月表下载失败 HTTP ${response.status}`);
   const buffer = Buffer.from(await response.arrayBuffer());
   if (buffer.length < 4 || buffer[0] !== 0x50 || buffer[1] !== 0x4b) {
