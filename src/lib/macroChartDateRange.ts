@@ -1,3 +1,4 @@
+import type { MacroChartDisplayConfig } from "@/lib/macroChart/shared";
 import { macroPeriodSortMs } from "@/lib/macroPeriodLabel";
 import { indicesFromDataZoomPct } from "@/lib/timeRangeSlice";
 
@@ -78,4 +79,25 @@ export function defaultRecentRangePct(
 /** `YYYY-MM-DD` → `YY/MM`；手机端紧凑触发按钮用，字符串切片避免时区解析 */
 export function shortMacroDate(iso: string): string {
   return `${iso.slice(2, 4)}/${iso.slice(5, 7)}`;
+}
+
+/** 用全局日期的年份更新季节图，图表仍从完整序列读取首尾两年。 */
+export function syncSeasonalYearRanges(
+  config: MacroChartDisplayConfig,
+  { from, to }: ReturnType<typeof datesFromRangePct>,
+  previousModes?: MacroChartDisplayConfig["slotModes"],
+): MacroChartDisplayConfig {
+  if (!from || !to) return config;
+  const start = from.slice(0, 4);
+  const end = to.slice(0, 4);
+  let ranges: MacroChartDisplayConfig["slotSeasonalYearRanges"];
+  for (const [key, mode] of Object.entries(config.slotModes ?? {})) {
+    const slot = Number(key);
+    if (mode !== "seasonal" || previousModes?.[slot] === "seasonal") continue;
+    const current = config.slotSeasonalYearRanges?.[slot];
+    if (current?.start === start && current.end === end) continue;
+    ranges ??= { ...config.slotSeasonalYearRanges };
+    ranges[slot] = { start, end };
+  }
+  return ranges ? { ...config, slotSeasonalYearRanges: ranges } : config;
 }

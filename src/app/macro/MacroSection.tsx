@@ -45,6 +45,7 @@ import {
   defaultRecentRangePct,
   rangePctFromDates,
   shortMacroDate,
+  syncSeasonalYearRanges,
   type MacroChartRangePct,
 } from "@/lib/macroChartDateRange";
 import { MobileSheet } from "@/components/mobile/MobileSheet";
@@ -154,7 +155,8 @@ type MainTab = "selected" | "charts" | "templates";
 
 type ChartRangeCache = {
   datasetKey: string;
-  range: { start: number; end: number };
+  range: MacroChartRangePct;
+  dates: ReturnType<typeof datesFromRangePct>;
 };
 
 const INTRO_WORKSPACE_TEMPLATE_ID = "__workspace__";
@@ -1381,15 +1383,18 @@ export function MacroSection() {
     );
   }, [chartRangeDatasetKey]);
 
-  const cachedChartRangePct =
-    chartRangeCache?.datasetKey === chartRangeDatasetKey ? chartRangeCache.range : null;
+  const cachedChartRange =
+    chartRangeCache?.datasetKey === chartRangeDatasetKey ? chartRangeCache : null;
 
   const cacheCurrentChartRange = useCallback(
-    (range: { start: number; end: number }) => {
-      if (!chartRangeDatasetKey) return;
-      setChartRangeCache({ datasetKey: chartRangeDatasetKey, range });
+    (range: MacroChartRangePct, selectedDates?: { from: string; to: string }) => {
+      if (!chartRangeDatasetKey || !chartGridPayload) return;
+      // 月度、季度数据的首个观测可能落在下一年，手动输入时保留原始日期。
+      const dates = selectedDates ?? datesFromRangePct(chartGridPayload.categories, range);
+      setChartRangeCache({ datasetKey: chartRangeDatasetKey, range, dates });
+      setDisplayConfig((prev) => syncSeasonalYearRanges(prev, dates));
     },
-    [chartRangeDatasetKey],
+    [chartRangeDatasetKey, chartGridPayload],
   );
 
   /** 未调整过时间窗的数据集默认展示近 3 年 */
@@ -1397,7 +1402,7 @@ export function MacroSection() {
     () => (chartGridPayload ? defaultRecentRangePct(chartGridPayload.categories, 3) : null),
     [chartGridPayload],
   );
-  const chartInitialRangePct = cachedChartRangePct ?? defaultChartRangePct;
+  const chartInitialRangePct = cachedChartRange?.range ?? defaultChartRangePct;
 
   /** 开始 / 结束日期控件提交的时间窗；version 递增通知图表应用 */
   const [chartRangeOverride, setChartRangeOverride] = useState<{
@@ -1409,18 +1414,18 @@ export function MacroSection() {
     const categories = chartGridPayload?.categories ?? [];
     if (categories.length === 0) return null;
     return {
-      ...datesFromRangePct(categories, chartInitialRangePct ?? { start: 0, end: 100 }),
+      ...(cachedChartRange?.dates ?? datesFromRangePct(categories, chartInitialRangePct ?? { start: 0, end: 100 })),
       min: categoryToIsoDate(categories[0]!),
       max: categoryToIsoDate(categories.at(-1)!),
     };
-  }, [chartGridPayload, chartInitialRangePct]);
+  }, [chartGridPayload, chartInitialRangePct, cachedChartRange]);
 
   const applyChartDateRange = useCallback(
     (from: string, to: string) => {
       if (!chartGridPayload) return;
       const range = rangePctFromDates(chartGridPayload.categories, from, to);
       if (!range) return;
-      cacheCurrentChartRange(range);
+      cacheCurrentChartRange(range, { from, to });
       setChartRangeOverride((prev) => ({ range, version: (prev?.version ?? 0) + 1 }));
     },
     [chartGridPayload, cacheCurrentChartRange],
@@ -2257,7 +2262,12 @@ export function MacroSection() {
     onUpdateSeriesVisual: updateSeriesVisual,
     displayConfig,
     onUpdateDisplayConfig: (patch: Partial<typeof displayConfig>) =>
-      setDisplayConfig((prev) => ({ ...prev, ...patch })),
+      setDisplayConfig((prev) => {
+        const next = { ...prev, ...patch };
+        if (!patch.slotModes || !chartDateRange) return next;
+        // 新切换的季节图继承当前区间，其他图手动选择的年份保持不变。
+        return syncSeasonalYearRanges(next, chartDateRange, prev.slotModes);
+      }),
     availableYears: chartAvailableYears,
     chartPayload: displayPayload,
   };
