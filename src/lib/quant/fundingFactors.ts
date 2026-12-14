@@ -46,6 +46,9 @@ export type FilerHolding = {
   periodEndIso: string;
   shares: number;
   value: number;
+  /** 可选：同日多次申报（如当日 13F-HR/A 修正乌龙原报）时优先取修正报及更新 accession */
+  isAmendment?: boolean;
+  accession?: string;
 };
 
 /** 某 symbol 某报告期的跨 filer 聚合 */
@@ -79,16 +82,23 @@ export function aggregatePeriods(
       filers = new Map();
       byPeriod.set(h.periodEndIso, filers);
     }
-    // 同一 filer 同一期可能有多条同日行（多个投资决定权类别/多笔持仓，全库实测 4.3 万组）。
-    // 只按 filedAt 比较时「先到者胜」，结果取决于 DB 返回行序 → 同样输入两次跑出不同 HHI
-    // （verify-factors D 段逐行比对因此失败）。这里给出全序：filedAt → shares → value，
-    // 取该 filer 的主仓，判定与行序无关。
+    // 同一 filer 同一期可能有多条同日行（如当日 13F-HR 填错后立刻补发 13F-HR/A 修正报）。
+    // 全序比较：filedAt → isAmendment → accession → shares → value，
+    // 既保证同日修正报覆盖错误原报，又保证与 DB 返回行序完全无关。
     const cur = filers.get(h.filerCik);
+    const hAmend = h.isAmendment ? 1 : 0;
+    const cAmend = cur?.isAmendment ? 1 : 0;
+    const hAcc = h.accession ?? "";
+    const cAcc = cur?.accession ?? "";
     const better =
       !cur ||
       h.filedAtIso > cur.filedAtIso ||
       (h.filedAtIso === cur.filedAtIso &&
-        (h.shares > cur.shares || (h.shares === cur.shares && h.value > cur.value)));
+        (hAmend > cAmend ||
+          (hAmend === cAmend &&
+            (hAcc > cAcc ||
+              (hAcc === cAcc &&
+                (h.shares > cur.shares || (h.shares === cur.shares && h.value > cur.value)))))));
     if (better) filers.set(h.filerCik, h);
   }
 

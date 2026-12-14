@@ -172,4 +172,30 @@ describe("computeFundingFactors", () => {
     const after = computeFundingFactors(withFuture, t, 1000);
     assert.deepEqual(after, base);
   });
+
+  it("同日 13F-HR/A 修正报优先于股数更大的错误原报（真实 0001081019 案例）", () => {
+    const agg = aggregatePeriods([
+      {
+        filerCik: "0001081019",
+        periodEndIso: "2026-06-30",
+        filedAtIso: "2026-08-14",
+        shares: 6_446_426_607,
+        value: 22_278_223,
+        isAmendment: false,
+        accession: "0001081019-26-000019",
+      },
+      {
+        filerCik: "0001081019",
+        periodEndIso: "2026-06-30",
+        filedAtIso: "2026-08-14",
+        shares: 22_278_223,
+        value: 6_446_426_607,
+        isAmendment: true,
+        accession: "0001081019-26-000020",
+      },
+    ]);
+    assert.equal(agg.length, 1);
+    assert.equal(agg[0]!.totalShares, 22_278_223);
+    assert.equal(agg[0]!.totalValue, 6_446_426_607);
+  });
 });

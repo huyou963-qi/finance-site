@@ -79,6 +79,7 @@ export async function loadFundingPeriods(
         orderBy: [{ symbol: "asc" }, { periodEnd: "asc" }, { filerCik: "asc" }],
         select: {
           symbol: true, filerCik: true, filedAt: true, periodEnd: true, shares: true, value: true,
+          isAmendment: true, accession: true,
         },
       }),
       db.equitySplit.findMany({
@@ -107,6 +108,8 @@ export async function loadFundingPeriods(
         periodEndIso,
         shares: h.shares * sf, // 归一到现刻度
         value: h.value,
+        isAmendment: h.isAmendment,
+        accession: h.accession,
       });
     }
 

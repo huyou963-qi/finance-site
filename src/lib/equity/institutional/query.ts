@@ -1250,7 +1250,7 @@ async function computeStockInstitutionsSnapshot(
       AND h.put_call = ''
       AND h.period_end = ANY(${availablePeriods.map((p) => new Date(`${p}T00:00:00.000Z`))}::date[])
       ${asOf ? Prisma.sql`AND h.filed_at <= ${new Date(`${asOf}T00:00:00.000Z`)}::date` : Prisma.empty}
-    ORDER BY h.period_end DESC, h.filer_cik ASC, h.filed_at DESC, h.shares DESC
+    ORDER BY h.period_end DESC, h.filer_cik ASC, h.filed_at DESC, h.is_amendment DESC, h.accession DESC
   `;
 
   const histGrouped = new Map<string, { sharesList: number[]; totalShares: number; totalValue: number }>();
@@ -1338,7 +1338,7 @@ async function computeStockInstitutionsSnapshot(
         AND h.put_call = ''
         AND h.period_end = ANY(${comparePeriods.map((p) => new Date(`${p}T00:00:00.000Z`))}::date[])
         ${asOf ? Prisma.sql`AND h.filed_at <= ${new Date(`${asOf}T00:00:00.000Z`)}::date` : Prisma.empty}
-      ORDER BY h.period_end DESC, h.filer_cik ASC, h.filed_at DESC, h.shares DESC
+      ORDER BY h.period_end DESC, h.filer_cik ASC, h.filed_at DESC, h.is_amendment DESC, h.accession DESC
     `,
     prisma.$queryRaw<{ c: bigint }[]>`
       SELECT COUNT(DISTINCT filer_cik) AS c
@@ -1601,7 +1601,7 @@ export async function getQuarterlyConsensus(opts?: {
           AND h.put_call = ''
           AND h.period_end = ANY(${comparePeriods.map((p) => new Date(`${p}T00:00:00.000Z`))}::date[])
           ${scopeFilter}
-        ORDER BY h.period_end DESC, h.filer_cik, h.symbol, h.filed_at DESC, h.shares DESC
+        ORDER BY h.period_end DESC, h.filer_cik, h.symbol, h.filed_at DESC, h.is_amendment DESC, h.accession DESC
       ),
       cur_p AS (
         SELECT filer_cik, symbol, shares, value
@@ -1650,7 +1650,7 @@ export async function getQuarterlyConsensus(opts?: {
           AND h.put_call = ''
           AND h.period_end = ANY(${comparePeriods.map((p) => new Date(`${p}T00:00:00.000Z`))}::date[])
           ${scopeFilter}
-        ORDER BY h.period_end DESC, h.filer_cik, h.symbol, h.filed_at DESC, h.shares DESC
+        ORDER BY h.period_end DESC, h.filer_cik, h.symbol, h.filed_at DESC, h.is_amendment DESC, h.accession DESC
       )
       SELECT
         es.gics_sector,
