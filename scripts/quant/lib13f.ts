@@ -82,7 +82,8 @@ function endIsoFromName(name: string): string | null {
   return `${m[3]}-${mm}-${m[1]!.padStart(2, "0")}`;
 }
 
-const BASE = "https://www.sec.gov/files/datastandardsinnovation/data/form-13f-data-sets";
+const BASE_NEW = "https://www.sec.gov/files/datastandardsinnovation/data/form-13f-data-sets";
+const BASE_OLD = "https://www.sec.gov/files/structureddata/data/form-13f-data-sets";
 
 function isLeap(y: number): boolean {
   return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
@@ -117,12 +118,15 @@ export function generateDatasets(startYear = 2013): Dataset[] {
       const endIso = `${y}-${qEnd[q - 1]}`;
       if (endIso > nowIso) continue;
       if (endIso < EARLIEST_END) continue; // 2013Q2 之前 SEC 无数据集
+      const range = rangeName(y, q);
       out.push({
         name: `${y}q${q}`,
         endIso,
         urls: [
-          `${BASE}/${y}q${q}_form13f.zip`, // 旧：日历季度
-          `${BASE}/${rangeName(y, q)}`, // 新：日期区间
+          `${BASE_NEW}/${range}`, // 最新目录 + 日期区间命名（2026q3+）
+          `${BASE_OLD}/${range}`, // 历史目录 + 日期区间命名（2024q1–2026q2）
+          `${BASE_OLD}/${y}q${q}_form13f.zip`, // 历史目录 + 日历季度命名（2013q2–2023q4）
+          `${BASE_NEW}/${y}q${q}_form13f.zip`, // 新目录兜底
         ],
       });
     }
@@ -139,10 +143,12 @@ export async function listDatasets(): Promise<Dataset[]> {
   // 以确定性生成的完整列表为准（2013→今，每季两种命名候选）。
   // 不能只靠索引页：它在部分网络/时段只列出最近约 10 个季度，会让 --from=2013-01 静默只回填近两年。
   const out = generateDatasets();
-  const known = new Set<string>();
-  for (const d of out) for (const u of d.urls) known.add(u.split("/").pop()!.toLowerCase());
+  const byFilename = new Map<string, Dataset>();
+  for (const d of out) {
+    for (const u of d.urls) byFilename.set(u.split("/").pop()!.toLowerCase(), d);
+  }
 
-  // 索引页作为补充：捞出生成规律没覆盖到的异常命名
+  // 索引页作为权威补充：已有同名数据集把官网实测 URL 置顶（避免跨目录改名时盲试 404），异常命名则追加
   try {
     const res = await fetchRetry(
       INDEX_URL,
@@ -155,12 +161,18 @@ export async function listDatasets(): Promise<Dataset[]> {
       let extra = 0;
       for (const href of hrefs) {
         const url = href.startsWith("http") ? href : `https://www.sec.gov${href}`;
-        const fname = url.split("/").pop()!;
-        if (known.has(fname.toLowerCase())) continue; // 已被生成候选覆盖
+        const fname = url.split("/").pop()!.toLowerCase();
+        const existing = byFilename.get(fname);
+        if (existing) {
+          if (!existing.urls.includes(url)) existing.urls.unshift(url);
+          else existing.urls = [url, ...existing.urls.filter((u) => u !== url)];
+          continue;
+        }
         const endIso = endIsoFromName(fname);
         if (!endIso) continue;
-        known.add(fname.toLowerCase());
-        out.push({ urls: [url], name: fname.replace(/_form13f\.zip$/i, ""), endIso });
+        const added: Dataset = { urls: [url], name: fname.replace(/_form13f\.zip$/i, ""), endIso };
+        byFilename.set(fname, added);
+        out.push(added);
         extra++;
       }
       if (extra) console.log(`索引页补充 ${extra} 个非常规命名数据集`);
