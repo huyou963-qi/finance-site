@@ -1,6 +1,7 @@
 import { fetchSecJson } from "./secEdgar";
 import { issuerReportedCashCapex } from "./issuerCashCapex";
 import { SEC_PREDECESSORS, mergeSecPredecessorFacts } from "./secPredecessors";
+import { assertCompanyFactsCik, isolateQuarterFacts, type QuarterSource } from "./secQuarterIntegrity";
 import { reportedDurationDifference, reportedDurationSum } from "./secReportedFlows";
 import { statementSupplementFlows, STATEMENT_CAPEX_ROLES, TOTAL_OPERATING_REVENUE_CIKS } from "./secStatementSupplement";
 import { STATEMENT_LINE_TAGS } from "./statementLineTags";
@@ -31,6 +32,7 @@ export type SecFundamentalSnapshot = {
 };
 
 export type SecFactPoint = {
+  sourceCik?: number;
   start?: string;
   end?: string;
   val?: number;
@@ -117,11 +119,13 @@ export async function fetchSecCompanyFacts(
     opts.timeoutMs ?? (Number(process.env.SEC_FETCH_TIMEOUT_MS) || 10_000);
   const load = opts.load ?? ((padded: string) => fetchSecJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${padded}.json`, timeoutMs));
   let facts = await load(padCik(cik));
+  assertCompanyFactsCik(facts, cik);
   // 只顺序读取已核实的法定/会计前身（每家公司最多2个）；旧主体只补生效日前。
   for (const rule of SEC_PREDECESSORS.filter(r => r.current === Number(cik))) {
     try {
       const predecessor = await load(padCik(String(rule.predecessor)));
-      facts = mergeSecPredecessorFacts(facts, predecessor);
+      assertCompanyFactsCik(predecessor, String(rule.predecessor));
+      facts = mergeSecPredecessorFacts(facts, predecessor, true);
     } catch {
       // 历史补充失败不阻止当前主体日批更新；已有历史仍由补空writer保留。
       console.warn(`SEC前身财报暂不可用 current=${Number(cik)} predecessor=${rule.predecessor}`);
@@ -224,9 +228,10 @@ export type SecQuarterlyFundamentals = {
   /**
    * PIT：该季数据首次向市场披露日（ISO），= 各字段来源事实点首次 filed 的 max。
    * 差分派生季（如 Q4 = FY − YTD9）取参与各点首次 filed 的 max（即 10-K filed 日）。
-   * 注意与去重语义分开：字段值取同期最新 filed（容纳重述），首披露日取最早 filed。
+   * SEC 重述版不能沿用被替换版本的首披露日。
    */
   firstReportedAt: string | null;
+  quarterSource?: QuarterSource;
   /** 三张报表其余标准化科目（statementTemplate 中非 headline 的科目），无数据的科目不出现 */
   lines?: StatementLines;
   /** 入库阶段股本校验拦截记录（命中时 sharesOutstanding 置空，下游估值显式报异常） */
@@ -1142,12 +1147,14 @@ export function scaleFactorsBackward(
 }
 
 /** dei.EntityCommonStockSharesOutstanding：封面日期滞后于季末，取季末后 120 天内最近一点 */
-function deiSharesNear(facts: unknown, endIso: string): InstantPoint | null {
+function deiSharesNear(facts: unknown, endIso: string, source?: QuarterSource): InstantPoint | null {
   const dei = (facts as { facts?: { dei?: Record<string, SecConcept> } }).facts?.dei;
   const pts = pickUnitPoints(dei?.["EntityCommonStockSharesOutstanding"], ["shares"]);
   const endMs = dateMs(endIso);
   let best: { end: string; val: number; firstFiled: string } | null = null;
   for (const p of pts) {
+    if (source && (p.accn !== source.accession || p.filed !== source.filed || p.form !== source.form
+      || (p.sourceCik ?? source.issuer) !== source.cik)) continue;
     if (
       typeof p.end !== "string" ||
       typeof p.val !== "number" ||
@@ -1174,10 +1181,26 @@ function deiSharesNear(facts: unknown, endIso: string): InstantPoint | null {
  */
 export function extractQuarterlyFundamentals(
   facts: unknown,
-  opts: { maxQuarters?: number; splits?: readonly KnownSplitEvent[] } = {},
+  opts: { maxQuarters?: number; splits?: readonly KnownSplitEvent[]; replay?: boolean } = {},
 ): SecQuarterlyFundamentals[] {
   const maxQuarters = opts.maxQuarters ?? 16;
-  if (!facts || typeof facts !== "object") return [];
+  if (!(facts as { facts?: unknown })?.facts) return [];
+  const { data, sources } = isolateQuarterFacts(facts, !opts.replay);
+  // Even a YTD prefix, YoY or split reference must not come from another issuer.
+  const issuers = new Set([...sources.values()].map(s => s.cik));
+  if (issuers.size <= 1) return normalizeQuarters(data, sources, maxQuarters, opts.splits);
+  const rows = [...issuers].flatMap(cik => {
+    const gaap = Object.fromEntries(Object.entries(data.facts["us-gaap"]!).map(([tag, concept]) =>
+      [tag, { units: Object.fromEntries(Object.entries(concept.units ?? {}).map(([unit, points]) =>
+        [unit, points.filter(p => (p.sourceCik ?? Number(data.cik)) === cik)])) }]));
+    return normalizeQuarters({ ...data, cik, facts: { ...data.facts, "us-gaap": gaap },
+      statementSupplement: data.statementSupplement?.filter(p => Number(p.cik) === cik) }, sources, maxQuarters, opts.splits);
+  });
+  const sorted = rows.sort((a, b) => a.fiscalDate.localeCompare(b.fiscalDate));
+  return [...new Map(sorted.map(r => [r.period, r])).values()].slice(-maxQuarters);
+}
+
+function normalizeQuarters(facts: unknown, sources: Map<string, QuarterSource>, maxQuarters: number, splits?: readonly KnownSplitEvent[]) {
   const gaap = (facts as { facts?: { "us-gaap"?: Record<string, SecConcept> } }).facts?.["us-gaap"];
   if (!gaap) return [];
   const statement = statementSupplementFlows(facts);
@@ -1427,7 +1450,7 @@ export function extractQuarterlyFundamentals(
       sharesPt = gaapShares;
       sharesSource = "gaap_outstanding";
     } else {
-      const deiShares = deiSharesNear(facts, q.end);
+      const deiShares = deiSharesNear(facts, q.end, sources.get(q.end));
       if (deiShares && deiShares.val > 0) {
         sharesPt = deiShares;
         sharesSource = "dei_outstanding";
@@ -1498,8 +1521,8 @@ export function extractQuarterlyFundamentals(
     // 剔除发行人 XBRL 量级笔误的加权平均股数（如 MCD 以百万股申报为 713.5、DLR/HSY/ARAY 以千股申报），
     // 避免既把差 1000x/1e6x 的脏股数落入 lines，又反过来污染下方 checkSharesAgainstReferences。
     let maxSplitAfterQ = 1;
-    if (opts.splits) {
-      for (const s of opts.splits) {
+    if (splits) {
+      for (const s of splits) {
         if (s.exDate > q.end && Number.isFinite(s.ratio) && s.ratio > 0) {
           maxSplitAfterQ *= Math.max(s.ratio, 1 / s.ratio);
         }
@@ -1632,14 +1655,11 @@ export function extractQuarterlyFundamentals(
       cash = alignedCash;
     }
 
-    // PIT 行级首披露日：各非空字段来源点首次 filed 的 max（缺 filed 的点不参与）。
-    // 上限保护：换 tag 公司的旧季度事实往往只出现在后续财报的对比列（首次 filed 晚
-    // 一整年，如 GOOGL 2025 新 tag 覆盖 2024 各季），若照收会把整行拖后。晚于本期
-    // 主报告（营收骨架 filed）45 天以上的字段来源不 gate 行级首披露日——代价是该
-    // 字段的值在 firstReportedAt 时点严格说尚不可见，属已记录的近似。
-    const capMs = q.filed ? dateMs(q.filed) + 45 * DAY_MS : Infinity;
+    const quarterSource = sources.get(q.end);
     let firstReportedAt = q.filed && q.filed >= q.end ? q.filed : "";
     for (const c of [
+      quarterSource?.filed,
+      ...lineSeries.map(s => s.latestFiledAt?.get(q.end)),
       grossHit?.filed,
       opHit?.filed,
       niHit?.filed,
@@ -1655,7 +1675,7 @@ export function extractQuarterlyFundamentals(
       cashPt?.firstFiled,
       sharesOutstanding != null ? sharesPt?.firstFiled : undefined,
     ]) {
-      if (c && c >= q.end && dateMs(c) <= capMs) firstReportedAt = maxFiled(firstReportedAt, c);
+      if (c && c >= q.end) firstReportedAt = maxFiled(firstReportedAt, c);
     }
 
     out.push({
@@ -1680,6 +1700,7 @@ export function extractQuarterlyFundamentals(
       cash,
       sharesOutstanding,
       firstReportedAt: firstReportedAt || null,
+      ...(quarterSource ? { quarterSource } : {}),
       lines,
       sharesAnomaly,
     });
@@ -1700,10 +1721,10 @@ export function extractQuarterlyFundamentals(
 
   // ① 流通股本拆股归一（若传入 mds.equity_split 则仅允许真实拆股倍数，避免误造拆股）；
   // factor=null 是脏点，置空并记录 sharesAnomaly 而非静默丢弃。
-  const splitCandidates = opts.splits
+  const splitCandidates = splits
     ? buildSplitCandidatesByQuarter(
         out.map((r) => r.fiscalDate),
-        opts.splits,
+        splits,
       )
     : undefined;
   const { factors: shareFactors, refs: shareRefs } = scaleFactorsBackwardDetailed(
@@ -1880,10 +1901,15 @@ export function extractQuarterlyFundamentals(
 
   // ④ 归一后按统一口径重算 epsYoY（上年同一日历季度标签）
   const epsByPeriod = new Map(out.map((r) => [r.period, r.eps]));
+  const filedByPeriod = new Map(out.map(r => [r.period, r.firstReportedAt]));
   for (const r of out) {
     const qPos = r.period.indexOf("Q");
     const prevPeriod = `${Number(r.period.slice(0, qPos)) - 1}Q${r.period.slice(qPos + 1)}`;
     r.epsYoY = yoy(r.eps, epsByPeriod.get(prevPeriod) ?? null);
+    const priorFiled = filedByPeriod.get(prevPeriod);
+    if (priorFiled && (r.epsYoY != null || r.revenueYoY != null) && priorFiled > (r.firstReportedAt ?? "")) {
+      r.firstReportedAt = priorFiled;
+    }
   }
 
   // 同一日历季度标签只保留财季截止日最新的一条（重述/双财季极端情况）

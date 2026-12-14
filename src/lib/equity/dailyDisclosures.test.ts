@@ -279,6 +279,18 @@ test("agent-filed SPACs keep the issuer CIK when the accession prefix is a filin
   assert.equal(rows[0]!.dailyStatus, "complete");
 });
 
+test("a quarantined disclosure is not acknowledged as a successful refresh", async () => {
+  const h = harness();
+  h.deps.upsertQuarterlyFundamentals = async (_symbol, _rows, opts) => {
+    opts?.onQuarantine?.("0000320193-20-000001", "conflicting-totalAssets");
+    return 0;
+  };
+  const result = await syncDailyDisclosures(h.options, h.deps);
+  assert.equal(result.complete, 0);
+  assert.equal(h.rows[0]?.dailyStatus, "error");
+  assert.match(h.rows[0]?.dailyError ?? "", /conflicting-totalAssets/);
+});
+
 test("netIncome-only vintages complete even when XBRL merge conflicts", async () => {
   const h = harness("old");
   h.deps.listSecPeriodicFilings = () => [{ accession: "0000320193-20-000001", form: "10-Q", filedAt: "2020-10-23" }];

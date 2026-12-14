@@ -20,7 +20,7 @@ export const SEC_PREDECESSORS = [
 type CompanyFacts = { cik?: number | string; facts?: Record<string, Record<string, { units?: Record<string, SecFactPoint[]> }>> };
 
 /** 本期披露优先：同标签/单位/区间已有值时，不让旧子公司后续申报覆盖集团重述。 */
-export function mergeSecPredecessorFacts(current: unknown, predecessor: unknown): unknown {
+export function mergeSecPredecessorFacts(current: unknown, predecessor: unknown, retainVersions = false): unknown {
   const now = current as CompanyFacts, old = predecessor as CompanyFacts;
   const rule = SEC_PREDECESSORS.find(r => r.current === Number(now?.cik) && r.predecessor === Number(old?.cik));
   if (!rule) return current;
@@ -29,8 +29,10 @@ export function mergeSecPredecessorFacts(current: unknown, predecessor: unknown)
     const units = { ...gaap[name]?.units };
     for (const [unit, points] of Object.entries(concept.units ?? {})) {
       const spans = new Set((units[unit] ?? []).filter(p => Number.isFinite(p.val)).map(p => `${p.start ?? ""}|${p.end}`));
-      units[unit] = [...points.filter(p => typeof p.end === "string" && p.end < rule.before
-        && !spans.has(`${p.start ?? ""}|${p.end}`)), ...(units[unit] ?? [])];
+      // 季度回放必须保留被继任公司重述覆盖的原始版本，并标注真正的申报主体。
+      const eligible = points.filter(p => typeof p.end === "string" && p.end < rule.before
+        && (retainVersions || !spans.has(`${p.start ?? ""}|${p.end}`)));
+      units[unit] = [...eligible.map(p => ({ ...p, sourceCik: rule.predecessor })), ...(units[unit] ?? [])];
     }
     gaap[name] = { ...concept, ...gaap[name], units };
   }

@@ -227,6 +227,7 @@ export async function syncDailyDisclosures(options: DailyDisclosureOptions = {},
     let factsError: unknown;
     let vintages: SecFundamentalVintage[] = [];
     let financialWritten = false;
+    const quarantined = new Map<string, string>();
     const primaryDeferred = new Set<string>(), budgetSkipped = new Set<string>(), primaryErrors = new Map<string, unknown>();
     // Filing rows may use a preferred-share CIK or an issuer CIK while the accession prefix is a
     // parent co-registrant or a filing agent. Try the row CIK first, then the accession CIK.
@@ -242,7 +243,7 @@ export async function syncDailyDisclosures(options: DailyDisclosureOptions = {},
           try {
             const loaded = await fetchSecCompanyFacts(candidate, { timeoutMs: 60_000 });
             const listed = new Set(listSecPeriodicFilings(loaded).map(row => row.accession));
-            selected = { cik: candidate, facts: loaded };
+            if (!selected || accessions.every(accession => listed.has(accession))) selected = { cik: candidate, facts: loaded };
             if (accessions.every(accession => listed.has(accession))) break;
           } catch (error) {
             lastError = error;
@@ -360,11 +361,15 @@ export async function syncDailyDisclosures(options: DailyDisclosureOptions = {},
             const quarters = extractQuarterlyFundamentals(facts, { maxQuarters: 20 });
             if (!quarters.length) throw new Error("对应公告尚无可用季度财务数据");
             for (const security of byCik.get(cik)!) {
-              await upsertQuarterlyFundamentals(security.symbol, quarters);
+              await upsertQuarterlyFundamentals(security.symbol, quarters, {
+                preserveExisting: true,
+                onQuarantine: (accession, reason) => quarantined.set(accession, reason),
+              });
               await upsertFundamentalVintages(security.symbol, vintages);
             }
             financialWritten = true;
           }
+          if (quarantined.has(filing.accession)) throw Error(`SEC quarter quarantined: ${quarantined.get(filing.accession)}`);
         }
         // 没分到原文回补名额不是一次失败：不累加次数，也不推迟 20 小时，否则会永远排到新申报后面。
         const skippedForBudget = budgetSkipped.has(filing.accession) && status === "pending";

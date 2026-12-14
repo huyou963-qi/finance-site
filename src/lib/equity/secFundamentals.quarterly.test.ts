@@ -93,7 +93,7 @@ test("归母净利润缺口用同期合并净利润减明确少数股东损益�
   } } };
   assert.deepEqual(extractQuarterlyFundamentals(facts).map(r => r.netIncome), [210, null, 150]);
   facts.facts["us-gaap"].NetIncomeLossAttributableToNoncontrollingInterest.units.USD = [{ ...points[0]!, val: 10, filed: "2098-01-01" }];
-  assert.equal(extractQuarterlyFundamentals(facts)[0]?.netIncome, null);
+  assert.deepEqual(extractQuarterlyFundamentals(facts), [], "同一申报号出现两个申报日须整份隔离");
 });
 
 test("PM旧含税营收按同申报扣除消费税，须与现代净营收重叠验证，缺税不补", () => {
@@ -767,7 +767,7 @@ test("extractQuarterlyFundamentals：营收骨架换 tag 时首披露日跨候�
   assert.equal(q2_2025.firstReportedAt, "2025-07-24");
 });
 
-test("extractQuarterlyFundamentals：换 tag 的对比列来源（首披露晚一年）不拖后行级 firstReportedAt", () => {
+test("extractQuarterlyFundamentals：缺少申报号的离线分析也不能提前使用晚一年披露的现金流", () => {
   const facts = {
     facts: {
       "us-gaap": {
@@ -785,8 +785,8 @@ test("extractQuarterlyFundamentals：换 tag 的对比列来源（首披露晚�
   };
   const rows = extractQuarterlyFundamentals(facts);
   assert.equal(rows[0]!.ocf, 50); // 值照用
-  assert.equal(rows[0]!.firstReportedAt, "2024-05-01"); // 但不 gate 首披露日
-  assert.equal(rows[1]!.firstReportedAt, "2024-08-01");
+  assert.equal(rows[0]!.firstReportedAt, "2025-05-01");
+  assert.equal(rows[1]!.firstReportedAt, "2025-08-01");
 });
 
 function qRow(partial: Partial<QuarterFundamentalRow> & { period: string; fiscalDate: string }): QuarterFundamentalRow {

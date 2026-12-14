@@ -104,7 +104,7 @@ async function main() {
         maxQuarters: 80,
         emitLastFilings: 4,
       });
-      snapshotRows += await upsertQuarterlyFundamentals(security.symbol, quarters);
+      snapshotRows += await upsertQuarterlyFundamentals(security.symbol, quarters, { preserveExisting: true });
       vintageRows += await upsertFundamentalVintages(security.symbol, vintages);
       refreshed += 1;
       console.log(`[SEC fundamentals ${index + 1}/${securities.length}] ${security.symbol}: Q=${quarters.length}, vintage=${vintages.length}`);

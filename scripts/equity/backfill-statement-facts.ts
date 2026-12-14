@@ -51,6 +51,11 @@ async function main() {
       old.fiscalDate = new Date(`${proof.to}T00:00:00Z`);
     }
     const plan = incoming.length ? planQuarterlyWrite(incoming, existing, true) : null;
+    if (incoming.some(r => !r.quarterSource) || plan?.quarantined.length) {
+      console.warn("sec-quarter-quarantine", symbol, JSON.stringify(plan?.quarantined));
+      log({ symbol, apply, quarantined: plan?.quarantined, skipped: true });
+      continue;
+    }
     const legacy = legacyPartialCapexForAudit(facts);
     const corrections: { field: "capex" | "ocf" | "revenue"; period: string; fiscalDate: Date; before: number; after: number | null; updatedAt: Date }[] = [];
     if (process.argv.includes("--repair-issuer-revenue")) {

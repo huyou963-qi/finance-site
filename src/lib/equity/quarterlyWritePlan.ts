@@ -2,6 +2,7 @@ import { calendarQuarterLabel, type SecQuarterlyFundamentals as Quarter } from "
 import { shiftFinancialQuarter } from "./industryFinancials";
 import { readStatementLines, statementLineKind, type StatementLines } from "./statementTemplate";
 import { readSharesAnomaly, sharesAnomalyKey } from "./sharesValidation";
+import { quarterProblem, replacementProblem } from "./secQuarterIntegrity";
 
 export const QUARTER_VALUE_FIELDS = ["fiscalQuarter", "revenue", "revenueYoY", "grossMargin", "opMargin", "netIncome", "eps", "epsYoY", "ocf", "capex", "dividendsPaid", "buybackPaid", "totalAssets", "totalLiabilities", "equity", "longTermDebt", "cash", "sharesOutstanding"] as const;
 export type StoredQuarter = Partial<Omit<Quarter, "fiscalDate" | "firstReportedAt" | "lines" | "sharesAnomaly">> & {
@@ -58,7 +59,22 @@ function storedValue(row: StoredQuarter): Quarter | null {
 }
 
 /** 财季身份是实际截止日；仅迁移可证明由旧首三日规则产生的标签，禁止拼接不同财季字段。 */
-export function planQuarterlyWrite(incoming: Quarter[], existing: StoredQuarter[], fillMissing = false) {
+export function planQuarterlyWrite(incoming: Quarter[], existing: StoredQuarter[], fillMissing = false, preserveExisting = false) {
+  // Scheduled SEC jobs only add new periods. Re-labeling and rewriting old
+  // snapshots require a separate reviewed backfill. Amendments go to vintages.
+  if (preserveExisting) {
+    const dates = new Set(existing.map(r => iso(r.fiscalDate)));
+    const periods = new Set(existing.map(r => r.period));
+    const latest = [...dates].map(d => d ?? "").sort().at(-1) ?? "";
+    const fresh = incoming.filter(r => !periods.has(r.period) && r.fiscalDate > latest);
+    const result = planChanges(fresh, [], fillMissing);
+    result.skipped.push(...incoming.filter(r => !fresh.includes(r)).map(r => r.period));
+    return result;
+  }
+  return planChanges(incoming, existing, fillMissing);
+}
+
+function planChanges(incoming: Quarter[], existing: StoredQuarter[], fillMissing: boolean) {
   const before = new Map(existing.map(r => [r.period, r]));
   const final = new Map<string, Quarter>();
   const migratedDates = new Set<string>();
@@ -95,9 +111,28 @@ export function planQuarterlyWrite(incoming: Quarter[], existing: StoredQuarter[
     if (target && !iso(target.fiscalDate)) throw new Error(`迁移目标缺少真实财季日期：${move.to}`);
   }
   const skipped: string[] = [];
+  const quarantined: { period: string; reason: string; accession?: string }[] = [];
   for (const row of incoming) {
     if (row.period !== calendarQuarterLabel(row.fiscalDate)) throw new Error(`写入标签与实际财季不符：${row.period}/${row.fiscalDate}`);
     const old = final.get(row.period);
+    const reason = quarterProblem(row) ?? (row.quarterSource && before.has(row.period) && !old ? "unknown-prior-date"
+      : row.quarterSource && old ? old.fiscalDate !== row.fiscalDate ? "fiscal-date-conflict"
+        : replacementProblem(row, old, fillMissing) : null);
+    if (reason && (row.quarterSource || !old)) {
+      skipped.push(row.period);
+      quarantined.push({ period: row.period, reason, accession: row.quarterSource?.accession });
+      continue;
+    }
+    if (row.quarterSource) {
+      // Never transplant individual fields between independent SEC versions.
+      if (old && fillMissing && QUARTER_VALUE_FIELDS.some(key => old[key] != null && old[key] !== row[key])) {
+        skipped.push(row.period);
+        quarantined.push({ period: row.period, reason: "fill-conflict", accession: row.quarterSource.accession });
+        continue;
+      }
+      final.set(row.period, { ...row, firstReportedAt: [old?.firstReportedAt ?? "", row.firstReportedAt!].sort()[1]! });
+      continue;
+    }
     if ((old && old.fiscalDate !== row.fiscalDate) || (!old && before.has(row.period) && !iso(before.get(row.period)?.fiscalDate))) {
       if (old && migratedDates.has(old.fiscalDate)) throw new Error(`迁移目标财季冲突：${row.period}`);
       if (fillMissing) { skipped.push(row.period); continue; }
@@ -176,5 +211,5 @@ export function planQuarterlyWrite(incoming: Quarter[], existing: StoredQuarter[
       || sharesAnomalyKey(readSharesAnomaly(old.sharesAnomaly)) !== sharesAnomalyKey(row.sharesAnomaly);
   }).sort((a, b) => a.period.localeCompare(b.period));
   const obsolete = relabelled.filter(r => !final.has(r.from)).map(r => ({ period: r.from, fiscalDate: r.fiscalDate }));
-  return { rows, obsolete, relabelled, skipped };
+  return { rows, obsolete, relabelled, skipped, quarantined };
 }

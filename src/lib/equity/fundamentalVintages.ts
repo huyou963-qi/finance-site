@@ -3,7 +3,8 @@ import {
   extractQuarterlyFundamentals,
   type SecFactPoint,
   type SecQuarterlyFundamentals,
-} from "@/lib/equity/secFundamentals";
+} from "./secFundamentals";
+import { filingIndex, isolateQuarterFacts, quarterProblem, replacementProblem } from "./secQuarterIntegrity";
 
 export type SecPeriodicFiling = {
   accession: string;
@@ -60,26 +61,8 @@ function companyFactsShape(value: unknown): CompanyFactsShape | null {
 export function listSecPeriodicFilings(facts: unknown): SecPeriodicFiling[] {
   const shape = companyFactsShape(facts);
   if (!shape) return [];
-  const byAccession = new Map<string, SecPeriodicFiling>();
-  for (const namespace of Object.values(shape.facts ?? {})) {
-    for (const concept of Object.values(namespace ?? {})) {
-      for (const points of Object.values(concept.units ?? {})) {
-        for (const point of points ?? []) {
-          if (!point.accn || !point.filed || !periodicForm(point.form)) continue;
-          const existing = byAccession.get(point.accn);
-          const filing = {
-            accession: point.accn,
-            form: point.form!,
-            filedAt: point.filed,
-          };
-          if (!existing || `${filing.filedAt}|${filing.form}` < `${existing.filedAt}|${existing.form}`) {
-            byAccession.set(point.accn, filing);
-          }
-        }
-      }
-    }
-  }
-  return [...byAccession.values()].sort(
+  return [...filingIndex(shape)].filter(([, f]) => !f.invalid)
+    .map(([accession, f]) => ({ accession, form: f.form, filedAt: f.filed })).sort(
     (left, right) =>
       left.filedAt.localeCompare(right.filedAt) || left.accession.localeCompare(right.accession),
   );
@@ -89,7 +72,7 @@ function sameSnapshot(
   left: SecQuarterlyFundamentals | undefined,
   right: SecQuarterlyFundamentals,
 ): boolean {
-  if (!left) return false;
+  if (!left || left.quarterSource?.accession !== right.quarterSource?.accession) return false;
   return SNAPSHOT_FIELDS.every((field) => Object.is(left[field], right[field]));
 }
 
@@ -105,6 +88,8 @@ export function buildSecFundamentalVintages(
   if (!shape) return [];
   const filings = listSecPeriodicFilings(facts);
   if (!filings.length) return [];
+  // Later evidence can quarantine an ambiguous identity, never supply earlier values.
+  const { disputed } = isolateQuarterFacts(facts, false);
 
   const supplement = Array.isArray(shape.statementSupplement) ? shape.statementSupplement : null;
   const visibleSupplement: unknown[] = [];
@@ -132,7 +117,7 @@ export function buildSecFundamentalVintages(
         const target: SecFactPoint[] = [];
         targetConcept.units![unit] = target;
         for (const point of points ?? []) {
-          if (!point.accn || !point.filed || !periodicForm(point.form)) continue;
+          if (!point.accn || !point.filed || !periodicForm(point.form) || (point.end && disputed.has(point.end))) continue;
           const list = pointsByAccession.get(point.accn) ?? [];
           list.push({ target, point });
           pointsByAccession.set(point.accn, list);
@@ -148,22 +133,21 @@ export function buildSecFundamentalVintages(
 
   filings.forEach((filing, filingIndex) => {
     for (const item of pointsByAccession.get(filing.accession) ?? []) {
-      item.target.push(item.point);
+      if (item.point.filed === filing.filedAt && item.point.form === filing.form) item.target.push(item.point);
     }
     for (const point of supplementByAccession.get(filing.accession) ?? []) {
       if (point.filed === filing.filedAt) visibleSupplement.push(point.fact);
     }
+    if (filingIndex < emitFrom) return;
     const rows = extractQuarterlyFundamentals(progressive, {
+      replay: true,
       maxQuarters: opts.maxQuarters ?? 80,
-    }).filter((row) => row.fiscalDate <= filing.filedAt
-      && (!row.firstReportedAt || row.firstReportedAt <= filing.filedAt));
+    }).filter((row) => row.quarterSource && row.firstReportedAt && row.firstReportedAt <= filing.filedAt && !quarterProblem(row));
     const current = new Map(rows.map((row) => [row.period, row]));
-    if (filingIndex >= emitFrom) {
-      const checkpoint = filingIndex === emitFrom;
-      for (const row of rows) {
-        if (!checkpoint && sameSnapshot(previous.get(row.period), row)) continue;
-        vintages.push({ ...row, ...filing, checkpoint });
-      }
+    const checkpoint = filingIndex === emitFrom;
+    for (const row of rows) {
+      if (!checkpoint && sameSnapshot(previous.get(row.period), row)) continue;
+      vintages.push({ ...row, ...filing, checkpoint });
     }
     previous = current;
   });
@@ -179,8 +163,46 @@ export async function upsertFundamentalVintages(
   rows: readonly SecFundamentalVintage[],
 ): Promise<number> {
   const symbol = symbolRaw.trim().toUpperCase();
-  for (const row of rows) {
+  if (!rows.length) return 0;
+  return prisma.$transaction(async tx => {
+    const security = await tx.equitySecurity.findUnique({ where: { symbol }, select: { cik: true } });
+    if (!security?.cik || rows.some(r => !r.quarterSource || r.quarterSource.issuer !== Number(security.cik)
+      || quarterProblem(r) || !r.firstReportedAt || r.firstReportedAt > r.filedAt)) {
+      throw Error(`SEC版本主体或披露日期冲突 ${symbol}`);
+    }
+    // The replay checkpoint is a computational baseline. Re-keying its older
+    // quarters under this accession would supersede real historical filings.
+    const disclosed = rows.filter(r => r.accession === r.quarterSource!.accession
+      && r.filedAt === r.quarterSource!.filed && r.form === r.quarterSource!.form);
+    if (!disclosed.length) return 0;
+    const existing = await tx.equityFundamentalSnapshot.findMany({
+      where: { symbol, periodType: "Q", period: { in: [...new Set(disclosed.map(r => r.period))] } },
+    });
+    const byPeriod = new Map(existing.map(r => [r.period, r]));
+    const accepted = disclosed.filter(row => {
+      const old = byPeriod.get(row.period);
+      if (!old) return true;
+      // Historical originals can legitimately predate the current restatement.
+      if (row.filedAt < (old.firstReportedAt?.toISOString().slice(0, 10) ?? "")
+        && row.fiscalDate === old.fiscalDate?.toISOString().slice(0, 10)) return true;
+      const reason = old.fiscalDate?.toISOString().slice(0, 10) !== row.fiscalDate ? "date-conflict"
+        : replacementProblem(row, { ...old, lines: undefined, fiscalDate: row.fiscalDate,
+          firstReportedAt: old.firstReportedAt?.toISOString().slice(0, 10), sharesAnomaly: undefined }, false);
+      if (reason) console.warn("sec-vintage-quarantine", symbol, row.period, row.accession, reason);
+      return !reason;
+    });
+    if (!accepted.length) return 0;
+    const result = await tx.equityFundamentalVintage.createMany({
+      skipDuplicates: true,
+      data: accepted.map(row => vintageData(symbol, row)),
+    });
+    return result.count;
+  }, { isolationLevel: "Serializable", timeout: 30000 });
+}
+
+function vintageData(symbol: string, row: SecFundamentalVintage) {
     const data = {
+      symbol, period: row.period, accession: row.accession,
       periodType: "Q",
       form: row.form,
       filedAt: date(row.filedAt)!,
@@ -206,15 +228,7 @@ export async function upsertFundamentalVintages(
       buybackPaid: row.buybackPaid,
       firstReportedAt: date(row.firstReportedAt),
       source: "sec-companyfacts",
-      metadata: { checkpoint: row.checkpoint, extractor: "quarterly-v2" },
+      metadata: { checkpoint: row.checkpoint, extractor: "quarterly-v3", quarterSource: { ...row.quarterSource! } },
     };
-    await prisma.equityFundamentalVintage.upsert({
-      where: {
-        symbol_period_accession: { symbol, period: row.period, accession: row.accession },
-      },
-      create: { symbol, period: row.period, accession: row.accession, ...data },
-      update: data,
-    });
-  }
-  return rows.length;
+    return data;
 }

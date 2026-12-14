@@ -20,26 +20,34 @@ import { readSharesAnomaly, type SharesAnomaly } from "./sharesValidation";
 export async function upsertQuarterlyFundamentals(
   symbol: string,
   rows: SecQuarterlyFundamentals[],
-  opts: { fillMissing?: boolean } = {},
+  opts: { fillMissing?: boolean; preserveExisting?: boolean; onQuarantine?: (accession: string, reason: string) => void } = {},
 ): Promise<number> {
   if (!rows.length) return 0;
   const window = quarterlyWriteWindow(rows);
   const attempt = () => prisma.$transaction(async tx => {
+    const security = await tx.equitySecurity.findUnique({ where: { symbol }, select: { cik: true } });
+    if (!security?.cik || rows.some(r => !r.quarterSource || r.quarterSource.issuer !== Number(security.cik))) {
+      throw Error(`SEC季度来源缺失或证券主体不符 ${symbol}`);
+    }
     const existing = await tx.equityFundamentalSnapshot.findMany({
-      where: { symbol, periodType: "Q", period: window }, take: 103,
+      where: { symbol, periodType: "Q", period: opts.preserveExisting ? undefined : window },
+      orderBy: { period: "desc" }, take: 103,
     });
-    if (existing.length >= 103) throw new Error("既有季度记录超出有界迁移范围");
-    const plan = planQuarterlyWrite(rows, existing, opts.fillMissing);
-    const n = await writeQuarterRows(tx, symbol, plan.rows);
+    if (!opts.preserveExisting && existing.length >= 103) throw new Error("既有季度记录超出有界迁移范围");
+    const plan = planQuarterlyWrite(rows, existing, opts.fillMissing, opts.preserveExisting);
+    const n = await writeQuarterRows(tx, symbol, plan.rows, opts.preserveExisting);
     for (const old of plan.obsolete) {
       const removed = await tx.equityFundamentalSnapshot.deleteMany({ where: {
         symbol, periodType: "Q", period: old.period, fiscalDate: new Date(`${old.fiscalDate}T00:00:00Z`),
       } });
       if (removed.count !== 1) throw new Error("财季迁移遇到并发修改，事务已回滚");
     }
-    return n;
+    return { n, quarantined: plan.quarantined };
   }, { timeout: 30000, maxWait: 5000, isolationLevel: "Serializable" });
-  return retrySerializationFailure(attempt);
+  const { n, quarantined } = await retrySerializationFailure(attempt);
+  if (quarantined.length) console.warn("sec-quarter-quarantine", symbol, JSON.stringify(quarantined));
+  for (const entry of quarantined) if (entry.accession) opts.onQuarantine?.(entry.accession, entry.reason);
+  return n;
 }
 
 /**
@@ -60,6 +68,7 @@ export async function retrySerializationFailure<T>(run: () => Promise<T>, attemp
 async function writeQuarterRows(
   client: Pick<Prisma.TransactionClient, "equityFundamentalSnapshot">,
   symbol: string, rows: SecQuarterlyFundamentals[],
+  insertOnly = false,
 ): Promise<number> {
   let n = 0;
   for (const r of rows) {
@@ -94,6 +103,12 @@ async function writeQuarterRows(
       ...(r.lines === undefined ? {} : { lines: Object.keys(r.lines).length ? r.lines : Prisma.DbNull }),
       ...(r.sharesAnomaly === undefined ? {} : { sharesAnomaly: r.sharesAnomaly ? r.sharesAnomaly : Prisma.DbNull }),
     };
+    if (insertOnly) {
+      n += (await client.equityFundamentalSnapshot.createMany({
+        data: [{ symbol, period: r.period, ...data }], skipDuplicates: true,
+      })).count;
+      continue;
+    }
     await client.equityFundamentalSnapshot.upsert({
       where: { symbol_period: { symbol, period: r.period } },
       create: { symbol, period: r.period, ...data },
@@ -128,7 +143,7 @@ export async function ingestQuarterlyFundamentalsForSymbol(
       : undefined;
   const rows = extractQuarterlyFundamentals(facts, { maxQuarters: opts.maxQuarters ?? 24, splits });
   if (!rows.length) return 0;
-  return upsertQuarterlyFundamentals(symbol, rows);
+  return upsertQuarterlyFundamentals(symbol, rows, { preserveExisting: true });
 }
 
 export type QuarterSnapshotRow = QuarterFundamentalRow & {

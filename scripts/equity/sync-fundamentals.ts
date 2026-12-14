@@ -220,12 +220,13 @@ async function main() {
         let rows = incoming;
         let removedPeriods = 0;
         if (incoming.length) {
+          quarterlyWriteWindow(incoming);
           const existing = await prisma.equityFundamentalSnapshot.findMany({
-            where: { symbol, periodType: "Q", period: quarterlyWriteWindow(incoming) }, take: 103,
+            where: { symbol, periodType: "Q" }, orderBy: { period: "desc" }, take: 103,
           });
-          if (existing.length >= 103) throw new Error("既有季度记录超出有界迁移范围");
           if (auditFile) appendFileSync(auditFile, `${JSON.stringify({ symbol, at: new Date().toISOString(), dryRun, before: existing })}\n`);
-          const plan = planQuarterlyWrite(incoming, existing, fillMissing);
+          const plan = planQuarterlyWrite(incoming, existing, fillMissing, true);
+          if (plan.quarantined.length) console.warn("sec-quarter-quarantine", symbol, JSON.stringify(plan.quarantined));
           rows = plan.rows;
           removedPeriods = plan.obsolete.length;
           if (auditFile) appendFileSync(auditFile, `${JSON.stringify({ symbol, proposed: rows, obsolete: plan.obsolete, relabelled: plan.relabelled, skippedPeriods: plan.skipped })}\n`);
@@ -244,7 +245,7 @@ async function main() {
           await pause(delayMs);
           continue;
         }
-        const n = dryRun ? rows.length : await upsertQuarterlyFundamentals(symbol, incoming, { fillMissing });
+        const n = dryRun ? rows.length : await upsertQuarterlyFundamentals(symbol, incoming, { fillMissing, preserveExisting: true });
         ok += 1;
         if (!dryRun) markDone(symbol);
         const first = rows[0] ?? incoming[0]!;
