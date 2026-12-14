@@ -1,7 +1,9 @@
 import { prisma } from "@/lib/prisma";
-import type { Prisma } from "@prisma/client";
-import { calculateOwnershipMonitor, resolvePlanDisclosures } from "./ownershipEngine";
+import { Prisma } from "@prisma/client";
+import { calculateOwnershipMonitor, resolvePlanDisclosures, type FundamentalSharesEvidence } from "./ownershipEngine";
 import { getOwnershipMarketContext } from "./equityPriceStore";
+import { readStatementLines } from "./statementTemplate";
+import { readSharesAnomaly, resolveValuationShares } from "./sharesValidation";
 import type { OwnershipCoverage, OwnershipDocument, OwnershipLineEvidence, OwnershipReviewFact } from "./ownershipTypes";
 
 /**
@@ -15,16 +17,116 @@ import type { OwnershipCoverage, OwnershipDocument, OwnershipLineEvidence, Owner
  */
 const TRANSACTION_DATE_FLOOR = new Date("1990-01-01");
 
+function cikLookupValues(cik: string | null | undefined): string[] | null {
+  if (!cik) return null;
+  const digits = cik.replace(/\D/g, "");
+  if (!digits) return null;
+  const padded = digits.padStart(10, "0");
+  const unpadded = digits.replace(/^0+/, "") || "0";
+  return [...new Set([padded, unpadded, cik.trim()].filter(Boolean))];
+}
+
+async function loadFundamentalSharesEvidence(
+  symbol: string,
+  asOf: string,
+): Promise<FundamentalSharesEvidence | null> {
+  const asOfDate = new Date(`${asOf}T00:00:00.000Z`);
+  const [latestVisible, latestAnchor] = await Promise.all([
+    prisma.equityFundamentalSnapshot.findFirst({
+      where: {
+        symbol,
+        periodType: "Q",
+        fiscalDate: { not: null, lte: asOfDate },
+        OR: [{ firstReportedAt: { lte: asOfDate } }, { firstReportedAt: null }],
+      },
+      orderBy: [{ fiscalDate: "desc" }, { asOf: "desc" }],
+      select: {
+        sharesOutstanding: true,
+        sharesAnomaly: true,
+        lines: true,
+        netIncome: true,
+        eps: true,
+        fiscalDate: true,
+        firstReportedAt: true,
+      },
+    }),
+    prisma.equityFundamentalSnapshot.findFirst({
+      where: { symbol, periodType: "Q", fiscalDate: { not: null } },
+      orderBy: [{ fiscalDate: "desc" }, { asOf: "desc" }],
+      select: { fiscalDate: true, firstReportedAt: true },
+    }),
+  ]);
+  if (!latestVisible?.fiscalDate) return null;
+  const resolved = resolveValuationShares({
+    sharesOutstanding: latestVisible.sharesOutstanding,
+    sharesAnomaly: readSharesAnomaly(latestVisible.sharesAnomaly),
+    lines: readStatementLines(latestVisible.lines),
+    netIncome: latestVisible.netIncome,
+    eps: latestVisible.eps,
+  });
+  // 严格仅采纳经校验的官方 sharesOutstanding，绝不回退到 diluted/basic 或跳过异常季。
+  if (resolved.anomaly || resolved.basis !== "outstanding" || resolved.shares == null || resolved.shares <= 0) {
+    return null;
+  }
+  const date = latestVisible.fiscalDate.toISOString().slice(0, 10);
+  const reportedAt = latestVisible.firstReportedAt?.toISOString().slice(0, 10) ?? null;
+  const anchorRaw =
+    latestAnchor?.firstReportedAt ??
+    latestAnchor?.fiscalDate ??
+    latestVisible.firstReportedAt ??
+    latestVisible.fiscalDate;
+  return {
+    sharesOutstanding: resolved.shares,
+    date,
+    reportedAt,
+    anchorDate: anchorRaw.toISOString().slice(0, 10),
+  };
+}
+
 /** Single DB-only query model for monitor and catalyst consumers. */
 export async function loadOwnershipMonitor(symbol: string, asOf: string, from: string) {
-  const [security,rows,filings,reviews,market] = await Promise.all([
-    prisma.equitySecurity.findUnique({where:{symbol},select:{metadata:true,name:true}}),
-    prisma.insiderTransaction.findMany({where:{symbol,filedAt:{lte:new Date(asOf)},transactionDate:{gte:TRANSACTION_DATE_FLOOR,lte:new Date(asOf)}},orderBy:[{transactionDate:"asc"},{accession:"asc"},{lineIndex:"asc"}],take:50001}),
-    prisma.$queryRaw<{filedAt:Date;ownershipData:Prisma.JsonValue}[]>`SELECT filed_at AS "filedAt", ownership_data - 'rawXml' - 'derivativeRows' AS "ownershipData" FROM mds.sec_filing WHERE symbol=${symbol} AND filed_at<=${new Date(asOf)} AND ownership_parsed_at IS NOT NULL ORDER BY filed_at, accession LIMIT 20001`,
-    prisma.ownershipReview.findMany({where:{symbol,availableAt:{lte:new Date(asOf)}},orderBy:[{createdAt:"asc"},{id:"asc"}],take:10001}),
-    getOwnershipMarketContext(symbol,asOf),
-  ]);
+  const security = await prisma.equitySecurity.findUnique({
+    where: { symbol },
+    select: { cik: true, metadata: true, name: true },
+  });
   if (!security) return null;
+  // 按发行人 CIK 读 insider_transaction / sec_filing，避免双代码同 CIK（如 GOOG/GOOGL、FOX/FOXA、NWS/NWSA）
+  // 因表内单 symbol 列互相覆盖而把其中一只代码查成空数组；缺少 CIK 时回退 symbol。
+  const cikValues = cikLookupValues(security.cik);
+  const asOfDate = new Date(asOf);
+  const [rows, filings, reviews, market, fundamentals] = await Promise.all([
+    prisma.insiderTransaction.findMany({
+      where: {
+        ...(cikValues ? { cik: { in: cikValues } } : { symbol }),
+        filedAt: { lte: asOfDate },
+        transactionDate: { gte: TRANSACTION_DATE_FLOOR, lte: asOfDate },
+      },
+      orderBy: [{ transactionDate: "asc" }, { accession: "asc" }, { lineIndex: "asc" }],
+      take: 50001,
+    }),
+    cikValues
+      ? prisma.$queryRaw<{ filedAt: Date; ownershipData: Prisma.JsonValue }[]>`
+          SELECT filed_at AS "filedAt", ownership_data - 'rawXml' - 'derivativeRows' AS "ownershipData"
+          FROM mds.sec_filing
+          WHERE cik IN (${Prisma.join(cikValues)}) AND filed_at <= ${asOfDate} AND ownership_parsed_at IS NOT NULL
+          ORDER BY filed_at, accession
+          LIMIT 20001
+        `
+      : prisma.$queryRaw<{ filedAt: Date; ownershipData: Prisma.JsonValue }[]>`
+          SELECT filed_at AS "filedAt", ownership_data - 'rawXml' - 'derivativeRows' AS "ownershipData"
+          FROM mds.sec_filing
+          WHERE symbol = ${symbol} AND filed_at <= ${asOfDate} AND ownership_parsed_at IS NOT NULL
+          ORDER BY filed_at, accession
+          LIMIT 20001
+        `,
+    prisma.ownershipReview.findMany({
+      where: { symbol, availableAt: { lte: asOfDate } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      take: 10001,
+    }),
+    getOwnershipMarketContext(symbol, asOf),
+    loadFundamentalSharesEvidence(symbol, asOf),
+  ]);
   const documents = filings.map(f=>({date:f.filedAt.toISOString().slice(0,10),doc:f.ownershipData as unknown as OwnershipDocument})).filter(f=>f.doc?.version===2);
   const metadata = security.metadata as {ownershipCoverage?:OwnershipCoverage}|null;
   return {symbol,name:security.name,...calculateOwnershipMonitor({asOf,from,
@@ -32,14 +134,25 @@ export async function loadOwnershipMonitor(symbol: string, asOf: string, from: s
     reviews:reviews.map(r=>({...r,availableAt:r.availableAt.toISOString().slice(0,10),createdAt:r.createdAt.toISOString()})) as unknown as OwnershipReviewFact[],
     holdings:documents.flatMap(({doc,date})=>doc.holdings.map(h=>({...h,filedAt:date,sourceUrl:doc.sourceUrl}))),
     plans:documents.flatMap(({doc})=>doc.plans),splits:market.splits,coverage:metadata?.ownershipCoverage??null,market,
+    fundamentals,
     truncated:rows.length>50000||filings.length>20000||reviews.length>10000,
   })};
 }
 
 /** Catalyst projection reads the SAME plan facts and revision resolver, without loading price/transaction history. */
 export async function loadOwnershipPlanDisclosures(symbol:string,asOf:string) {
+  const security = await prisma.equitySecurity.findUnique({ where: { symbol }, select: { cik: true } });
+  const cikValues = cikLookupValues(security?.cik);
   const [filings,reviews]=await Promise.all([
-    prisma.secFiling.findMany({where:{symbol,form:{in:["10-Q","10-Q/A","10-K","10-K/A"]},filedAt:{lte:new Date(asOf)},ownershipParsedAt:{not:null}},select:{ownershipData:true}}),
+    prisma.secFiling.findMany({
+      where: {
+        ...(cikValues ? { cik: { in: cikValues } } : { symbol }),
+        form: { in: ["10-Q", "10-Q/A", "10-K", "10-K/A"] },
+        filedAt: { lte: new Date(asOf) },
+        ownershipParsedAt: { not: null },
+      },
+      select: { ownershipData: true },
+    }),
     prisma.ownershipReview.findMany({where:{symbol,kind:"plan",availableAt:{lte:new Date(asOf)}}}),
   ]);
   const plans=filings.flatMap(f=>(f.ownershipData as unknown as OwnershipDocument)?.plans??[]);

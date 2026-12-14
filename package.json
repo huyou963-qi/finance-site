@@ -355,6 +355,8 @@
     "quant:build-etf-flow": "dotenv -e .env.local -- tsx scripts/quant/build-etf-flow.ts",
     "quant:sync-short-interest": "dotenv -e .env.local -- tsx scripts/quant/sync-short-interest.ts",
     "quant:sync-form4": "dotenv -e .env.local -- tsx scripts/quant/sync-form4.ts",
+    "quant:sync-form4:daily": "dotenv -e .env.local -- tsx scripts/quant/sync-form4.ts --daily-index --universe=top3000 --since=2025-01-01 --days=7 --catchup-limit=30 --onboard-limit=100 --budget-minutes=180",
+    "quant:sync-form4:backfill-top3000": "dotenv -e .env.local -- tsx scripts/quant/sync-form4.ts --universe=top3000 --untracked-only --since=2025-01-01 --budget-minutes=180",
     "quant:verify-phase5": "dotenv -e .env.local -- tsx scripts/quant/verify-phase5.ts",
     "quant:verify-p2": "dotenv -e .env.local -- tsx scripts/quant/verify-p2.ts",
     "quant:verify-factor-directions": "dotenv -e .env.local -- tsx scripts/quant/verify-factor-directions.ts",

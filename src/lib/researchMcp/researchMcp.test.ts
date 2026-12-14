@@ -10,7 +10,7 @@ import type { ResearchPrincipal } from "./oauth";
 
 const prisma = {
   equitySecurity: { findFirst() {}, findUnique() {}, findMany() {} },
-  equityFundamentalSnapshot: { findMany() {} },
+  equityFundamentalSnapshot: { findFirst() {}, findMany() {} },
   secFiling: { findFirst() {}, findMany() {} },
   equitySplit: { findMany() {} },
   equityDailyBar: { findMany() {} },
@@ -316,9 +316,18 @@ test("ownership MCP exposes confirmed sales and verified plans with incomplete c
     status: "adopted", rule10b51: true, conditions: "", sourceUrl: url, filedAt: "2026-07-02", evidence: "test", verified: true };
   t.mock.method(prisma.equitySecurity, "findFirst", async () => ({ cik: "882184", symbol: "DHI" }));
   let synchronized = false;
-  t.mock.method(prisma.equitySecurity, "findUnique", async () => ({ name: "D.R. Horton", metadata: { ownershipCoverage: {
+  t.mock.method(prisma.equitySecurity, "findUnique", async () => ({ cik: "0000882184", name: "D.R. Horton", metadata: { ownershipCoverage: {
     since: "2026-01-01", through: asOf, checkedAt: asOf, complete: synchronized, error: "internal upstream details",
   } } }));
+  t.mock.method(prisma.equityFundamentalSnapshot, "findFirst", async () => ({
+    sharesOutstanding: 280_000_000,
+    sharesAnomaly: null,
+    lines: null,
+    netIncome: null,
+    eps: null,
+    fiscalDate: new Date("2026-06-30"),
+    firstReportedAt: new Date("2026-07-23"),
+  }));
   t.mock.method(prisma, "$queryRaw", async (sql: TemplateStringsArray, ...args: unknown[]) => {
     if (sql.join("").includes("AS indexed")) {
       assert.deepEqual(args.slice(-2), [new Date("2026-06-08"), new Date(asOf)]);
@@ -334,9 +343,10 @@ test("ownership MCP exposes confirmed sales and verified plans with incomplete c
   t.mock.method(prisma.equityPriceCoverage, "findUnique", async () => null);
   const trade = {
     cik: "882184", accession: "0000882184-26-000119", filerCik: "2", filerName: "Jane", lineIndex: 1,
+    isDirector: false, isOfficer: true, isTenPercentOwner: false, officerTitle: "Chief Financial Officer",
     transactionDate: new Date("2026-08-05"), filedAt: new Date("2026-08-06"),
     transactionCode: "S", acquiredDisposedCode: "D", shares: 100, pricePerShare: 120, sharesOwnedAfter: 1000,
-    evidence: { security: "Common Stock", ownership: "D", owners: [{ cik: "2", name: "Jane" }], footnotes: [],
+    evidence: { security: "Common Stock", ownership: "D", nature: null, owners: [{ cik: "2", name: "Jane" }], footnotes: [],
       documentType: "4", derivative: false, plan: false },
   };
   const pendingTrade = { ...trade, lineIndex: 2, evidence: null };
@@ -348,8 +358,35 @@ test("ownership MCP exposes confirmed sales and verified plans with incomplete c
   }, user)).result.structuredContent;
   const summary = await call("transactions");
   assert.deepEqual(summary.transactions.map((row: { reportedShares: number }) => row.reportedShares), [100]);
+  assert.equal(summary.transactions[0].lineIndex, 1);
+  assert.equal(summary.transactions[0].transactionCode, "S");
+  assert.equal(summary.transactions[0].officerTitle, "Chief Financial Officer");
+  assert.equal(summary.transactions[0].isOfficer, true);
+  assert.equal(summary.transactions[0].isDirector, false);
+  assert.equal(summary.transactions[0].isTenPercentOwner, false);
+  assert.equal(summary.transactions[0].directOrIndirect, "D");
+  assert.equal(summary.transactions[0].ownershipNature, null);
+  assert.equal(summary.transactions[0].sharesOwnedAfter, 1000);
+  assert.equal(summary.transactions[0].preTradeAccountShares, 1100);
+  assert.ok(Math.abs(summary.transactions[0].tradePctOfAccountShares - 100 / 1100) < 1e-10);
   assert.equal(summary.supply[0].netSells90, 100);
+  assert.equal(summary.supply[0].floatShares, null);
   assert.equal(summary.supply[0].netSellingToFloat90, null);
+  assert.equal(summary.supply[0].sharesOutstanding, 280_000_000);
+  assert.equal(summary.supply[0].sharesOutstandingDate, "2026-06-30");
+  // incomplete90（覆盖未完成 + 存在待裁定）时比例仍保持 null
+  assert.equal(summary.supply[0].netSellingToSharesOutstanding90, null);
+  assert.equal(summary.rangeSummary.confirmedCount, 1);
+  assert.equal(summary.rangeSummary.pendingCount, 1);
+  assert.equal(summary.rangeSummary.sellCount, 1);
+  assert.equal(summary.rangeSummary.sellShares, 100);
+  assert.equal(summary.rangeSummary.sellValueUsd, 12000);
+  assert.equal(summary.rangeSummary.netBuyValueUsd, -12000);
+  assert.equal(summary.rangeSummary.byPlanStatus.no.sellCount, 1);
+  assert.equal(summary.rangeSummary.byQuarter[0].quarter, "2026-Q3");
+  assert.equal(summary.pendingSummary.count, 1);
+  assert.equal(summary.pendingTransactions.length, 1);
+  assert.equal(summary.pendingTransactions[0].lineIndex, 2);
   assert.equal(summary.coverage.error, undefined);
   assert.equal(summary.nextOffset, null);
   assert.equal(summary.resultSummary.coverageStatus, "incomplete");
@@ -367,9 +404,19 @@ test("ownership MCP exposes confirmed sales and verified plans with incomplete c
   const empty = await call("transactions");
   assert.deepEqual(empty.transactions, []);
   assert.equal(empty.resultSummary.matchedCount, 0);
+  assert.equal(empty.pendingSummary, undefined);
   assert.match(empty.resultSummary.message, /覆盖不完整，未检出已核实/);
 
   synchronized = true;
+  rows = [trade];
+  const completeWithShares = await call("transactions");
+  assert.equal(completeWithShares.resultSummary.coverageStatus, "complete");
+  assert.equal(completeWithShares.supply[0].floatShares, null);
+  assert.equal(completeWithShares.supply[0].netSellingToFloat90, null);
+  assert.equal(completeWithShares.supply[0].sharesOutstanding, 280_000_000);
+  assert.equal(completeWithShares.supply[0].netSellingToSharesOutstanding90, 100 / 280_000_000);
+  assert.equal(completeWithShares.pendingSummary, undefined);
+
   rows = [
     { ...trade, lineIndex: 3, evidence: { ...trade.evidence, derivative: true } },
     { ...pendingTrade, lineIndex: 4, transactionCode: "M" },
@@ -378,7 +425,128 @@ test("ownership MCP exposes confirmed sales and verified plans with incomplete c
   assert.deepEqual(complete.transactions, []);
   assert.equal(complete.resultSummary.coverageStatus, "complete");
   rows.push(pendingTrade);
-  assert.equal((await call("transactions")).resultSummary.coverageStatus, "incomplete");
+  const incompletePending = await call("transactions");
+  assert.equal(incompletePending.resultSummary.coverageStatus, "incomplete");
+  assert.equal(incompletePending.pendingSummary.count, 1);
+  assert.match(incompletePending.resultSummary.message, /待裁定 P\/S 交易/);
+});
+
+test("ownership MCP disambiguates same-filing dual trusts and summarizes multi-class ranges safely", async t => {
+  allowResearchBudget(t);
+  const asOf = "2026-09-05";
+  t.mock.method(prisma.equitySecurity, "findFirst", async () => ({ cik: "354950", symbol: "HD" }));
+  t.mock.method(prisma.equitySecurity, "findUnique", async () => ({
+    cik: "0000354950",
+    name: "Home Depot",
+    metadata: { ownershipCoverage: { since: "2025-01-01", through: asOf, checkedAt: asOf, complete: true } },
+  }));
+  t.mock.method(prisma.equityFundamentalSnapshot, "findFirst", async () => null);
+  t.mock.method(prisma, "$queryRaw", async (sql: TemplateStringsArray) => {
+    if (sql.join("").includes("AS indexed")) return [{ indexed: 2, parsed: 2, readable: 2 }];
+    return [];
+  });
+  t.mock.method(prisma.ownershipReview, "findMany", async () => []);
+  t.mock.method(prisma.equityDailyBar, "findMany", async () => []);
+  t.mock.method(prisma.equitySplit, "findMany", async () => []);
+  t.mock.method(prisma.equityPriceCoverage, "findUnique", async () => null);
+  const trustBase = {
+    cik: "0000354950", accession: "0000354950-25-000082", filerCik: "0001164027", filerName: "BRENNEMAN GREGORY D",
+    isDirector: true, isOfficer: false, isTenPercentOwner: false, officerTitle: null,
+    transactionDate: new Date("2025-03-14"), filedAt: new Date("2025-03-18"),
+    transactionCode: "P", acquiredDisposedCode: "A", shares: 1442, pricePerShare: 346.66, sharesOwnedAfter: 1442,
+  };
+  t.mock.method(prisma.insiderTransaction, "findMany", async () => [
+    {
+      ...trustBase, lineIndex: 0,
+      evidence: { security: "$.05 Common Stock", ownership: "I", nature: "By Bethany G. Brenneman 2005 Trust",
+        owners: [{ cik: "0001164027", name: "BRENNEMAN GREGORY D" }], footnotes: [], documentType: "4", derivative: false, formPlan: false, plan: null },
+    },
+    {
+      ...trustBase, lineIndex: 1,
+      evidence: { security: "$.05 Common Stock", ownership: "I", nature: "By Aaron S. Brenneman 2005 Trust",
+        owners: [{ cik: "0001164027", name: "BRENNEMAN GREGORY D" }], footnotes: [], documentType: "4", derivative: false, formPlan: false, plan: null },
+    },
+  ]);
+  const user: ResearchPrincipal = { ...paid, enabledFeatures: ["equity-ownership"] };
+  const res = (await send("tools/call", {
+    name: "get_stock_ownership_monitor",
+    arguments: { symbol: "HD", asOf, from: "2025-03-01", limit: 10 },
+  }, user)).result.structuredContent;
+  assert.equal(res.transactions.length, 2);
+  assert.deepEqual(res.transactions.map((r: { lineIndex: number }) => r.lineIndex), [0, 1]);
+  assert.deepEqual(res.transactions.map((r: { directOrIndirect: string }) => r.directOrIndirect), ["I", "I"]);
+  assert.deepEqual(res.transactions.map((r: { ownershipNature: string }) => r.ownershipNature), [
+    "By Bethany G. Brenneman 2005 Trust",
+    "By Aaron S. Brenneman 2005 Trust",
+  ]);
+  assert.equal(res.transactions[0].security, "common stock");
+  assert.equal(res.transactions[0].isDirector, true);
+  assert.equal(res.transactions[0].preTradeAccountShares, 0);
+  assert.equal(res.transactions[0].tradePctOfAccountShares, null);
+  assert.equal(res.rangeSummary.buyCount, 2);
+  assert.equal(res.rangeSummary.buyShares, 2884);
+  assert.equal(res.rangeSummary.buyValueUsd, 999767.44);
+  assert.equal(res.rangeSummary.byQuarter[0].quarter, "2025-Q1");
+});
+
+test("ownership MCP handles multi-class rangeSummary without mixing share counts across classes", async t => {
+  allowResearchBudget(t);
+  const asOf = "2026-12-13";
+  t.mock.method(prisma.equitySecurity, "findFirst", async () => ({ cik: "920760", symbol: "LEN" }));
+  t.mock.method(prisma.equitySecurity, "findUnique", async () => ({
+    cik: "0000920760",
+    name: "Lennar",
+    metadata: { ownershipCoverage: { since: "2025-01-01", through: asOf, checkedAt: asOf, complete: true } },
+  }));
+  t.mock.method(prisma.equityFundamentalSnapshot, "findFirst", async () => null);
+  t.mock.method(prisma, "$queryRaw", async (sql: TemplateStringsArray) => {
+    if (sql.join("").includes("AS indexed")) return [{ indexed: 1, parsed: 1, readable: 1 }];
+    return [];
+  });
+  t.mock.method(prisma.ownershipReview, "findMany", async () => []);
+  t.mock.method(prisma.equityDailyBar, "findMany", async () => []);
+  t.mock.method(prisma.equitySplit, "findMany", async () => []);
+  t.mock.method(prisma.equityPriceCoverage, "findUnique", async () => null);
+  const brkOwners = [
+    { cik: "0001067983", name: "BERKSHIRE HATHAWAY INC", isOfficer: false, isDirector: false, isTenPercentOwner: true, title: null },
+    { cik: "0000315090", name: "BUFFETT WARREN E", isOfficer: false, isDirector: false, isTenPercentOwner: true, title: null },
+  ];
+  const fnA = "Shares of Class A Common Stock are owned by Berkshire subsidiaries.";
+  const fnB = "Shares of Class B Common Stock are owned by Berkshire subsidiaries.";
+  t.mock.method(prisma.insiderTransaction, "findMany", async () => [
+    {
+      cik: "0000920760", accession: "0001193125-26-397059", filerCik: "0001067983", filerName: "BERKSHIRE HATHAWAY INC", lineIndex: 0,
+      isDirector: false, isOfficer: false, isTenPercentOwner: true, officerTitle: null,
+      transactionDate: new Date("2026-09-17"), filedAt: new Date("2026-09-21"),
+      transactionCode: "P", acquiredDisposedCode: "A", shares: 1000, pricePerShare: 78.5, sharesOwnedAfter: 21000,
+      evidence: { security: "Class A Common Stock", ownership: "I", nature: "See footnote", owners: brkOwners, footnotes: [fnA], documentType: "4", derivative: false, formPlan: false, plan: null },
+    },
+    {
+      cik: "0000920760", accession: "0001193125-26-397059", filerCik: "0001067983", filerName: "BERKSHIRE HATHAWAY INC", lineIndex: 1,
+      isDirector: false, isOfficer: false, isTenPercentOwner: true, officerTitle: null,
+      transactionDate: new Date("2026-09-17"), filedAt: new Date("2026-09-21"),
+      transactionCode: "P", acquiredDisposedCode: "A", shares: 500, pricePerShare: 76.0, sharesOwnedAfter: 462155,
+      evidence: { security: "Class B Common Stock", ownership: "I", nature: "See footnote", owners: brkOwners, footnotes: [fnB], documentType: "4", derivative: false, formPlan: false, plan: null },
+    },
+  ]);
+  const user: ResearchPrincipal = { ...paid, enabledFeatures: ["equity-ownership"] };
+  const res = (await send("tools/call", {
+    name: "get_stock_ownership_monitor",
+    arguments: { symbol: "LEN", asOf, from: "2026-09-01", limit: 10 },
+  }, user)).result.structuredContent;
+  assert.equal(res.resultSummary.coverageStatus, "complete");
+  assert.equal(res.transactions.length, 2);
+  assert.deepEqual(res.transactions[0].coFilers, ["BUFFETT WARREN E"]);
+  assert.equal(res.supply[0].pending90, 0);
+  assert.equal(res.supply[1].pending90, 0);
+  assert.equal(res.rangeSummary.buyCount, 2);
+  // 多类股不跨类直接加总股数，但总金额精确汇总且 bySecurity 给出各类股数
+  assert.equal(res.rangeSummary.buyShares, null);
+  assert.equal(res.rangeSummary.buyValueUsd, 1000 * 78.5 + 500 * 76.0);
+  assert.equal(res.rangeSummary.bySecurity.length, 2);
+  assert.equal(res.rangeSummary.bySecurity[0].buyShares, 1000);
+  assert.equal(res.rangeSummary.bySecurity[1].buyShares, 500);
+  assert.equal(res.pendingSummary, undefined);
 });
 
 test("Pro can read 28 single quarters in one call and page an issuer's archived announcement", async t => {

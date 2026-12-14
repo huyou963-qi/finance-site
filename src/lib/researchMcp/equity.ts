@@ -25,6 +25,7 @@ import { FACTOR_DEFS, FACTOR_MAP } from "@/lib/quant/factorRegistry";
 import { runScreenerQuery } from "@/lib/quant/screenerData";
 import { validateScreenerConfig, type ScreenerConfig } from "@/lib/quant/screener";
 import { loadOwnershipMonitor } from "@/lib/equity/ownershipMonitor";
+import { computeTradeAccountHoldings, type EconomicTransaction } from "@/lib/equity/ownershipEngine";
 import type { OwnershipCoverage } from "@/lib/equity/ownershipTypes";
 import {
   getManagerPortfolio,
@@ -213,12 +214,162 @@ export async function getStockInsiderFilings(symbol: string, limit: number) {
   };
 }
 
-function ownershipResultSummary(section: "transactions" | "plans", matchedCount: number, returnedCount: number, coverageStatus: "complete" | "incomplete" | "unknown") {
+function ownershipResultSummary(
+  section: "transactions" | "plans",
+  matchedCount: number,
+  returnedCount: number,
+  coverageStatus: "complete" | "incomplete" | "unknown",
+  pendingCount = 0,
+) {
   const subject = section === "plans" ? "10b5-1 计划" : "P/S 买卖交易";
   const coverageLabel = { complete: "同步覆盖满足请求区间", incomplete: "覆盖不完整", unknown: "覆盖未确认" }[coverageStatus];
   const result = matchedCount ? `检出 ${matchedCount} 条已核实${subject}，本页 ${returnedCount} 条` : `未检出已核实${subject}`;
+  const pendingHint = section === "transactions" && pendingCount > 0 ? `（另有 ${pendingCount} 条待裁定 P/S 交易见 pendingTransactions）` : "";
   const caveat = coverageStatus !== "complete" ? "；当前结果仅反映站内已核实的记录" : "";
-  return { coverageStatus, matchedCount, returnedCount, message: `${coverageLabel}，${result}${caveat}。` };
+  return { coverageStatus, matchedCount, returnedCount, message: `${coverageLabel}，${result}${pendingHint}${caveat}。` };
+}
+
+type RangeAggBucket = {
+  buyCount: number;
+  buyShares: number | null;
+  buyValueUsd: number;
+  sellCount: number;
+  sellShares: number | null;
+  sellValueUsd: number;
+  netBuyValueUsd: number;
+  missingPriceCount: number;
+};
+
+function roundUsd(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function roundShares(value: number): number {
+  return Math.round(value * 1e6) / 1e6;
+}
+
+function aggregateRangeTrades(trades: readonly EconomicTransaction[], includeShares: boolean): RangeAggBucket {
+  let buyCount = 0;
+  let buyShares = 0;
+  let buyValueUsd = 0;
+  let sellCount = 0;
+  let sellShares = 0;
+  let sellValueUsd = 0;
+  let missingPriceCount = 0;
+  for (const t of trades) {
+    const priced = t.pricePerShare != null && Number.isFinite(t.pricePerShare);
+    const value = priced ? t.shares * t.pricePerShare! : 0;
+    if (!priced) missingPriceCount++;
+    if (t.transactionCode === "P" && t.acquiredDisposedCode === "A") {
+      buyCount++;
+      buyShares += t.adjustedShares;
+      buyValueUsd += value;
+    } else if (t.transactionCode === "S" && t.acquiredDisposedCode === "D") {
+      sellCount++;
+      sellShares += t.adjustedShares;
+      sellValueUsd += value;
+    }
+  }
+  const roundedBuy = roundUsd(buyValueUsd);
+  const roundedSell = roundUsd(sellValueUsd);
+  return {
+    buyCount,
+    buyShares: includeShares ? roundShares(buyShares) : null,
+    buyValueUsd: roundedBuy,
+    sellCount,
+    sellShares: includeShares ? roundShares(sellShares) : null,
+    sellValueUsd: roundedSell,
+    netBuyValueUsd: roundUsd(roundedBuy - roundedSell),
+    missingPriceCount,
+  };
+}
+
+function quarterKeyOf(date: string): string {
+  const month = Number(date.slice(5, 7));
+  const q = Number.isFinite(month) && month >= 1 && month <= 12 ? Math.ceil(month / 3) : 1;
+  return `${date.slice(0, 4)}-Q${q}`;
+}
+
+export function buildOwnershipRangeSummary(
+  trades: readonly EconomicTransaction[],
+  pendingCount: number,
+  from: string,
+  asOf: string,
+) {
+  const bySecMap = new Map<string, EconomicTransaction[]>();
+  const byQuarterMap = new Map<string, EconomicTransaction[]>();
+  const byPlanMap: Record<"yes" | "no" | "unknown", EconomicTransaction[]> = { yes: [], no: [], unknown: [] };
+  for (const t of trades) {
+    const secList = bySecMap.get(t.security) ?? [];
+    secList.push(t);
+    bySecMap.set(t.security, secList);
+    const qKey = quarterKeyOf(t.transactionDate);
+    const qList = byQuarterMap.get(qKey) ?? [];
+    qList.push(t);
+    byQuarterMap.set(qKey, qList);
+    byPlanMap[t.planStatus].push(t);
+  }
+  const bySecurity = [...bySecMap.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([security, list]) => ({ security, ...aggregateRangeTrades(list, true) }));
+  const singleClass = bySecurity.length <= 1;
+  const totals = aggregateRangeTrades(trades, singleClass);
+  const byQuarter = [...byQuarterMap.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([quarter, list]) => ({ quarter, ...aggregateRangeTrades(list, singleClass) }));
+  return {
+    from,
+    asOf,
+    confirmedCount: trades.length,
+    pendingCount,
+    distinctFilers: new Set(trades.map(t => t.owner)).size,
+    ...totals,
+    bySecurity,
+    byPlanStatus: {
+      yes: aggregateRangeTrades(byPlanMap.yes, singleClass),
+      no: aggregateRangeTrades(byPlanMap.no, singleClass),
+      unknown: aggregateRangeTrades(byPlanMap.unknown, singleClass),
+    },
+    byQuarter,
+    note: "汇总请求区间内已核实 P/S 交易；股数统一至截至日拆股口径，金额按申报原价与原股数计算（缺价行不计入金额）。多证券类别时顶层与季度股数为 null，请以 bySecurity 区分。",
+  };
+}
+
+function tradeSourceUrl(trade: EconomicTransaction): string | null {
+  return /^\d+$/.test(trade.cik) && /^\d{10}-\d{2}-\d{6}$/.test(trade.accession)
+    ? `https://www.sec.gov/Archives/edgar/data/${trade.cik.replace(/^0+/, "")}/${trade.accession.replace(/-/g, "")}/`
+    : null;
+}
+
+function formatOwnershipTradeBase(trade: EconomicTransaction) {
+  const coFilers = (trade.evidence?.owners ?? [])
+    .slice(1)
+    .map(o => o.name.trim())
+    .filter(Boolean);
+  const lineIndex = trade.lineIndex ?? Number(trade.id.split(":")[1] ?? 0);
+  return {
+    accession: trade.accession,
+    lineIndex: Number.isFinite(lineIndex) ? lineIndex : 0,
+    security: trade.security,
+    filer: trade.filerName,
+    officerTitle: trade.officerTitle?.trim() || null,
+    isDirector: Boolean(trade.isDirector),
+    isOfficer: Boolean(trade.isOfficer),
+    isTenPercentOwner: Boolean(trade.isTenPercentOwner),
+    ...(coFilers.length ? { coFilers } : {}),
+    transactionDate: trade.transactionDate,
+    filedOn: trade.filedAt,
+    side: trade.transactionCode === "P" ? "buy" : "sell",
+    transactionCode: trade.transactionCode,
+    directOrIndirect: trade.evidence?.ownership ?? null,
+    ownershipNature: trade.evidence?.nature?.trim() || null,
+    reportedShares: trade.shares,
+    adjustedShares: trade.adjustedShares,
+    reportedPricePerShare: trade.pricePerShare,
+    sharesOwnedAfter: trade.sharesOwnedAfter,
+    planStatus: trade.planStatus,
+    sourceUrl: tradeSourceUrl(trade),
+  };
 }
 
 export function resolveDefaultOwnershipWindow(
@@ -286,10 +437,14 @@ export function prepareOwnershipMonitor(input: z.output<typeof ownershipMonitorI
         security: row.security, sells90: row.sells90, buys90: row.buys90, netSells90: row.netSells90,
         complete90: row.complete90, pending90: row.pending, pendingNonPs90: row.pendingNonPs90,
         floatShares: row.floatShares, floatDate: row.floatDate,
-        netSellingToFloat90: row.supplyRatio90, sellingToAdv30: row.sellingAdv30, coverageNote: row.reason,
+        netSellingToFloat90: row.supplyRatio90,
+        sharesOutstanding: row.sharesOutstanding, sharesOutstandingDate: row.sharesOutstandingDate,
+        netSellingToSharesOutstanding90: row.sharesOutstandingRatio90,
+        sharesOutstandingNote: row.sharesOutstandingReason,
+        sellingToAdv30: row.sellingAdv30, coverageNote: row.reason,
       })),
       supplyTruncated: monitor.supply.length > 20,
-      coverageNote: "按截至日已披露资料及当前核实结果重建。P/S 可包括私下成交。计划剩余量为有证据支持的条件性上限。",
+      coverageNote: "按截至日已披露资料及当前核实结果重建。P/S 可包括私下成交。floatShares 与 sharesOutstanding 为独立分母，互不替代；sharesOwnedAfter 与 tradePctOfAccountShares 仅反映该直接/间接账户维度。计划剩余量为有证据支持的条件性上限。",
       websiteUrl: absoluteUrl(`/equity/ownership?symbol=${encodeURIComponent(stock.symbol)}`),
     };
     const { offset, limit, section } = input;
@@ -308,15 +463,42 @@ export function prepareOwnershipMonitor(input: z.output<typeof ownershipMonitorI
     }
     const trades = buySellTransactions.filter(trade => trade.status === "included")
       .sort((a, b) => b.transactionDate.localeCompare(a.transactionDate) || b.filedAt.localeCompare(a.filedAt) || a.id.localeCompare(b.id));
+    const pendingPsTrades = buySellTransactions.filter(trade => trade.status === "pending")
+      .sort((a, b) => b.transactionDate.localeCompare(a.transactionDate) || b.filedAt.localeCompare(a.filedAt) || a.id.localeCompare(b.id));
+    const accountHoldings = computeTradeAccountHoldings(monitor.transactions);
     const page = trades.slice(offset, offset + limit);
-    return { ...common, section, resultSummary: ownershipResultSummary(section, trades.length, page.length, coverageStatus), transactions: page.map(trade => ({
-      accession: trade.accession, security: trade.security, filer: trade.filerName, transactionDate: trade.transactionDate,
-      filedOn: trade.filedAt, side: trade.transactionCode === "P" ? "buy" : "sell",
-      reportedShares: trade.shares, adjustedShares: trade.adjustedShares, reportedPricePerShare: trade.pricePerShare,
-      planStatus: trade.planStatus,
-      sourceUrl: /^\d+$/.test(trade.cik) && /^\d{10}-\d{2}-\d{6}$/.test(trade.accession)
-        ? `https://www.sec.gov/Archives/edgar/data/${trade.cik.replace(/^0+/, "")}/${trade.accession.replace(/-/g, "")}/` : null,
-    })), nextOffset: trades.length > offset + limit ? offset + limit : null };
+    const rangeSummary = buildOwnershipRangeSummary(trades, pendingPsTrades.length, from, asOf);
+    const pendingSample = pendingPsTrades.slice(0, 10);
+    const pendingReasons: Record<string, number> = {};
+    for (const t of pendingPsTrades) pendingReasons[t.reason] = (pendingReasons[t.reason] ?? 0) + 1;
+    return {
+      ...common,
+      section,
+      resultSummary: ownershipResultSummary(section, trades.length, page.length, coverageStatus, pendingPsTrades.length),
+      rangeSummary,
+      transactions: page.map(trade => {
+        const holding = accountHoldings.get(trade.id);
+        return {
+          ...formatOwnershipTradeBase(trade),
+          preTradeAccountShares: holding?.preTradeAccountShares ?? null,
+          tradePctOfAccountShares: holding?.tradePctOfAccountShares ?? null,
+        };
+      }),
+      ...(pendingPsTrades.length > 0 ? {
+        pendingSummary: {
+          count: pendingPsTrades.length,
+          returnedCount: pendingSample.length,
+          truncated: pendingPsTrades.length > pendingSample.length,
+          reasons: pendingReasons,
+          note: "以下为尚未自动裁定的 P/S 交易样本（不计入 supply 确认净卖出与 rangeSummary 已核实汇总）。",
+        },
+        pendingTransactions: pendingSample.map(trade => ({
+          ...formatOwnershipTradeBase(trade),
+          pendingReason: trade.reason,
+        })),
+      } : {}),
+      nextOffset: trades.length > offset + limit ? offset + limit : null,
+    };
   } };
 }
 

@@ -5,15 +5,41 @@ import { sharesAtDate, type SplitEvent } from "./priceAdjustment";
 export const securityKey = (s: string) => {
   let k = s
     .toLowerCase()
-    .replace(/,?\s*(?:par\s+value|\$[\d.]+\s*par\s+value).*$/i, "")
+    // 清理尾部面值描述（含 "par. value" 缩写、括号写法、"$0.01 par value"）
+    .replace(/[,(\s]*(?:par\.?\s+value|\$\s*[\d.]+\s*par\.?\s+value).*$/i, "")
+    // 清理前置面值写法（如 HD 的 "$.05 Common Stock"）
+    .replace(/^\$\s*[\d.]+\s+(?=(?:class\s+[a-z0-9]+\s+)?(?:common|capital|ordinary)\b)/i, "")
+    // 清理尾部孤立引号等录入杂字符（如 MSFT 的 "Common Stock'"）
+    .replace(/['"`]+/g, "")
     .replace(/[.,;]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+  // 修正确定的 Form 4 单字符拼写笔误，不合并不同股份类别
+  k = k
+    .replace(/\bclas\s+([a-z0-9]+)\b/g, "class $1")
+    .replace(/\bcomon\s+stock\b/g, "common stock")
+    .replace(/\bcommon\s+stoc\b/g, "common stock");
   if (k === "common") k = "common stock";
   else if (/^class\s+[a-z0-9]+\s+common$/.test(k)) k = `${k} stock`;
   return k;
 };
 const ownerKey = (s: string) => s.replace(/^0+/, "") || "0";
+
+/** 在任意两个拆股刻度日期之间换算股数（支持向后与向前还原历史 asOf 刻度）。 */
+export function rescaleSharesBetweenDates(
+  shares: number,
+  fromScaleDate: string,
+  toScaleDate: string,
+  splits: readonly SplitEvent[],
+): number {
+  let factor = 1;
+  for (const s of splits) {
+    if (!Number.isFinite(s.ratio) || s.ratio <= 0) continue;
+    if (s.exDate > fromScaleDate && s.exDate <= toScaleDate) factor *= s.ratio;
+    else if (s.exDate > toScaleDate && s.exDate <= fromScaleDate) factor /= s.ratio;
+  }
+  return shares * factor;
+}
 const same = (a: number, b: number) => Math.abs(a-b) <= Math.max(0.01, Math.abs(a)*1e-7);
 const nameKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g," ").split(/\s+/).filter(w=>w.length>1).sort().join(" ");
 
@@ -38,12 +64,16 @@ function normalizeIndirectNature(nature: string | null | undefined): string | nu
 }
 
 /**
- * Only explicit, single-account statements qualify.
+ * Only explicit, single-account or single-joint-filing-group statements qualify.
  * - Direct single-owner: `direct:<ownerCik>`
  * - Footnote explicit direct-holding entity: `entity:<entityName>`
  * - Single-owner indirect with concrete `<natureOfOwnership>` (scoped by ownerCik so generic
  *   labels like "by spouse" or "by family trust" never collide across reporting persons):
  *   `indirect:<ownerCik>:<normalizedNature>`
+ * - Multi-owner joint filing (e.g. Berkshire Hathaway + Warren Buffett filing one joint Form 4):
+ *   `joint:<sortedCiks>:<normalizedNature|footnote|direct>`. Note: because `joint:` does not
+ *   start with `direct:`, cross-filing identical trades across different accessions still get
+ *   quarantined by the fingerprint check to prevent double counting.
  */
 export function disclosedAccount(
   ownership: string | null,
@@ -65,6 +95,18 @@ export function disclosedAccount(
   if (ownership==="I" && owners.length===1) {
     const normalizedNature = normalizeIndirectNature(nature);
     if (normalizedNature) return `indirect:${ownerKey(owners[0].cik)}:${normalizedNature}`;
+  }
+  if (owners.length >= 2) {
+    const groupCiks = [...new Set(owners.map(o => ownerKey(o.cik)).filter(c => c && c !== "0"))].sort();
+    if (groupCiks.length >= 2) {
+      const groupKey = groupCiks.join("+");
+      if (ownership === "D") return `joint:${groupKey}:direct`;
+      if (ownership === "I") {
+        const normalizedNature = normalizeIndirectNature(nature);
+        if (normalizedNature) return `joint:${groupKey}:${normalizedNature}`;
+        if (footnotes.some(f => f.trim().length > 0)) return `joint:${groupKey}:footnote`;
+      }
+    }
   }
   return null;
 }
@@ -94,7 +136,7 @@ export function resolveEconomicTransactions(rows: InsiderTransactionRow[], revie
     const security = securityKey(e?.security ?? "");
     return { ...r, security, account, owner, economicId: r.id, adjustedShares: sharesAtDate(r.shares, r.transactionDate, asOf, splits),
       status: e && security && account && !e.derivative && !e.documentType.endsWith("/A") ? "included" : "pending",
-      reason: !e ? "旧解析缺少证券/账户证据" : e.derivative ? "衍生证券不计市场股数供给" : e.documentType.endsWith("/A") ? "更正申报待逐行裁定" : !account ? "受益账户待核实" : !security ? "证券类别缺失" : account.startsWith("entity:") ? "脚注明确的直接持有实体" : account.startsWith("indirect:") ? "单申报人明确间接持有性质" : "单一直接持有账户",
+      reason: !e ? "旧解析缺少证券/账户证据" : e.derivative ? "衍生证券不计市场股数供给" : e.documentType.endsWith("/A") ? "更正申报待逐行裁定" : !account ? "受益账户待核实" : !security ? "证券类别缺失" : account.startsWith("entity:") ? "脚注明确的直接持有实体" : account.startsWith("joint:") ? "联合申报组持有账户" : account.startsWith("indirect:") ? "单申报人明确间接持有性质" : "单一直接持有账户",
       planStatus: e?.plan === true ? "yes" : e?.plan === false || e?.formPlan===false ? "no" : "unknown" };
   });
   const byId = new Map(resolved.map(r => [r.id,r]));
@@ -184,10 +226,21 @@ export function resolveEconomicTransactions(rows: InsiderTransactionRow[], revie
 }
 
 type HoldingSource = OwnershipHolding & { filedAt: string; sourceUrl: string };
+export type FundamentalSharesEvidence = {
+  /** 来自 mds.equity_fundamental_snapshot 的最新已核验总股本（位于 anchorDate 拆股刻度） */
+  sharesOutstanding: number;
+  /** 财季末日期 YYYY-MM-DD */
+  date: string;
+  /** 首次披露日 YYYY-MM-DD（PIT 可见日） */
+  reportedAt: string | null;
+  /** 该股在快照表中的拆股刻度锚点日期 YYYY-MM-DD */
+  anchorDate: string;
+};
 export type OwnershipEngineInput = {
   rows: InsiderTransactionRow[]; reviews: OwnershipReviewFact[]; holdings: HoldingSource[]; plans: TradingPlan[];
   asOf: string; from: string; splits: SplitEvent[]; coverage: OwnershipCoverage | null;
   market: { adv20: number | null; latest: string | null; issue: string | null }; truncated?: boolean;
+  fundamentals?: FundamentalSharesEvidence | null;
 };
 export function calculateOwnershipMonitor(input: OwnershipEngineInput) {
   const { asOf, splits, from } = input;
@@ -200,6 +253,16 @@ export function calculateOwnershipMonitor(input: OwnershipEngineInput) {
     (t.transactionCode === "P" && t.acquiredDisposedCode === "A") ||
     (t.transactionCode === "S" && t.acquiredDisposedCode === "D");
   const securities = [...new Set(transactions.map(t=>t.security).filter(Boolean))].sort();
+  // 优先按近 365 天活跃 P/S 交易判定单一上市证券类别，避免 10 年前更名/旧简称（如 META 的 "fb"）永久污染 ADV 与总股本分母。
+  const livePs = (t: EconomicTransaction) =>
+    !["excluded", "superseded", "duplicate"].includes(t.status) && !t.evidence?.derivative && ["P", "S"].includes(t.transactionCode);
+  const recentTradedClasses = securities.filter(s =>
+    transactions.some(t => t.security === s && livePs(t) && inWindow(t.transactionDate, 365)),
+  );
+  const allTradedClasses = securities.filter(s =>
+    transactions.some(t => t.security === s && livePs(t)),
+  );
+  const activeTradedClasses = recentTradedClasses.length ? recentTradedClasses : allTradedClasses;
   const supply = securities.map(security => {
     const all = transactions.filter(t=>t.security === security && !t.evidence?.derivative);
     const start90 = new Date(Date.parse(asOf)-89*86400000).toISOString().slice(0,10);
@@ -217,12 +280,32 @@ export function calculateOwnershipMonitor(input: OwnershipEngineInput) {
     const missingSecurity = transactions.some(t=>!t.security && !t.evidence?.derivative && isOpenMarketPs(t) && inWindow(t.transactionDate,90));
     const complete90 = cover(start90) && !pendingPs90.length && !missingSecurity;
     const complete30 = cover(start30) && !pendingPs30.length && !missingSecurity;
-    // The listed symbol's ADV must not normalize a different share class.
-    const tradedClasses = securities.filter(s=>transactions.some(t=>t.security===s && ["P","S"].includes(t.transactionCode)));
-    const advUsable = tradedClasses.length === 1 && tradedClasses[0] === security;
+    // The listed symbol's ADV and single-class sharesOutstanding must not normalize a different share class.
+    const singlePrimaryCommon =
+      activeTradedClasses.length === 0 &&
+      securities.length === 1 &&
+      securities[0] === security &&
+      !/(?:rsu|restricted stock unit|share equivalent|espp|preferred|warrant|\bunits?\b)/i.test(security);
+    const advUsable = (activeTradedClasses.length === 1 && activeTradedClasses[0] === security) || singlePrimaryCommon;
+    const fnd = input.fundamentals;
+    const sharesOutFresh = !!fnd && fnd.sharesOutstanding > 0 && fnd.date <= asOf &&
+      Date.parse(asOf) - Date.parse(fnd.date) <= 210 * 86400000;
+    const sharesOutstanding = advUsable && sharesOutFresh
+      ? rescaleSharesBetweenDates(fnd.sharesOutstanding, fnd.anchorDate, asOf, splits)
+      : null;
+    const sharesOutstandingDate = sharesOutstanding != null ? fnd!.date : null;
+    const sharesOutstandingRatio90 = complete90 && sharesOutstanding ? (sells90 - buys90) / sharesOutstanding : null;
+    const sharesOutstandingReason = !complete90
+      ? "覆盖不完整或有待裁定交易，仅展示已确认部分"
+      : !advUsable
+        ? "多证券类别暂不匹配单一总股本分母"
+        : !sharesOutstanding
+          ? "缺少210日内已核验财报总股本"
+          : null;
     return { security, sells90, buys90, netSells90: sells90-buys90, sells30, pending: pendingPs90.length, pendingNonPs90: pendingOther90.length,
       complete90, complete30, floatShares, floatDate: fp?.kind === "float" ? fp.date : null, floatSource: float?.sourceUrl ?? null,
       supplyRatio90: complete90 && floatShares ? (sells90-buys90)/floatShares : null,
+      sharesOutstanding, sharesOutstandingDate, sharesOutstandingRatio90, sharesOutstandingReason,
       sellingAdv30: complete30 && advUsable && input.market.adv20 ? sells30/input.market.adv20 : null,
       reason: !complete90 ? "覆盖不完整或有待裁定交易，仅展示已确认部分" : !floatShares ? "缺少120日内同证券流通股证据" : null,
       advReason: !advUsable ? "多证券类别需先核实上市类别" : input.market.issue };
@@ -325,3 +408,64 @@ export function calculateOwnershipMonitor(input: OwnershipEngineInput) {
     reviewFacts:facts.map(f=>({id:f.id,key:f.key,revision:f.revision,kind:f.payload.kind,sourceUrl:f.sourceUrl,availableAt:f.availableAt})) };
 }
 export type OwnershipMonitorResult = ReturnType<typeof calculateOwnershipMonitor>;
+
+export type TradeAccountHoldingMetric = {
+  preTradeAccountShares: number | null;
+  tradePctOfAccountShares: number | null;
+};
+
+/**
+ * 计算每笔已确认交易对应的账户级交易前持股与交易占比（支持同日同份申报共用期末余额的 sharedFinal 批次）。
+ * 注意：Form 4 第 5 列仅反映该证券下该直接/间接账户的持股，不等同于申报人跨全部账户的总持股。
+ */
+export function computeTradeAccountHoldings(
+  transactions: readonly EconomicTransaction[],
+): Map<string, TradeAccountHoldingMetric> {
+  const result = new Map<string, TradeAccountHoldingMetric>();
+  const batches = new Map<string, EconomicTransaction[]>();
+  for (const t of transactions) {
+    if (t.status !== "included" || !t.account || t.evidence?.derivative) continue;
+    const key = `${t.accession}\0${t.transactionDate}\0${t.account}\0${t.security}`;
+    const list = batches.get(key) ?? [];
+    list.push(t);
+    batches.set(key, list);
+  }
+  for (const batch of batches.values()) {
+    const sharedFinal =
+      batch.length > 1 &&
+      batch[0].sharesOwnedAfter != null &&
+      batch.every(t => t.sharesOwnedAfter === batch[0].sharesOwnedAfter);
+    if (sharedFinal) {
+      const finalShares = batch[0].sharesOwnedAfter!;
+      if (!Number.isFinite(finalShares) || finalShares < 0) continue;
+      const netDelta = batch.reduce(
+        (sum, t) => sum + (t.acquiredDisposedCode === "D" ? -t.shares : t.shares),
+        0,
+      );
+      const batchPre = finalShares - netDelta;
+      const validPre = Number.isFinite(batchPre) && batchPre >= 0 ? batchPre : null;
+      for (const t of batch) {
+        result.set(t.id, {
+          preTradeAccountShares: validPre,
+          tradePctOfAccountShares: validPre != null && validPre > 0 ? t.shares / validPre : null,
+        });
+      }
+      continue;
+    }
+    for (const t of batch) {
+      const after = t.sharesOwnedAfter;
+      if (after == null || !Number.isFinite(after) || after < 0) {
+        result.set(t.id, { preTradeAccountShares: null, tradePctOfAccountShares: null });
+        continue;
+      }
+      const delta = t.acquiredDisposedCode === "D" ? -t.shares : t.shares;
+      const pre = after - delta;
+      const validPre = Number.isFinite(pre) && pre >= 0 ? pre : null;
+      result.set(t.id, {
+        preTradeAccountShares: validPre,
+        tradePctOfAccountShares: validPre != null && validPre > 0 ? t.shares / validPre : null,
+      });
+    }
+  }
+  return result;
+}

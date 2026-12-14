@@ -21,13 +21,13 @@
 ## 已实现功能
 
 - Form 3/4/5、3/A/4/A/5/A及10-Q/10-K历史索引分页；按份事务提交、幂等重跑、XML缓存重解析、失败/截断覆盖标记。
-- 共同申报人保留在一行证据里，不产生N倍交易。直接账户按CIK识别；间接持有仅在脚注明确指出单一直接持有实体时自动归一。DBA明确指同一实体时归一；无法证明的信托/关联链进入审核。
+- 共同申报人保留在一行证据里，不产生N倍交易。直接账户按CIK识别；间接持有仅在脚注明确指出单一直接持有实体、单申报人给出明确间接持有性质、或同一份联合申报（多申报人共署一份Form 4）明确归组时自动归一；跨不同申报（accession）出现同值间接交易仍隔离待审核防重复计数。DBA明确指同一实体时归一；无法证明的信托/关联链进入审核。
 - 同值指纹是疑似重复线索。自动合并还要求同账户、同证券、同交易字段及脚注明确引用原accession；管理员可裁定merge/separate/replace/exclude，原行一直可审计。
 - 4/A明确声明整份重述且可唯一定位原件时才整份替换；声明仅修正A/D码、其余不变时，唯一匹配后只替换方向错误的行；其他更正按行审核。不能凭“更晚的申报”覆盖全部历史。
 - 每账户/每证券的持仓对账与曲线。优先使用核实的IPO/解禁/自选基准，其次首次披露持仓，再次明确标记的首笔交易前推算。没有基准时不声称是IPO以来的累计减持。
 - 同日同份申报多个成交价共用期末余额时整组对账；断链显示散点并暂停比例，不能悄悄用插值补齐。
 - 累计出售股数/基准股数、1−最近持仓/基准股数、留存率分开显示。授予、行权、代扣、赠予会改变持仓但不进入P/S出售分子。
-- 90天净卖出/流通股、30天卖出/20日平均成交量。分子为已确认经济交易，覆盖或裁定不完整时只显示确认部分；流通股要求同证券、有日期、120日内有效。ADV要求覆盖、20根有效日线与不超过7日的新鲜度。
+- 90天净卖出/流通股、90天净卖出/财报总股本（平行独立分母，仅用于单类股且复用 `mds.equity_fundamental_snapshot` 经校验的210日内 `sharesOutstanding`，绝不混填进 `floatShares`）、30天卖出/20日平均成交量。分子为已确认经济交易，覆盖或裁定不完整时只显示确认部分；流通股要求同证券、有日期、120日内有效。ADV要求覆盖、20根有效日线与不超过7日的新鲜度。同 CIK 双代码标的（如 GOOG/GOOGL、FOX/FOXA）按发行人 CIK 统一读取申报与交易。
 - ECD Inline XBRL计划采用/终止、数量及执行窗口；无标记文本保留候选。嵌套标签与日期时区均有回归测试。子维度数量只在同一人/同一明确计划、独立上下文、无父级总数时合并，父级与子级不双计。
 - 计划上限、明确关联成交、剩余条件性上限、计划/对应账户持股。共享额度、未知生命周期、待裁定或无法归属成交时暂停剩余量；不预测实际成交日期。
 - 管理员证据编辑、校验预览、追加版本、并发冲突检查，匿名/普通用户不能写。交易引用使用稳定`accession:lineIndex`，避免重建后UUID变化。
@@ -50,13 +50,20 @@ Form 4中P/S可能是市场或私下交易。checkbox是申报层面的10b5-1标
 ```bash
 npm run db:migrate
 npm run quant:sync-form4 -- --symbols=CRWV --since=2025-01-01
+npm run quant:sync-form4:daily
+npm run quant:sync-form4:backfill-top3000
 npm run equity:sync-prices -- --symbols=CRWV
 npm run equity:verify-ownership -- --symbol=CRWV
 ```
 
 本次migration：`20260905160000_ownership_supply_evidence`。其他环境必须先`npm run db:migrate`。Schema已变更时生产构建会更新Prisma客户端。
 
-首次同步后由 `scripts/ops/finance-site-ownership.cron` 每日执行 `--tracked-only`，只更新已有 `ownershipCoverage` 的标的；新标的仍需显式执行一次 `--symbols` 初始化。已有XML按解析版本跳过或本地重解析，历史发现保留分页完整性。`--max-filings=N`为调试上限，**会标记不完整**；`--plans-only`只处理计划财报，不覆盖已有Form4覆盖状态；`--force`从SEC重取。整批非零退出表示有失败。建议与其他SEC批量任务串行，进程内限速不代表多进程总限速。
+每日同步由 `scripts/ops/finance-site-ownership.cron` 驱动，改用 SEC `master.YYYYMMDD.idx`（`--daily-index --days=7`）：
+1. 仅拉取近 7 天全市场日索引（自动跳过周末与 11 个美国联邦法定休市日；耶稣受难日 SEC 照常开放不跳过），只对窗口内有未解析新申报的已跟踪 CIK 拉取 `submissions` 与 XML，其余零请求；
+2. 确认窗口连续无失败后，为所有已跟踪标的推进 `ownershipCoverage.through` 并保留更早的 `coverage.since`；
+3. 自动自愈滞后或不完整的已跟踪 CIK（`--catchup-limit=30`），并在 `--budget-minutes=180` 时间预算内按市值降序平滑扩充 `US_TOP3000` 宇宙（`--universe=top3000 --onboard-limit=100 --since=2025-01-01`），使非 S&P 500 的主流大中盘标的（如 `TOL`、`RKT`）自动纳入覆盖；
+4. 按 10 位发行人 CIK 去重同步，同 CIK 双上市代码（如 `GOOG`/`GOOGL`、`FOX`/`FOXA`）只拉一次 SEC 并同步更新全部兄弟代码的覆盖元数据；
+5. 如需手工加速回填，可直接执行幂等可断点续跑的 `npm run quant:sync-form4:backfill-top3000`（`--untracked-only` 自动跳过已完整覆盖标的）。已有XML按解析版本跳过或本地重解析，`--max-filings=N`为调试上限（**会标记不完整**），`--plans-only`只处理计划财报，`--force`从SEC重取。整批非零退出表示有失败。建议与其他SEC批量任务串行，进程内限速不代表多进程总限速。
 
 现有日线同步单独运行，查询页面不触发SEC抓取。部署沿项目现有GitHub Actions流程安装每日任务，仍调用同一个ownership同步器和writer；不要运行另一套抓取器。
 

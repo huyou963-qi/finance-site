@@ -501,7 +501,7 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
     ({ symbol }) => ({ cost: 5, run: () => getStockGuidance(symbol) }));
   register("get_stock_insider_filings", "获取一只股票的近期 Form 4 内部人申报引用。", insiderFilingInput, "equity-ownership",
     ({ symbol, limit }) => ({ cost: 2, run: () => getStockInsiderFilings(symbol, limit) }));
-  register("get_stock_ownership_monitor", "读取美股已核实的内部人买卖、90 日净卖出统计和 Form 4 结构化覆盖。先读 resultSummary 区分覆盖缺口与空结果；section=plans 可分页读取已核实的 10b5-1 计划。", ownershipMonitorInput, "equity-ownership",
+  register("get_stock_ownership_monitor", "读取美股已核实的内部人买卖（含职务/角色、D/I 与账户备注、账户交易后持股及占比）、请求区间聚合统计（rangeSummary：按季度与 10b5-1 状态拆分）、90 日净卖出占流通股与总股本比例、待裁定样本（pendingTransactions）及 Form 4 结构化覆盖。先读 resultSummary 区分覆盖缺口与空结果；section=plans 可分页读取已核实的 10b5-1 计划。", ownershipMonitorInput, "equity-ownership",
     prepareOwnershipMonitor);
   register("search_13f_managers", "按机构中英文名、基金经理别名（如 巴菲特、段永平、高瓴、Berkshire）或 CIK 搜索 SEC Form 13F 申报机构，返回 CIK、最新报告期、持仓总市值和站内链接。", search13fManagersInput, "equity-institutions",
     prepareSearch13fManagers);

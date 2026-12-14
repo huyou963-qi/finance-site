@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { calculateOwnershipMonitor, disclosedAccount, resolveEconomicTransactions, securityKey, type OwnershipEngineInput } from "./ownershipEngine";
+import { calculateOwnershipMonitor, computeTradeAccountHoldings, disclosedAccount, rescaleSharesBetweenDates, resolveEconomicTransactions, securityKey, type OwnershipEngineInput } from "./ownershipEngine";
 import { resolveDefaultOwnershipWindow } from "@/lib/researchMcp/equity";
 import type { InsiderTransactionRow } from "./insiderTransactions";
 import type { OwnershipReviewFact, ReviewPayload, TradingPlan } from "./ownershipTypes";
@@ -83,13 +83,22 @@ test("泛称配偶或未命名信托不能成为跨申报人的同一账户",()=
  assert.equal(disclosedAccount("I",[owner],["These shares are held directly by the reporting person's spouse."]),null);
  assert.equal(disclosedAccount("I",[owner],["These shares are held directly by a grantor retained annuity trust."]),null);
 });
-test("securityKey 合并同类普通股标点与后缀变体，保留不同股份类别",()=>{
+test("securityKey 合并同类普通股标点、面值与常见单字笔误，保留不同股份类别",()=>{
  assert.equal(securityKey("Class A Common"),"class a common stock");
  assert.equal(securityKey("Class A. Common Stock"),"class a common stock");
  assert.equal(securityKey("Class A Common Stock, $0.10 par value"),"class a common stock");
  assert.equal(securityKey("Class B Common Stock"),"class b common stock");
  assert.equal(securityKey("Common"),"common stock");
  assert.equal(securityKey("Common Stock"),"common stock");
+ assert.equal(securityKey("$.05 Common Stock"),"common stock");
+ assert.equal(securityKey("$.05 Common Stock Share Equivalents"),"common stock share equivalents");
+ assert.equal(securityKey("Common Stock, par. value $.01 per share"),"common stock");
+ assert.equal(securityKey("Common Stock (par value $0.01 per share)"),"common stock");
+ assert.equal(securityKey("Common Stock'"),"common stock");
+ assert.equal(securityKey("Comon Stock"),"common stock");
+ assert.equal(securityKey("Common Stoc"),"common stock");
+ assert.equal(securityKey("Clas A Common Stock"),"class a common stock");
+ assert.equal(securityKey("Common Stock (ESPP)"),"common stock (espp)");
 });
 test("单申报人明确 natureOfOwnership 自动裁定且按申报人隔离，跨申报重复间接交易仍隔离待核实",()=>{
  const acc1=disclosedAccount("I",[owner],[],"By Miller Family Trust");
@@ -128,4 +137,92 @@ test("resolveDefaultOwnershipWindow 未指定 asOf 且覆盖仅落后 ≤2 天�
  const staleCov={...freshCov,through:"2026-12-01"};
  const stale=resolveDefaultOwnershipWindow({},"2026-12-09",staleCov);
  assert.equal(stale.asOf,"2026-12-09");
+});
+test("多申报人联合申报（如 Berkshire+Buffett 见脚注多子公司持仓）自动入账，跨申报同值仍隔离防双计",()=>{
+ const brk={cik:"0001067983",name:"BERKSHIRE HATHAWAY INC",isOfficer:false,isDirector:false,isTenPercentOwner:true,title:null};
+ const web={cik:"0000315090",name:"BUFFETT WARREN E",isOfficer:false,isDirector:false,isTenPercentOwner:true,title:null};
+ const fn="23,719,109 of the total reported shares of Class A Common Stock are owned by subsidiaries of Berkshire Hathaway Inc.";
+ assert.equal(disclosedAccount("I",[brk,web],[fn],"See footnote"),"joint:1067983+315090:footnote");
+ assert.equal(disclosedAccount("I",[brk,web],[],"By Berkshire Subsidiaries"),"joint:1067983+315090:berkshire subsidiaries");
+ const buy1:InsiderTransactionRow={
+  ...row,id:"len1:0",accession:"len1",filerCik:brk.cik,filerName:brk.name,isOfficer:false,isTenPercentOwner:true,officerTitle:null,
+  transactionCode:"P",acquiredDisposedCode:"A",shares:1000,pricePerShare:78.5,sharesOwnedAfter:21000,
+  evidence:{...row.evidence!,security:"Class A Common Stock",ownership:"I",nature:"See footnote",owners:[brk,web],footnotes:[fn]},
+ };
+ const buy2:InsiderTransactionRow={
+  ...buy1,id:"len1:1",lineIndex:1,shares:500,pricePerShare:79.0,sharesOwnedAfter:21500,
+ };
+ const mon=calculateOwnershipMonitor({...base,rows:[buy1,buy2]});
+ assert.equal(mon.supply[0].pending,0);
+ assert.equal(mon.supply[0].buys90,1500);
+ assert.equal(mon.accounts[0].issues.length,0);
+ assert.equal(mon.accounts[0].baseline,20000);
+ assert.equal(mon.accounts[0].current,21500);
+ // 若另一份独立申报报出完全相同交易（日期/股数/价格一致），仍必须全部隔离为 pending
+ const sepDup:InsiderTransactionRow={
+  ...buy1,id:"len2:0",accession:"len2",filerCik:web.cik,filerName:web.name,
+  evidence:{...buy1.evidence!,owners:[web],nature:"By Berkshire Subsidiary"},
+ };
+ const dupRes=resolveEconomicTransactions([buy1,sepDup],[],base.asOf,[]);
+ assert.ok(dupRes.every(r=>r.status==="pending"));
+});
+test("平行总股本分母独立于 floatShares、按近 365 天活跃类别判定并正确跨拆股刻度换算",()=>{
+ // 旧历史 "FB" 类不污染近 365 天单一 "Class A Common Stock" 的 ADV 与总股本分母
+ const oldFb:InsiderTransactionRow={
+  ...row,id:"old:0",accession:"old",transactionDate:"2021-05-01",filedAt:"2021-05-03",
+  evidence:{...row.evidence!,security:"FB"},
+ };
+ const recentClassA:InsiderTransactionRow={
+  ...row,id:"new:0",accession:"new",transactionDate:"2026-08-25",filedAt:"2026-08-26",shares:200,sharesOwnedAfter:800,
+  evidence:{...row.evidence!,security:"Clas A Common Stock"},
+ };
+ const mon=calculateOwnershipMonitor({
+  ...base,
+  rows:[oldFb,recentClassA],
+  splits:[{exDate:"2026-09-01",ratio:2}],
+  fundamentals:{sharesOutstanding:100000,date:"2026-06-30",reportedAt:"2026-07-30",anchorDate:"2026-07-30"},
+ });
+ const classA=mon.supply.find(s=>s.security==="class a common stock")!;
+ const fb=mon.supply.find(s=>s.security==="fb")!;
+ assert.equal(classA.floatShares,null);
+ assert.equal(classA.supplyRatio90,null);
+ // 100,000 在 2026-07-30 刻度，2026-09-01 拆 2:1 → asOf=2026-09-05 刻度为 200,000；200 股拆后为 400 股
+ assert.equal(classA.sharesOutstanding,200000);
+ assert.equal(classA.sharesOutstandingDate,"2026-06-30");
+ assert.equal(classA.sharesOutstandingRatio90,400/200000);
+ assert.equal(classA.sellingAdv30,400/1000);
+ assert.equal(fb.sharesOutstanding,null);
+ assert.equal(fb.sellingAdv30,null);
+ // 历史 asOf 还原未来拆股刻度：anchor=2026-09-10 已含 9/1 的 2:1 拆股，回看 asOf=2026-08-15 应除以 2
+ assert.equal(rescaleSharesBetweenDates(200000,"2026-09-10","2026-08-15",[{exDate:"2026-09-01",ratio:2}]),100000);
+ // 过期（>210 天）财报总股本不透出
+ const stale=calculateOwnershipMonitor({
+  ...base,rows:[recentClassA],
+  fundamentals:{sharesOutstanding:100000,date:"2025-12-31",reportedAt:"2026-01-30",anchorDate:"2026-01-30"},
+ });
+ assert.equal(stale.supply[0].sharesOutstanding,null);
+ assert.equal(stale.supply[0].sharesOutstandingRatio90,null);
+ // 多类股同期活跃 P/S 时不套用单一总股本分母
+ const classB:InsiderTransactionRow={...recentClassA,id:"b:0",accession:"b",evidence:{...row.evidence!,security:"Class B Common Stock"}};
+ const dual=calculateOwnershipMonitor({
+  ...base,rows:[recentClassA,classB],
+  fundamentals:{sharesOutstanding:100000,date:"2026-06-30",reportedAt:"2026-07-30",anchorDate:"2026-07-30"},
+ });
+ assert.ok(dual.supply.every(s=>s.sharesOutstanding===null&&s.sharesOutstandingRatio90===null));
+});
+test("computeTradeAccountHoldings 正确区分逐行余额、sharedFinal 同日分档及新开仓账户",()=>{
+ const single=resolveEconomicTransactions([row],[],base.asOf,[]);
+ const m1=computeTradeAccountHoldings(single);
+ assert.deepEqual(m1.get("a"),{preTradeAccountShares:1000,tradePctOfAccountShares:0.1});
+ // 同日同份申报两笔卖出共用期末余额 900（40 + 60 = 100 → 交易前 1000）
+ const shared=resolveEconomicTransactions([{...row,shares:40,sharesOwnedAfter:900},{...row,id:"b",lineIndex:1,shares:60,pricePerShare:11,sharesOwnedAfter:900}],[],base.asOf,[]);
+ const m2=computeTradeAccountHoldings(shared);
+ assert.deepEqual(m2.get("a"),{preTradeAccountShares:1000,tradePctOfAccountShares:0.04});
+ assert.deepEqual(m2.get("b"),{preTradeAccountShares:1000,tradePctOfAccountShares:0.06});
+ // 两个独立信托新开仓买入（如 HD Brenneman 2005 Trusts：交易前 0、交易后 1442）
+ const trust1:InsiderTransactionRow={...row,id:"t1",lineIndex:0,transactionCode:"P",acquiredDisposedCode:"A",shares:1442,sharesOwnedAfter:1442,evidence:{...row.evidence!,ownership:"I",nature:"By Bethany G. Brenneman 2005 Trust"}};
+ const trust2:InsiderTransactionRow={...row,id:"t2",lineIndex:1,transactionCode:"P",acquiredDisposedCode:"A",shares:1442,sharesOwnedAfter:1442,evidence:{...row.evidence!,ownership:"I",nature:"By Aaron S. Brenneman 2005 Trust"}};
+ const m3=computeTradeAccountHoldings(resolveEconomicTransactions([trust1,trust2],[],base.asOf,[]));
+ assert.deepEqual(m3.get("t1"),{preTradeAccountShares:0,tradePctOfAccountShares:null});
+ assert.deepEqual(m3.get("t2"),{preTradeAccountShares:0,tradePctOfAccountShares:null});
 });

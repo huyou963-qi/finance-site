@@ -52,11 +52,13 @@ export function filingIdentity(symbol: string, cik?: string | null) {
 export async function stockInsiderFilingCoverage(symbol: string, cik: string | null, from: string, asOf: string) {
   const identity = filingIdentity(symbol, cik);
   const issuer = identity.cik ? Prisma.sql`cik = ${identity.cik}` : Prisma.sql`symbol = ${symbol}`;
+  // 监控读取层在有 CIK 时按发行人 CIK 读取，避免同 CIK 双代码（如 GOOG/GOOGL）把已解析申报判为不可读。
+  const readableGuard = identity.cik ? Prisma.sql`TRUE` : Prisma.sql`symbol = ${symbol}`;
   const [counts] = await prisma.$queryRaw<{ indexed: number; parsed: number; readable: number }[]>`
     SELECT count(*)::int AS indexed,
       (count(*) FILTER (WHERE ownership_parsed_at IS NOT NULL AND ownership_data->'version' = '2'::jsonb))::int AS parsed,
       (count(*) FILTER (WHERE ownership_parsed_at IS NOT NULL AND ownership_data->'version' = '2'::jsonb
-        AND symbol = ${symbol}))::int AS readable
+        AND ${readableGuard}))::int AS readable
     FROM mds.sec_filing
     WHERE ${issuer} AND form IN ('4', '4/A') AND filed_at BETWEEN ${new Date(from)} AND ${new Date(asOf)}
   `;
