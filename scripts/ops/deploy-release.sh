@@ -300,6 +300,7 @@ install -m 0644 scripts/ops/finance-site-equity-prices.cron /etc/cron.d/finance-
 install -m 0644 scripts/ops/finance-site-macro-forecast-snapshot.cron /etc/cron.d/finance-site-macro-forecast-snapshot
 install -m 0644 scripts/ops/finance-site-ownership.cron /etc/cron.d/finance-site-ownership
 install -m 0644 scripts/ops/finance-site-dera-insider.cron /etc/cron.d/finance-site-dera-insider
+install -m 0644 scripts/ops/finance-site-13f.cron /etc/cron.d/finance-site-13f
 install -m 0644 scripts/ops/finance-site-gold-futures.cron /etc/cron.d/finance-site-gold-futures
 install -m 0644 scripts/ops/finance-site-data.logrotate /etc/logrotate.d/finance-site-data
 install -m 0644 scripts/ops/finance-site-billing.cron /etc/cron.d/finance-site-billing
