@@ -2036,5 +2036,19 @@
   "发生利息总额（含资本化）": "Total interest incurred (incl. capitalized)",
   "资本化利息转入营业成本": "Capitalized interest amortized to COGS",
   "EBITDA（TTM，推导）": "EBITDA (TTM, derived)",
-  "EV / EBITDA（TTM）": "EV / EBITDA (TTM)"
+  "EV / EBITDA（TTM）": "EV / EBITDA (TTM)",
+  "机构持股比例": "Institutional ownership %",
+  "机构持股环比": "Institutional ownership QoQ",
+  "持仓机构家数": "Institutional holders",
+  "机构持仓集中度（HHI）": "Institutional concentration (HHI)",
+  "机构合计持仓市值": "Institutional holdings value",
+  "13F 机构合计持股 / 截止日可见总股本（拆股归一，不含期权）；稀疏覆盖期不出值": "13F aggregate institutional shares / point-in-time shares outstanding (split-adjusted, excluding options); blank on sparse periods",
+  "13F 机构合计持股相对上一报告期变化率（拆股归一）；需当期与上期均达全市场覆盖门槛": "QoQ change in split-adjusted 13F institutional shares; requires both current and prior periods to meet market-wide coverage",
+  "当期 13F 持有该股正股的机构总数（不含纯期权持仓）": "Number of 13F institutional managers holding common shares (excluding option-only positions)",
+  "Σ(w_i²)，w_i 为单家机构占全部机构持股比例；越接近 1 越集中": "Sum of squared institutional ownership shares (HHI); closer to 1 means higher concentration",
+  "当期 13F 机构持有正股报告市值之和（美元）": "Aggregate reported USD market value of 13F institutional common-share holdings",
+  "未能载入该机构持仓池": "Failed to load this institutional portfolio pool",
+  "该机构暂无可映射的美股持仓": "No mapped US equity holdings available for this manager",
+  "已载入「{label}」前 {count} 大重仓股": "Loaded top {count} holdings from \"{label}\"",
+  "网络异常，机构持仓池未加载": "Network error; institutional portfolio pool was not loaded"
 }

@@ -59,6 +59,10 @@ export type TechnicalField = "sma20" | "sma60" | "smaBias20" | "rsi14" | "macdDi
 export type InsiderField =
   | "netBuyRatio" | "buyBreadth" | "buyShares" | "sellShares" | "netShares" | "buyTxns" | "sellTxns";
 
+/** 机构持仓（SEC Form 13F，按季度报告期 + 50 日可见窗口，严格 PIT；仅计普通股正股，不含期权） */
+export type InstitutionalField =
+  | "ownershipPct" | "ownershipChgQoQ" | "holderCount" | "hhi" | "totalValue";
+
 /** 服务端用来分派取数的来源（随定义一起登记，客户端忽略） */
 export type IndicatorSource =
   | { kind: "security"; field: SecurityField }
@@ -69,7 +73,8 @@ export type IndicatorSource =
   | { kind: "price"; field: PriceField }
   | { kind: "trend"; key: TrendFactorKey }
   | { kind: "technical"; field: TechnicalField }
-  | { kind: "insider"; field: InsiderField };
+  | { kind: "insider"; field: InsiderField }
+  | { kind: "institutional"; field: InstitutionalField };
 
 export type RegisteredIndicator = IndicatorDef & { source: IndicatorSource };
 
@@ -81,6 +86,7 @@ const ROOT_PX = "行情指标";
 const ROOT_TREND = "趋势与风险";
 const ROOT_TECH = "技术指标";
 const ROOT_INSIDER = "内部人";
+const ROOT_INSTITUTIONAL = "机构持仓";
 
 function unitOfLine(kind: StatementLineKind): IndicatorUnit {
   if (kind === "ratio") return "pct";
@@ -124,6 +130,10 @@ const technical = (field: TechnicalField, label: string, unit: IndicatorUnit, no
 
 const insider = (field: InsiderField, label: string, unit: IndicatorUnit, note: string): RegisteredIndicator => ({
   id: `insider.${field}`, label, path: [ROOT_INSIDER], unit, params: ["asOf"], note, source: { kind: "insider", field },
+});
+
+const institutional = (field: InstitutionalField, label: string, unit: IndicatorUnit, note: string): RegisteredIndicator => ({
+  id: `inst.${field}`, label, path: [ROOT_INSTITUTIONAL], unit, params: ["asOf"], note, source: { kind: "institutional", field },
 });
 
 export const INDICATORS: readonly RegisteredIndicator[] = [
@@ -216,6 +226,12 @@ export const INDICATORS: readonly RegisteredIndicator[] = [
   insider("netShares", "内部人净买入股数", "shares", "近 6 个月买入股数 − 卖出股数"),
   insider("buyTxns", "内部人买入笔数", "number", "近 6 个月公开市场买入笔数"),
   insider("sellTxns", "内部人卖出笔数", "number", "近 6 个月公开市场卖出笔数"),
+
+  institutional("ownershipPct", "机构持股比例", "pct", "13F 机构合计持股 / 截止日可见总股本（拆股归一，不含期权）；稀疏覆盖期不出值"),
+  institutional("ownershipChgQoQ", "机构持股环比", "pct", "13F 机构合计持股相对上一报告期变化率（拆股归一）；需当期与上期均达全市场覆盖门槛"),
+  institutional("holderCount", "持仓机构家数", "number", "当期 13F 持有该股正股的机构总数（不含纯期权持仓）"),
+  institutional("hhi", "机构持仓集中度（HHI）", "multiple", "Σ(w_i²)，w_i 为单家机构占全部机构持股比例；越接近 1 越集中"),
+  institutional("totalValue", "机构合计持仓市值", "money", "当期 13F 机构持有正股报告市值之和（美元）"),
 ];
 
 const BY_ID = new Map(INDICATORS.map((d) => [d.id, d]));

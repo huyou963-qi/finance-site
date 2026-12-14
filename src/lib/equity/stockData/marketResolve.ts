@@ -19,9 +19,10 @@ import {
   type TechSeries,
 } from "@/lib/quant/factorCompute";
 import type { PitEquityRow } from "@/lib/quant/pitCrossSection";
+import { computeFundingFactors, type PeriodAgg } from "@/lib/quant/fundingFactors";
 import type { InsiderMonthAgg } from "@/lib/quant/insiderFactors";
 import { MIN_INSIDER_TRANSACTIONS, aggregateInsiderWindow } from "@/lib/quant/insiderFactors";
-import type { InsiderField, PriceField, TechnicalField, TrendFactorKey, ValuationField } from "./indicatorRegistry";
+import type { InsiderField, InstitutionalField, PriceField, TechnicalField, TrendFactorKey, ValuationField } from "./indicatorRegistry";
 import { TECHNICAL_LOOKBACK_DAYS, computeTechnicalPoint } from "./technicalResolve";
 import type { AsOfSpec, Cell, ColumnParams, RangeSpec } from "./types";
 
@@ -131,6 +132,8 @@ export type MarketInput = {
   isFund: boolean;
   /** 按 filedAt 归月的内部人聚合；无 DERA 数据时为空数组 */
   insiderMonths?: readonly InsiderMonthAgg[];
+  /** 13F 机构持仓按报告期聚合（升序）；无 13F 数据时为空数组 */
+  institutionalPeriods?: readonly PeriodAgg[];
 };
 
 export type MarketContext = {
@@ -138,6 +141,8 @@ export type MarketContext = {
   benchmark: Map<number, number> | null;
   /** 基准（SPY）库内最新交易日 YYYY-MM-DD，用于判断 asOf="latest" 时个股是否滞后 */
   benchmarkLatestDate?: string | null;
+  /** 全市场 13F filer 数达覆盖门槛的报告期集合（undefined 表示不做门槛过滤） */
+  adequate13fPeriods?: ReadonlySet<string>;
 };
 
 const ok = (v: number, p: string, d?: string): Cell => (Number.isFinite(v) ? { v, s: "ok", p, ...(d ? { d } : {}) } : { v: null, s: "noValue", p });
@@ -338,7 +343,47 @@ export function createMarketResolver(input: MarketInput, ctx: MarketContext) {
     return Number.isFinite(v) ? ok(v, asOf) : { v: null, s: "noValue", p: asOf };
   }
 
-  return { trend, priceCell, valuation, technical, insider };
+  function institutional(field: InstitutionalField, params: ColumnParams): Cell {
+    if (field === "ownershipPct" && input.isFund) return { v: null, s: "notApplicable" };
+    const asOf = resolveAsOfDate(params.asOf, ctx.today);
+    const periods = input.institutionalPeriods ?? [];
+    if (!periods.length) return { v: null, s: "uncovered", p: asOf };
+    // asOf="latest" 在申报季早期仅快轨几家入库时，回退到最新全市场覆盖充分的季度（不跨过中间断档）
+    let effectivePeriods = periods;
+    if (isLatestAsOf(params.asOf) && ctx.adequate13fPeriods) {
+      let end = periods.length;
+      while (
+        end > 0 &&
+        periods[end - 1]!.visibilityIso <= asOf &&
+        !ctx.adequate13fPeriods.has(periods[end - 1]!.periodEndIso)
+      ) {
+        end--;
+      }
+      effectivePeriods = periods.slice(0, end);
+    }
+    const visible = effectivePeriods.filter((p) => p.visibilityIso <= asOf);
+    if (!visible.length) return { v: null, s: "noValue", p: asOf };
+    const cur = visible[visible.length - 1]!;
+    if (ctx.adequate13fPeriods && !ctx.adequate13fPeriods.has(cur.periodEndIso)) {
+      return { v: null, s: "noValue", p: cur.periodEndIso };
+    }
+    const pit = isLatestAsOf(params.asOf)
+      ? input.pitByDate.get(LATEST_PIT_KEY)
+      : input.pitByDate.get(asOf);
+    const sharesOut = pit?.sharesCurrent ?? null;
+    const factors = computeFundingFactors([...effectivePeriods], asOf, sharesOut, ctx.adequate13fPeriods);
+    let v: number | undefined;
+    switch (field) {
+      case "ownershipPct": v = factors.instOwnershipPct; break;
+      case "ownershipChgQoQ": v = factors.instOwnershipChgQoQ; break;
+      case "holderCount": v = factors.instHolderCount; break;
+      case "hhi": v = factors.instConcentration; break;
+      case "totalValue": v = cur.totalValue > 0 ? cur.totalValue : undefined; break;
+    }
+    return v != null && Number.isFinite(v) ? ok(v, cur.periodEndIso) : { v: null, s: "noValue", p: cur.periodEndIso };
+  }
+
+  return { trend, priceCell, valuation, technical, insider, institutional };
 }
 
 export type MarketResolver = ReturnType<typeof createMarketResolver>;

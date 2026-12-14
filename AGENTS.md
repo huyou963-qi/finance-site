@@ -75,6 +75,7 @@ finance-site/
 2. 浏览器 → `/equity/sectors`；收益 `GET /api/equity/sector-returns`（Yahoo Finance Sector ETF，可选 Tiingo）
 3. 财报聚合 / 经营叙事见 [docs/US_EQUITY_SECTOR_ANALYSIS.md](./docs/US_EQUITY_SECTOR_ANALYSIS.md)
 4. 个股三张报表：143 个标准化科目（利润表 51、资产负债表 71、现金流量表 21）的并集模板，按披露自动判定银行/保险/券商/REIT/一般企业格式，`equity_fundamental_snapshot.lines` JSONB + 原 13 个独立列；规则见 [docs/STOCK_FINANCIAL_STATEMENTS.md](./docs/STOCK_FINANCIAL_STATEMENTS.md)
+5. 机构持仓（SEC Form 13F）：复用 `mds.institutional_holding`（增量 `put_call`）+ `institutional_manager`/`institutional_filing`/`sec_cusip_security`，快轨 `equity:sync-13f-featured` + 慢轨 `quant:sync-13f`，验收 `equity:verify-13f`；页面 `/equity/institutions`、`/equity/data` 5 项 `inst.*` 指标与 `13f:{cik}` 股票池、Research MCP 3 个只读工具均受 `equity-institutions`（默认 `IN_DEVELOPMENT`）门控，详见 [docs/US_EQUITY_13F_INSTITUTIONS.md](./docs/US_EQUITY_13F_INSTITUTIONS.md)
 
 ### 用户偏好
 

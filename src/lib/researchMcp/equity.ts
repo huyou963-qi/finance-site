@@ -26,6 +26,12 @@ import { runScreenerQuery } from "@/lib/quant/screenerData";
 import { validateScreenerConfig, type ScreenerConfig } from "@/lib/quant/screener";
 import { loadOwnershipMonitor } from "@/lib/equity/ownershipMonitor";
 import type { OwnershipCoverage } from "@/lib/equity/ownershipTypes";
+import {
+  getManagerPortfolio,
+  getStockInstitutionalHolders,
+  searchManagers,
+} from "@/lib/equity/institutional/query";
+import { normalizeCik } from "@/lib/quant/thirteenF";
 
 const symbolInput = z.string().trim().max(24).refine(value => normalizeUsTicker(value) !== null, "美股代码无效");
 export const stockEvidence = z.object({ symbol: symbolInput }).strict();
@@ -691,6 +697,192 @@ export function prepareScreener(input: ScreenStocksInput) {
         stats: data.stats,
         coverageNote: "使用该期站内因子截面。行业与子行业分类为当前 GICS 口径，结果会报告缺失因子造成的剔除。",
         websiteUrl: absoluteUrl("/quant/screener"),
+      };
+    },
+  };
+}
+
+// ---------- SEC Form 13F 机构持仓 ----------
+
+const managerTypeEnum = z.enum([
+  "passive", "active_long", "hedge_fund", "bank_wealth", "sovereign", "other",
+]);
+
+export const search13fManagersInput = z.object({
+  query: z.string().trim().min(1).max(100).optional()
+    .describe("机构中英文名、基金经理别名或 CIK，例如 巴菲特、段永平、Berkshire、0001067983。"),
+  managerType: managerTypeEnum.optional().describe("按机构类型筛选。"),
+  featuredOnly: z.boolean().default(false).describe("仅看精选/Top 100 机构。"),
+  curatedOnly: z.boolean().default(false).describe("仅看编辑精选明星机构。"),
+  sortBy: z.enum(["aum", "holdings", "filedAt", "featured"]).default("aum"),
+  offset: z.number().int().min(0).max(5000).default(0),
+  limit: z.number().int().min(1).max(25).default(15),
+}).strict();
+
+export function prepareSearch13fManagers(input: z.output<typeof search13fManagersInput>) {
+  return {
+    cost: 1,
+    run: async () => {
+      const data = await searchManagers({
+        q: input.query,
+        managerType: input.managerType,
+        featuredOnly: input.featuredOnly,
+        curatedOnly: input.curatedOnly,
+        sortBy: input.sortBy,
+        offset: input.offset,
+        limit: input.limit,
+      });
+      const nextOffset = input.offset + data.items.length < data.total
+        ? input.offset + data.items.length
+        : null;
+      return {
+        total: data.total,
+        offset: input.offset,
+        limit: input.limit,
+        nextOffset,
+        availablePeriods: data.availablePeriods.slice(0, 16),
+        managers: data.items.map((m) => ({
+          cik: m.cik,
+          canonicalName: m.canonicalName,
+          displayNameZh: m.displayNameZh,
+          displayNameEn: m.displayNameEn,
+          managerType: m.managerType,
+          isCurated: m.isCurated,
+          isFeatured: m.isFeatured,
+          leadManager: m.leadManager,
+          groupKey: m.groupKey,
+          relatedCiks: m.relatedCiks,
+          latestPeriodEnd: m.latestPeriodEnd,
+          latestFiledAt: m.latestFiledAt,
+          latestTotalValue: m.latestTotalValue,
+          latestHoldingsCount: m.latestHoldingsCount,
+          websiteUrl: absoluteUrl(`/equity/institutions/${m.cik}`),
+        })),
+        websiteUrl: absoluteUrl("/equity/institutions"),
+      };
+    },
+  };
+}
+
+export const get13fManagerPortfolioInput = z.object({
+  cik: z.string().trim().min(1).max(20)
+    .describe("SEC 10 位 CIK（可省略前导零），可先调用 search_13f_managers 获取。"),
+  periodEnd: day.optional().describe("报告期末（YYYY-MM-DD，如 2026-06-30）；默认该机构最新有效报告期。"),
+  asOf: day.optional().describe("严格 PIT 截止日（YYYY-MM-DD），仅纳入 filedAt <= asOf 的申报与修正。"),
+  action: z.enum(["all", "new", "add", "unchanged", "trim", "sold"]).default("all"),
+  assetKind: z.enum(["all", "stock", "option"]).default("all"),
+  query: z.string().trim().min(1).max(80).optional().describe("按代码、发行人名称或 CUSIP 筛选组合持仓。"),
+  offset: z.number().int().min(0).max(5000).default(0),
+  limit: z.number().int().min(1).max(50).default(25),
+}).strict();
+
+export function prepareGet13fManagerPortfolio(input: z.output<typeof get13fManagerPortfolioInput>) {
+  const cik = normalizeCik(input.cik);
+  if (!cik) throw new MarketError("INVALID_INPUT", "CIK 格式无效，应为纯数字（例如 0001067983）");
+  return {
+    cost: 2,
+    run: async () => {
+      const data = await getManagerPortfolio(cik, {
+        periodEnd: input.periodEnd,
+        asOf: input.asOf,
+        action: input.action,
+        assetKind: input.assetKind,
+        q: input.query,
+        offset: input.offset,
+        limit: input.limit,
+      });
+      if (!data) throw new MarketError("NOT_FOUND", "未找到该 CIK 的 13F 机构持仓记录，请先调用 search_13f_managers 确认");
+      const nextOffset = input.offset + data.holdings.length < data.totalFiltered
+        ? input.offset + data.holdings.length
+        : null;
+      return {
+        manager: {
+          cik: data.manager.cik,
+          canonicalName: data.manager.canonicalName,
+          displayNameZh: data.manager.displayNameZh,
+          displayNameEn: data.manager.displayNameEn,
+          managerType: data.manager.managerType,
+          isCurated: data.manager.isCurated,
+          isFeatured: data.manager.isFeatured,
+          leadManager: data.manager.leadManager,
+          groupKey: data.manager.groupKey,
+          relatedManagers: data.manager.relatedManagers.map((rm) => ({
+            ...rm,
+            websiteUrl: absoluteUrl(`/equity/institutions/${rm.cik}`),
+          })),
+        },
+        periodEnd: data.periodEnd,
+        prevPeriodEnd: data.prevPeriodEnd,
+        availablePeriods: data.availablePeriods.slice(0, 16),
+        filing: {
+          ...data.filing,
+          primaryDocUrl: safeFilingUrl(data.filing.primaryDocUrl) ?? data.filing.primaryDocUrl,
+        },
+        counts: data.counts,
+        sectorBreakdown: data.sectorBreakdown.slice(0, 12),
+        aumHistory: data.aumHistory.slice(-12),
+        totalFiltered: data.totalFiltered,
+        offset: input.offset,
+        limit: input.limit,
+        nextOffset,
+        holdings: data.holdings,
+        methodologyNote:
+          "SEC Form 13F 仅覆盖美国 13(f) 证券多头与挂牌期权，不含空头、现金、非美股普通股与保密申请豁免项；环比股数已做拆股对齐；postPeriodReturn 为季末收盘至最新收盘参考涨跌幅，并非机构真实持仓成本盈亏。",
+        websiteUrl: absoluteUrl(`/equity/institutions/${cik}`),
+      };
+    },
+  };
+}
+
+export const getStock13fHoldersInput = stockEvidence.extend({
+  periodEnd: day.optional().describe("报告期末（YYYY-MM-DD）；默认最新全市场覆盖充分的报告期。"),
+  asOf: day.optional().describe("严格 PIT 截止日（YYYY-MM-DD）。"),
+  view: z.enum(["top", "adds", "trims", "featured"]).default("top")
+    .describe("排序视图：top 重仓机构 / adds 增持最多 / trims 减持最多 / featured 精选明星机构。"),
+  activeOnly: z.boolean().default(false).describe("仅看主动管理机构（排除被动指数巨头）。"),
+  offset: z.number().int().min(0).max(5000).default(0),
+  limit: z.number().int().min(1).max(30).default(20),
+});
+
+export function prepareGetStock13fHolders(input: z.output<typeof getStock13fHoldersInput>) {
+  const symbol = normalizeUsTicker(input.symbol)!;
+  return {
+    cost: 2,
+    run: async () => {
+      const data = await getStockInstitutionalHolders(symbol, {
+        periodEnd: input.periodEnd,
+        asOf: input.asOf,
+        view: input.view,
+        activeOnly: input.activeOnly,
+        offset: input.offset,
+        limit: input.limit,
+      });
+      if (!data) throw new MarketError("NOT_FOUND", "未在站内找到该标的的 13F 机构持仓记录");
+      const nextOffset = input.offset + data.holders.length < data.totalFiltered
+        ? input.offset + data.holders.length
+        : null;
+      return {
+        symbol: data.symbol,
+        name: data.name,
+        periodEnd: data.periodEnd,
+        prevPeriodEnd: data.prevPeriodEnd,
+        availablePeriods: data.availablePeriods.slice(0, 16),
+        coverageAdequate: data.summary.coverageAdequate,
+        marketFilerCount: data.summary.marketFilerCount,
+        summary: data.summary,
+        history: data.history.slice(-12),
+        totalFiltered: data.totalFiltered,
+        offset: input.offset,
+        limit: input.limit,
+        nextOffset,
+        holders: data.holders.map((h) => ({
+          ...h,
+          primaryDocUrl: safeFilingUrl(h.primaryDocUrl) ?? h.primaryDocUrl,
+          managerUrl: absoluteUrl(`/equity/institutions/${h.filerCik}`),
+        })),
+        methodologyNote:
+          "个股 13F 统计仅计普通股正股（排除 Put/Call 期权）；当 coverageAdequate=false 时该报告期处于申报季早期，尚未覆盖全市场机构。",
+        websiteUrl: absoluteUrl(`/equity/stocks/${encodeURIComponent(data.symbol)}`),
       };
     },
   };

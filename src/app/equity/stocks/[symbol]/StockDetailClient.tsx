@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { SectorNavChart } from "@/components/equity/SectorCharts";
 import { StockEventsPanel } from "@/components/equity/StockEventsPanel";
 import type { StockEvent } from "@/lib/equity/stockEvents";
 import { StockFundamentalsPanel } from "@/components/equity/StockFundamentalsPanel";
 import { StockInsiderTransactionsPanel } from "@/components/equity/StockInsiderTransactionsPanel";
+import { StockInstitutionalHoldingsPanel } from "@/components/equity/StockInstitutionalHoldingsPanel";
 import { StockSymbolSwitcher } from "@/components/equity/StockSymbolSwitcher";
+import { useVisibleFeatures } from "@/hooks/useVisibleFeatures";
 import {
   StockPriceChart,
   type ChartEarningsMark,
@@ -39,6 +41,7 @@ const RESEARCH_TABS = [
   { id: "fundamentals", label: "财务基本面" },
   { id: "events", label: "事件与叙事" },
   { id: "insiders", label: "内部交易" },
+  { id: "institutions", label: "机构持仓", featureId: "equity-institutions" },
 ] as const;
 type ResearchTab = (typeof RESEARCH_TABS)[number]["id"];
 
@@ -87,12 +90,18 @@ export function StockDetailClient({
   marketCap: number | null;
 }) {
   const tr = useTr();
+  const features = useVisibleFeatures();
+  const canInstitutions = features.can("equity-institutions");
+  const visibleTabs = useMemo(
+    () => RESEARCH_TABS.filter((tab) => !("featureId" in tab) || canInstitutions),
+    [canInstitutions],
+  );
   const searchParams = useSearchParams();
   const requestedTab = searchParams.get("tab");
-  const [activeTab, setActiveTab] = useState<ResearchTab>(() => RESEARCH_TABS.find(tab => tab.id === requestedTab)?.id ?? "prices");
+  const [activeTab, setActiveTab] = useState<ResearchTab>(() => visibleTabs.find(tab => tab.id === requestedTab)?.id ?? "prices");
   useEffect(() => {
-    setActiveTab(RESEARCH_TABS.find(tab => tab.id === requestedTab)?.id ?? "prices");
-  }, [requestedTab]);
+    setActiveTab(visibleTabs.find(tab => tab.id === requestedTab)?.id ?? "prices");
+  }, [requestedTab, visibleTabs]);
   const [rangeId, setRangeId] = useState<RangeId>("1Y");
   const [windows, setWindows] = useState<WindowRow[]>([]);
   const [bars, setBars] = useState<StockPriceBar[]>([]);
@@ -210,7 +219,7 @@ export function StockDetailClient({
     <div className="flex w-full min-w-0 flex-1 items-stretch">
       {/* 电脑版：分页贴最左侧，整列高度，标签栏随滚动吸顶 */}
       <aside className="hidden w-36 shrink-0 border-r border-fs-border bg-fs-bg md:block">
-        <ResearchTabList activeTab={activeTab} onSelect={setActiveTab} variant="rail" />
+        <ResearchTabList tabs={visibleTabs} activeTab={activeTab} onSelect={setActiveTab} variant="rail" />
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col gap-4 px-3 py-3 pb-24 sm:px-4 md:pb-3">
@@ -391,6 +400,12 @@ export function StockDetailClient({
       {activeTab === "fundamentals" ? <StockFundamentalsPanel symbol={symbol} /> : null}
       {activeTab === "events" ? <StockEventsPanel symbol={symbol} /> : null}
       {activeTab === "insiders" ? <StockInsiderTransactionsPanel symbol={symbol} /> : null}
+      {activeTab === "institutions" && features.can("equity-institutions") ? (
+        <StockInstitutionalHoldingsPanel
+          symbol={symbol}
+          onSwitchToInsiders={() => setActiveTab("insiders")}
+        />
+      ) : null}
         </div>
       </div>
 
@@ -399,7 +414,7 @@ export function StockDetailClient({
         aria-label={tr("个股研究分页")}
         className="fixed inset-x-0 bottom-0 z-40 border-t border-fs-border bg-fs-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
       >
-        <ResearchTabList activeTab={activeTab} onSelect={setActiveTab} variant="bottom" />
+        <ResearchTabList tabs={visibleTabs} activeTab={activeTab} onSelect={setActiveTab} variant="bottom" />
       </nav>
     </div>
   );
@@ -410,10 +425,12 @@ export function StockDetailClient({
  * 两处同时在 DOM 里（CSS 切换显隐），按钮 id 只给 rail，供 tabpanel 的 aria-labelledby 引用。
  */
 function ResearchTabList({
+  tabs,
   activeTab,
   onSelect,
   variant,
 }: {
+  tabs: readonly (typeof RESEARCH_TABS)[number][];
   activeTab: ResearchTab;
   onSelect: (tab: ResearchTab) => void;
   variant: "rail" | "bottom";
@@ -426,9 +443,9 @@ function ResearchTabList({
       role="tablist"
       aria-label={tr("个股研究分页")}
       aria-orientation={rail ? "vertical" : "horizontal"}
-      className={rail ? "sticky top-0 flex flex-col gap-1 p-2" : "grid grid-cols-4"}
+      className={rail ? "sticky top-0 flex flex-col gap-1 p-2" : tabs.length === 5 ? "grid grid-cols-5" : "grid grid-cols-4"}
     >
-      {RESEARCH_TABS.map((tab, index) => {
+      {tabs.map((tab, index) => {
         const selected = activeTab === tab.id;
         return (
           <button
@@ -444,14 +461,14 @@ function ResearchTabList({
               const prevKey = rail ? "ArrowUp" : "ArrowLeft";
               const nextKey = rail ? "ArrowDown" : "ArrowRight";
               let next = index;
-              if (event.key === nextKey) next = (index + 1) % RESEARCH_TABS.length;
-              else if (event.key === prevKey) next = (index + RESEARCH_TABS.length - 1) % RESEARCH_TABS.length;
+              if (event.key === nextKey) next = (index + 1) % tabs.length;
+              else if (event.key === prevKey) next = (index + tabs.length - 1) % tabs.length;
               else if (event.key === "Home") next = 0;
-              else if (event.key === "End") next = RESEARCH_TABS.length - 1;
+              else if (event.key === "End") next = tabs.length - 1;
               else return;
               event.preventDefault();
-              onSelect(RESEARCH_TABS[next].id);
-              document.getElementById(`${idPrefix}-${RESEARCH_TABS[next].id}`)?.focus();
+              onSelect(tabs[next].id);
+              document.getElementById(`${idPrefix}-${tabs[next].id}`)?.focus();
             }}
             className={
               rail

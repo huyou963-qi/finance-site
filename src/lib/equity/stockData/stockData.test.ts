@@ -24,7 +24,7 @@ test("indicator ids are unique and cover every statement line", () => {
 
 test("indicator tree keeps registration order", () => {
   const tree = buildIndicatorTree(INDICATORS);
-  assert.deepEqual(tree.children.map((c) => c.label), ["证券信息", "财务报表", "财务指标", "估值指标", "行情指标", "趋势与风险", "技术指标", "内部人"]);
+  assert.deepEqual(tree.children.map((c) => c.label), ["证券信息", "财务报表", "财务指标", "估值指标", "行情指标", "趋势与风险", "技术指标", "内部人", "机构持仓"]);
   assert.deepEqual(tree.children[1]!.children.map((c) => c.label), ["利润表", "资产负债表", "现金流量表"]);
   assert.ok(getIndicator("ratio.ocfToNetIncome"));
   assert.ok(getIndicator("ratio.accrualsToAssets"));
@@ -32,6 +32,11 @@ test("indicator tree keeps registration order", () => {
   assert.ok(getIndicator("tech.rsi14"));
   assert.equal(getIndicator("tech.rsi14")!.unit, "number");
   assert.ok(getIndicator("insider.netBuyRatio"));
+  assert.ok(getIndicator("inst.ownershipPct"));
+  assert.ok(getIndicator("inst.ownershipChgQoQ"));
+  assert.ok(getIndicator("inst.holderCount"));
+  assert.ok(getIndicator("inst.hhi"));
+  assert.ok(getIndicator("inst.totalValue"));
   assert.ok(getIndicator("ratio.currentRatio"));
   assert.ok(getIndicator("ratio.interestCoverage"));
   assert.ok(getIndicator("fs.grossMargin"));
@@ -70,6 +75,8 @@ test("indicator search matches Chinese, English, aliases and pinyin", async () =
   assert.equal(matchesIndicatorQuery(getIndicator("val.pe")!, "price"), false);
   assert.equal(matchesIndicatorQuery(getIndicator("val.ps")!, "eps"), false);
   assert.ok(matchesIndicatorQuery(getIndicator("fs.eps")!, "eps"));
+  assert.ok(filterIndicators(INDICATORS, "13f").some((d) => d.id === "inst.ownershipPct"));
+  assert.ok(filterIndicators(INDICATORS, "hhi").some((d) => d.id === "inst.hhi"));
 });
 
 test("normalizeParams adds defaults and drops params an indicator does not take", () => {

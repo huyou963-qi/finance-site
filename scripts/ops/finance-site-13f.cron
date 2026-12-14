@@ -1,0 +1,12 @@
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+CRON_TZ=Asia/Hong_Kong
+FINANCE_SITE_PATH=/opt/finance-site
+
+# 13F 重点机构快轨：每日北京时间 08:30 轻巡检 EDGAR submissions（披露期当天直出新报），
+# 仅拉取尚无明细的新 13F-HR / 13F-HR/A XML，幂等跳过已入库申报。
+30 8 * * * root cd "$FINANCE_SITE_PATH" && mkdir -p logs .data/13f && flock -n /tmp/finance-13f-featured.lock nice -n 10 timeout --signal=TERM --kill-after=30s 1h env NODE_OPTIONS=--max-old-space-size=512 npm run equity:sync-13f-featured -- --latest >> logs/13f-featured-sync.log 2>&1
+
+# 13F 全市场慢轨校准：每周日 11:20 检查最近 2 个 SEC Form 13F Data Set 季度 zip，
+# 同步更新 CUSIP 主字典 + 全市场申报头 + 分层持仓 + AUM Top 100 标星，最后跑质量验收。
+20 11 * * 0 root cd "$FINANCE_SITE_PATH" && mkdir -p logs .data/13f && flock -n /tmp/finance-13f-batch.lock nice -n 10 timeout --signal=TERM --kill-after=30s 4h env FUNDING_CACHE_DIR="$FINANCE_SITE_PATH/.data/13f" NODE_OPTIONS=--max-old-space-size=768 bash -c 'npm run quant:build-cusip-bridge -- --datasets=2 && npm run quant:sync-13f -- --datasets=2 --scope=tiered && npm run equity:verify-13f' >> logs/13f-batch-sync.log 2>&1

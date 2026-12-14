@@ -1867,16 +1867,18 @@ model SecFiling {
   @@schema("mds")
 }
 
-/// 机构持仓（Phase 5 WS2，SEC Form 13F 结构化数据集 INFOTABLE）。
-/// 逐 filer × 逐持仓证券 × 逐报告期一行（已在摄入端按 accession+cusip 聚合掉同一 filing 内
-/// 多披露口径分行、并过滤 PUTCALL 期权行 + 仅取 SSHPRNAMTTYPE=SH 的股数行）。
+/// 机构持仓（Phase 5 WS2 演进，SEC Form 13F 结构化数据集 INFOTABLE + EDGAR XML 快轨）。
+/// 逐 filer × 逐持仓证券 × 逐持仓类型（""=正股 / CALL / PUT）× 逐报告期一行（已在摄入端按
+/// accession+cusip+putCall 聚合掉同一 filing 内多披露口径分行，仅取 SSHPRNAMTTYPE=SH 权益/期权行）。
 /// value 一律折算为「美元」：filedAt < 2023-01-03 的 13F 原报为「千美元」已 ×1000 归一
 /// （SEC 2023-01-03 起改报到元，见 FORM13F readme）。
-/// symbol 由 CUSIP↔symbol 桥（WS1）回填，未命中宇宙的 CUSIP 保持 null。
-/// PIT：可见日 = filedAt（季末后 45 天内披露）；因子装配只取 filedAt≤T 的行。
+/// symbol 由 CUSIP↔symbol 桥（mds.sec_cusip_security / mds.equity_security.cusip）回填，未命中保持 null。
+/// PIT：可见日 = filedAt（季末后 45 天内披露）；因子装配只取 putCall="" 且 filedAt≤T 的行。
 model InstitutionalHolding {
   id             String   @id @default(uuid()) @db.Uuid
   cusip          String   @db.VarChar(16)
+  /// 持仓类型："" = 正股/ETF 普通股（SH），"CALL" = 看涨期权，"PUT" = 看跌期权
+  putCall        String   @default("") @map("put_call") @db.VarChar(8)
   /// 桥接命中的宇宙 symbol（未命中为 null）
   symbol         String?  @db.VarChar(16)
   filerCik       String   @map("filer_cik") @db.VarChar(16)
@@ -1889,7 +1891,7 @@ model InstitutionalHolding {
   submissionType String   @map("submission_type") @db.VarChar(16)
   /// 是否修正报（ISAMENDMENT=Y）
   isAmendment    Boolean  @default(false) @map("is_amendment")
-  /// 持股数（SSHPRNAMT，SH 口径）
+  /// 持股数（SSHPRNAMT，SH 口径，as-reported）
   shares         Float
   /// 持仓市值（美元，已按期归一）
   value          Float
@@ -1897,12 +1899,110 @@ model InstitutionalHolding {
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 
-  @@unique([accession, cusip])
+  @@unique([accession, cusip, putCall])
   @@index([symbol, periodEnd])
   @@index([cusip, periodEnd])
   @@index([periodEnd, filedAt])
   @@index([filerCik, periodEnd])
   @@map("institutional_holding")
+  @@schema("mds")
+}
+
+/// 13F 买方机构主档（严格按 SEC 10 位补零 filer_cik 一一对应，不跨实体人工合并）。
+/// 支撑机构中英文/别名搜索、分类筛选（主动/被动/对冲/明星）、快轨名单与最新报告期榜单缓存。
+model InstitutionalManager {
+  /// 10 位补零 SEC CIK
+  cik                 String    @id @db.VarChar(16)
+  canonicalName       String    @map("canonical_name") @db.VarChar(256)
+  displayNameZh       String?   @map("display_name_zh") @db.VarChar(128)
+  displayNameEn       String?   @map("display_name_en") @db.VarChar(128)
+  aliases             String[]  @default([])
+  /// passive | active_long | hedge_fund | bank_wealth | sovereign | other
+  managerType         String?   @map("manager_type") @db.VarChar(32)
+  /// 代码精选明星机构（自动刷新 Top 100 AUM 时绝不清除此标记）
+  isCurated           Boolean   @default(false) @map("is_curated")
+  /// 重点关注池（isCurated 或近期 AUM Top 100）：享有 EDGAR XML 快轨直抓与 100% 持仓保留
+  isFeatured          Boolean   @default(false) @map("is_featured")
+  featuredRank        Int?      @map("featured_rank")
+  city                String?   @db.VarChar(128)
+  stateOrCountry      String?   @map("state_or_country") @db.VarChar(64)
+  latestPeriodEnd     DateTime? @map("latest_period_end") @db.Date
+  latestFiledAt       DateTime? @map("latest_filed_at") @db.Date
+  /// 最新生效申报的官方总市值（美元）
+  latestTotalValue    Float?    @map("latest_total_value")
+  /// 最新生效申报的持仓标的数量
+  latestHoldingsCount Int?      @map("latest_holdings_count")
+  /// 关联集团标签（groupKey/groupLabelZh/relatedCiks）及代表人物等可扩展信息
+  metadata            Json?
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  @@index([isFeatured, latestTotalValue(sort: Desc)])
+  @@index([latestTotalValue(sort: Desc)])
+  @@index([managerType])
+  @@index([canonicalName])
+  @@map("institutional_manager")
+  @@schema("mds")
+}
+
+/// SEC Form 13F 申报头（对应 SUBMISSION + COVERPAGE + SUMMARYPAGE，或 EDGAR primary_doc.xml）。
+/// 独立于 mds.sec_filing（发行人公告表），承接修正报语义（RESTATEMENT vs NEW HOLDINGS）、
+/// 保密持仓标记与官方总市值分母（tableValueTotal），确保组合权重与修正归并 100% 准确。
+model InstitutionalFiling {
+  accession             String   @id @db.VarChar(32)
+  filerCik              String   @map("filer_cik") @db.VarChar(16)
+  filerName             String   @map("filer_name") @db.VarChar(256)
+  periodEnd             DateTime @map("period_end") @db.Date
+  filedAt               DateTime @map("filed_at") @db.Date
+  /// 13F-HR / 13F-HR/A / 13F-NT / 13F-NT/A
+  submissionType        String   @map("submission_type") @db.VarChar(16)
+  isAmendment           Boolean  @default(false) @map("is_amendment")
+  /// RESTATEMENT（整份重述替换原报）| NEW HOLDINGS（增补持仓如保密解禁，追加合并）| null
+  amendmentType         String?  @map("amendment_type") @db.VarChar(24)
+  amendmentNo           Int?     @map("amendment_no")
+  /// COVERPAGE.ISCONFIDENTIALOMITTED：是否声明本期存在 SEC 获批保密持仓
+  isConfidentialOmitted Boolean  @default(false) @map("is_confidential_omitted")
+  /// SUMMARYPAGE.TABLEENTRYTOTAL
+  tableEntryTotal       Int?     @map("table_entry_total")
+  /// SUMMARYPAGE.TABLEVALUETOTAL（已按 filedAt 归一到美元，组合真实权重权威分母）
+  tableValueTotal       Float?   @map("table_value_total")
+  /// 明细是否已落入 mds.institutional_holding
+  holdingsLoaded        Boolean  @default(false) @map("holdings_loaded")
+  /// sec-13f-dataset | sec-edgar-xml
+  source                String   @default("sec-13f-dataset") @db.VarChar(32)
+  /// SEC 官方申报目录/原文链接，供前端与 AI 溯源核验
+  primaryDocUrl         String?  @map("primary_doc_url") @db.VarChar(512)
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  @@index([filerCik, periodEnd(sort: Desc), filedAt(sort: Desc)])
+  @@index([periodEnd, filedAt])
+  @@index([filedAt(sort: Desc)])
+  @@map("institutional_filing")
+  @@schema("mds")
+}
+
+/// 13F CUSIP 证券主字典（多 CUSIP → 当前 symbol 映射 + 未入库/已退市证券原名保存）。
+/// 避免在千万行 mds.institutional_holding 中冗余存 nameOfIssuer/titleOfClass，
+/// 同时兼容公司改名/迁址造成的历史多 CUSIP 映射与 ETF 解析。
+model SecCusipSecurity {
+  cusip          String    @id @db.VarChar(16)
+  symbol         String?   @db.VarChar(16)
+  nameOfIssuer   String    @map("name_of_issuer") @db.VarChar(256)
+  titleOfClass   String?   @map("title_of_class") @db.VarChar(128)
+  /// common | etf | adr | preferred | warrant | debt | other
+  securityType   String?   @map("security_type") @db.VarChar(24)
+  /// override | exact | class-hint | fuzzy | manual | unmatched
+  matchMethod    String?   @map("match_method") @db.VarChar(24)
+  matchScore     Float?    @map("match_score")
+  filerCount     Int       @default(0) @map("filer_count")
+  lastSeenPeriod DateTime? @map("last_seen_period") @db.Date
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@index([symbol])
+  @@index([filerCount(sort: Desc)])
+  @@map("sec_cusip_security")
   @@schema("mds")
 }
 

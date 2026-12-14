@@ -50,6 +50,58 @@ export function headerIndex(headerLine: string): Map<string, number> {
   return m;
 }
 
+export type PutCall = "" | "CALL" | "PUT";
+export type AmendmentType = "RESTATEMENT" | "NEW HOLDINGS";
+export type SecurityType = "common" | "etf" | "adr" | "preferred" | "warrant" | "debt" | "other";
+
+/** SEC CIK 统一归一为 10 位前导零字符串（无法提取数字时返回空串） */
+export function normalizeCik(raw: string | number | null | undefined): string {
+  const digits = String(raw ?? "").replace(/\D/g, "");
+  if (!digits) return "";
+  return digits.padStart(10, "0");
+}
+
+/** 归一 PUTCALL 字段："" | "CALL" | "PUT" */
+export function normalizePutCall(raw: string | null | undefined): PutCall {
+  const v = String(raw ?? "").trim().toUpperCase();
+  if (v === "CALL" || v === "C") return "CALL";
+  if (v === "PUT" || v === "P") return "PUT";
+  return "";
+}
+
+/** 归一 COVERPAGE.AMENDMENTTYPE："RESTATEMENT" | "NEW HOLDINGS" | null */
+export function normalizeAmendmentType(raw: string | null | undefined): AmendmentType | null {
+  const v = String(raw ?? "").trim().toUpperCase();
+  if (!v) return null;
+  if (v.includes("NEW") && v.includes("HOLDING")) return "NEW HOLDINGS";
+  if (v.includes("RESTATEMENT") || v.includes("RESTATE")) return "RESTATEMENT";
+  return null;
+}
+
+/** 构造 SEC EDGAR 13F 申报索引原文链接，供前端与 AI 溯源核验 */
+export function sec13fFilingIndexUrl(cik: string, accession: string): string {
+  const numCik = Number(normalizeCik(cik));
+  const cleanAcc = accession.trim();
+  const noDash = cleanAcc.replace(/-/g, "");
+  return `https://www.sec.gov/Archives/edgar/data/${numCik}/${noDash}/${cleanAcc}-index.htm`;
+}
+
+/** 按 TITLEOFCLASS 与精选 ETF 标记判定证券大类 */
+export function classifySecurityType(titleOfClass: string, isCuratedEtf = false): SecurityType {
+  if (isCuratedEtf) return "etf";
+  const t = titleOfClass.trim().toUpperCase();
+  if (!t) return "other";
+  if (isDebtLikeClass(t)) return "debt";
+  if (/\b(ETF|EXCHANGE TRADED|INDEX FD|SPDR|ISHARES|TRUST UNIT|TR UNIT)\b/.test(t)) return "etf";
+  if (/\b(ADR|ADS|SPONSORED ADR|SPONSORED ADS|AMERICAN DEP|DEPOSITARY)\b/.test(t)) return "adr";
+  if (/\b(WT|WTS|WARRANT|WARRANTS|RIGHT|RIGHTS|UNIT|UNITS)\b/.test(t)) return "warrant";
+  if (/\b(PFD|PREF|PREFERRED)\b/.test(t)) return "preferred";
+  if (/\b(COM|COMMON|CL A|CL B|CL C|CLASS A|CLASS B|CLASS C|SHS|ORD|ORDINARY|CAP STK|STK)\b/.test(t)) {
+    return "common";
+  }
+  return "other";
+}
+
 export type InfoTableRow = {
   accession: string;
   cusip: string;
@@ -58,16 +110,18 @@ export type InfoTableRow = {
   value: number;
   shares: number;
   sshType: string;
-  putCall: string;
+  putCall: PutCall;
 };
 
 /**
  * 解析 INFOTABLE 一行为结构（列序由 header 决定，抗列顺序变化）。
- * 返回 null：非股数行（SSHPRNAMTTYPE≠SH）、期权行（PUTCALL 非空）、数值缺失、CUSIP 缺失。
+ * 默认 includeOptions=false（兼容既有调用）：剔除期权行与非 SH 行；
+ * includeOptions=true 时保留 CALL/PUT 期权行（仍剔除 PRN 债券本金行）。
  */
 export function parseInfoTableRow(
   cols: string[],
   idx: Map<string, number>,
+  opts?: { includeOptions?: boolean },
 ): InfoTableRow | null {
   const get = (name: string): string => {
     const i = idx.get(name);
@@ -75,8 +129,10 @@ export function parseInfoTableRow(
   };
   const sshType = get("SSHPRNAMTTYPE").toUpperCase();
   if (sshType && sshType !== "SH") return null;
-  const putCall = get("PUTCALL").toUpperCase();
-  if (putCall) return null; // 剔除 Put/Call 期权头寸
+  const rawPutCall = get("PUTCALL").trim();
+  const putCall = normalizePutCall(rawPutCall);
+  if (rawPutCall && !putCall) return null; // 无法识别的异常衍生品标记直接跳过
+  if (!opts?.includeOptions && putCall) return null; // 默认剔除 Put/Call 期权头寸
   const cusip = get("CUSIP").toUpperCase();
   if (!cusip) return null;
   const shares = Number(get("SSHPRNAMT"));
@@ -95,14 +151,19 @@ export function parseInfoTableRow(
 }
 
 /**
- * titleOfClass 是否像债券/票据/优先股等非普通股（供桥接剔除误入候选）。
- * 13F 应只报 13(f) 证券（多为普通股/ETF/期权），但部分 filer 会把公司债按 SH 误报，
- * 其 CUSIP 与普通股不同，若混入候选会把 ticker 误配到债券 CUSIP。
+ * titleOfClass / nameOfIssuer 是否像债券/票据/固息证券等非普通股（供桥接剔除误入候选）。
+ * 13F 应只报 13(f) 证券（多为普通股/ETF/期权），但部分 filer 会把公司债按 SH 误报
+ * （如 TITLEOFCLASS="FIX" 或 NAMEOFISSUER="META PLATFORMS, 4.875 35 DUE 11/15/35"），
+ * 若混入候选会把 ticker 误配到债券 CUSIP。
  */
-export function isDebtLikeClass(titleOfClass: string): boolean {
-  return /\b(BOND|NOTE|NOTES|DEBENTURE|DEB|SR NT|MTN|CONV)\b|CORPORATE BOND/i.test(
-    titleOfClass,
-  );
+export function isDebtLikeClass(titleOfClass: string, nameOfIssuer = ""): boolean {
+  if (/\b(BOND|BONDS|NOTE|NOTES|DEBENTURE|DEB|SR NT|MTN|CONV|FIX|FIXED|FLT|FRN|CALLABLE)\b|CORPORATE BOND/i.test(titleOfClass)) {
+    return true;
+  }
+  if (nameOfIssuer && (/\bDUE\s+\d{1,2}\/\d{1,2}\/\d{2,4}\b/i.test(nameOfIssuer) || /\b\d+\.\d{2,3}\s*%/i.test(nameOfIssuer))) {
+    return true;
+  }
+  return false;
 }
 
 /** 9 位 CUSIP 校验位（mod-10，字母 A=10…Z=35）。用于清洗桥接候选。 */

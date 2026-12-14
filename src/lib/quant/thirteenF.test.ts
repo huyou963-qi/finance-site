@@ -7,6 +7,12 @@ import {
   headerIndex,
   parseInfoTableRow,
   isValidCusip,
+  isDebtLikeClass,
+  normalizeCik,
+  normalizePutCall,
+  normalizeAmendmentType,
+  classifySecurityType,
+  sec13fFilingIndexUrl,
 } from "./thirteenF";
 import {
   normalizeIssuerName,
@@ -54,19 +60,52 @@ describe("parseInfoTableRow", () => {
     assert.equal(row!.shares, 4073);
     assert.equal(row!.value, 613102);
   });
-  it("期权行（PUTCALL 非空）→ null", () => {
-    const row = parseInfoTableRow(
-      splitTsv("acc1\t2\tAPPLE INC\tCOM\t037833100\t\t1000\t10\tSH\tPut\tSOLE\t0\t0\t0\t10"),
-      idx,
-    );
-    assert.equal(row, null);
+  it("期权行（PUTCALL 非空）：默认 null，includeOptions=true 保留规范 CALL/PUT", () => {
+    const putCols = splitTsv("acc1\t2\tAPPLE INC\tCOM\t037833100\t\t1000\t10\tSH\tPut\tSOLE\t0\t0\t0\t10");
+    assert.equal(parseInfoTableRow(putCols, idx), null);
+    const putRow = parseInfoTableRow(putCols, idx, { includeOptions: true });
+    assert.ok(putRow);
+    assert.equal(putRow!.putCall, "PUT");
+    assert.equal(putRow!.shares, 10);
+
+    const callCols = splitTsv("acc1\t2\tAPPLE INC\tCOM\t037833100\t\t2000\t20\tSH\tCall\tSOLE\t0\t0\t0\t20");
+    const callRow = parseInfoTableRow(callCols, idx, { includeOptions: true });
+    assert.ok(callRow);
+    assert.equal(callRow!.putCall, "CALL");
   });
-  it("PRN（债券本金）行 → null", () => {
-    const row = parseInfoTableRow(
-      splitTsv("acc1\t3\tSOME BOND\tNOTE\t123456789\t\t1000\t1000\tPRN\t\tSOLE\t0\t0\t0\t0"),
-      idx,
+  it("PRN（债券本金）行 → null（即使 includeOptions=true 仍排除）", () => {
+    const cols = splitTsv("acc1\t3\tSOME BOND\tNOTE\t123456789\t\t1000\t1000\tPRN\t\tSOLE\t0\t0\t0\t0");
+    assert.equal(parseInfoTableRow(cols, idx), null);
+    assert.equal(parseInfoTableRow(cols, idx, { includeOptions: true }), null);
+  });
+});
+
+describe("13F 规范化工具（CIK/修正类型/证券大类/原文链接）", () => {
+  it("normalizeCik 补齐 10 位", () => {
+    assert.equal(normalizeCik("1067983"), "0001067983");
+    assert.equal(normalizeCik("0001067983"), "0001067983");
+    assert.equal(normalizeCik(""), "");
+  });
+  it("normalizePutCall 与 normalizeAmendmentType", () => {
+    assert.equal(normalizePutCall("Put"), "PUT");
+    assert.equal(normalizePutCall("call"), "CALL");
+    assert.equal(normalizePutCall(""), "");
+    assert.equal(normalizeAmendmentType("RESTATEMENT"), "RESTATEMENT");
+    assert.equal(normalizeAmendmentType("NEW HOLDINGS"), "NEW HOLDINGS");
+    assert.equal(normalizeAmendmentType(""), null);
+  });
+  it("classifySecurityType、isDebtLikeClass 与 sec13fFilingIndexUrl", () => {
+    assert.equal(classifySecurityType("COM", true), "etf");
+    assert.equal(classifySecurityType("SPONSORED ADS"), "adr");
+    assert.equal(classifySecurityType("COM CL A"), "common");
+    assert.equal(classifySecurityType("SR NT 2028"), "debt");
+    assert.equal(isDebtLikeClass("FIX", "META PLATFORMS, 4.875 35 DUE 11/15/35"), true);
+    assert.equal(isDebtLikeClass("COM", "META PLATFORMS, 4.875% DUE 11/15/35"), true);
+    assert.equal(isDebtLikeClass("COM", "META PLATFORMS INC"), false);
+    assert.equal(
+      sec13fFilingIndexUrl("0001067983", "0000950123-25-001234"),
+      "https://www.sec.gov/Archives/edgar/data/1067983/000095012325001234/0000950123-25-001234-index.htm",
     );
-    assert.equal(row, null);
   });
 });
 

@@ -1120,3 +1120,40 @@ test("save_my_macro_template requires personal write scope, validates inputs, an
     "mds:fhfa_nmdb_us_effective_mortgage_rate_upb",
   ]);
 });
+
+test("13F institutional tools are feature-gated by equity-institutions, read-only, and validate inputs", async () => {
+  const [{ researchScope }] = await modules;
+  const without13f = (await send("tools/list", undefined, paid)).result.tools.map((t: { name: string }) => t.name);
+  assert.equal(without13f.includes("search_13f_managers"), false);
+  assert.equal(without13f.includes("get_13f_manager_portfolio"), false);
+  assert.equal(without13f.includes("get_stock_13f_holders"), false);
+
+  const with13fUser: ResearchPrincipal = { ...paid, enabledFeatures: ["equity-institutions"] };
+  const tools13f = (await send("tools/list", undefined, with13fUser)).result.tools;
+  assert.deepEqual(tools13f.map((t: { name: string }) => t.name), [
+    "get_usage",
+    "search_13f_managers",
+    "get_13f_manager_portfolio",
+    "get_stock_13f_holders",
+  ]);
+  for (const name of ["search_13f_managers", "get_13f_manager_portfolio", "get_stock_13f_holders"]) {
+    const t = tools13f.find((tool: { name: string }) => tool.name === name);
+    assert.ok(t);
+    assert.equal(t.annotations.readOnlyHint, true);
+    assert.deepEqual(t.securitySchemes, [{ type: "oauth2", scopes: [researchScope] }]);
+  }
+
+  const badCik = await send("tools/call", {
+    name: "get_13f_manager_portfolio",
+    arguments: { cik: "not-a-cik" },
+  }, with13fUser);
+  assert.equal(badCik.result.isError, true);
+  assert.equal(badCik.result.structuredContent.error.code, "INVALID_INPUT");
+
+  const badTicker = await send("tools/call", {
+    name: "get_stock_13f_holders",
+    arguments: { symbol: "600519.SH" },
+  }, with13fUser);
+  assert.equal(badTicker.result.isError, true);
+  assert.match(badTicker.result.content[0].text, /美股代码无效/);
+});

@@ -127,10 +127,34 @@ export function nameMatchScore(a: string, b: string): number {
 export const CUSIP_OVERRIDES: Record<string, string> = {
   GOOGL: "02079K305", GOOG: "02079K107",
   "BRK.B": "084670702", "BRK-B": "084670702", BRKB: "084670702",
+  "BRK.A": "084670108", "BRK-A": "084670108",
   XOM: "30231G102",
   // 缩写名/库内名不含全称，无法模糊命中
   IBM: "459200101", // INTERNATIONAL BUSINESS MACHS（库内名仅 "IBM"）
   HON: "438516106", // HONEYWELL INTL（库内名 "Honeywell Technologies" 词不符）
+  // 核心宽基/板块/主题 ETF（Select Sector SPDR 同属 "SELECT SECTOR SPDR TR"，必须按 CUSIP 精确区分）
+  SPY: "78462F103",
+  QQQ: "46090E103",
+  IWM: "464287655",
+  DIA: "78467X109",
+  VTI: "922908769",
+  TLT: "464287432",
+  GLD: "78463V107",
+  SLV: "46428Q109",
+  XLK: "81369Y803",
+  XLF: "81369Y605",
+  XLE: "81369Y506",
+  XLV: "81369Y209",
+  XLI: "81369Y704",
+  XLY: "81369Y407",
+  XLP: "81369Y308",
+  XLU: "81369Y886",
+  XLB: "81369Y100",
+  XLRE: "81369Y860",
+  XLC: "81369Y852",
+  SOXX: "464287523",
+  SMH: "92189F676",
+  KWEB: "500767306",
 };
 
 /** 13F 侧一个候选证券（distinct CUSIP） */

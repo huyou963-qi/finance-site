@@ -124,7 +124,7 @@ export function registerResearchClient(payload: unknown) {
 
 type User = NonNullable<Awaited<ReturnType<typeof getUserAccessRecord>>>;
 const researchFeatures = [
-  "macro", "equity-stock-data", STOCK_DATA_CHARTS_FEATURE_ID, "markets", "equity-ownership", "equity-industries",
+  "macro", "equity-stock-data", STOCK_DATA_CHARTS_FEATURE_ID, "markets", "equity-ownership", "equity-institutions", "equity-industries",
   "articles", "weekly", "events", "quant-screener", "forecast-us-cpi", "forecast-us-nfp", "forecast-us-gdp",
   "quant-regime", "quant-backtest", "quant-factor-research", "quant-robustness",
 ] as const;

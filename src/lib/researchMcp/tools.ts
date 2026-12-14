@@ -47,10 +47,12 @@ import {
   stockChartInput, stockEventPackChartInput, stockEventReturnsInput, stockPeersInput,
 } from "./stockMarket";
 import {
-  getStockDisclosures, getStockGuidance, getStockInsiderFilings, industryComparison, industryComparisonAdmin,
-  disclosureArchiveInput, getStockDisclosureArchive, insiderFilingInput, listScreenerFactors, prepareCompareIndustries,
-  prepareQuarterlyFinancials, ownershipMonitorInput, prepareOwnershipMonitor, prepareScreener, prepareSearchSecurities,
-  quarterlyFinancialsInput, screenStocks, screenStocksAdmin, searchSecuritiesAdminInput, searchSecuritiesInput, stockEvidence,
+  get13fManagerPortfolioInput, getStock13fHoldersInput, getStockDisclosures, getStockGuidance, getStockInsiderFilings,
+  industryComparison, industryComparisonAdmin, disclosureArchiveInput, getStockDisclosureArchive, insiderFilingInput,
+  listScreenerFactors, prepareCompareIndustries, prepareGet13fManagerPortfolio, prepareGetStock13fHolders,
+  prepareQuarterlyFinancials, ownershipMonitorInput, prepareOwnershipMonitor, prepareScreener, prepareSearch13fManagers,
+  prepareSearchSecurities, quarterlyFinancialsInput, screenStocks, screenStocksAdmin, search13fManagersInput,
+  searchSecuritiesAdminInput, searchSecuritiesInput, stockEvidence,
 } from "./equity";
 import { contentFeatures, getResearchContent, releasePackagesForMacroKey, searchResearchContent, type ResearchContent } from "./content";
 import { forecastFeatures, getForecastSummary } from "./forecasts";
@@ -190,7 +192,7 @@ function prepareStockQuery(input: z.infer<typeof stockQuery>) {
   const today = new Date().toISOString().slice(0, 10);
   const plan = planMarketData(columns, today);
   const days = plan?.windows.reduce((total, w) => total + Math.max(1, (Date.parse(w.to) - Date.parse(w.from)) / 86_400_000 + 1), 0) ?? 0;
-  const dates = (plan?.pitDates.length ?? 0) + (plan?.insiderDates.length ?? 0);
+  const dates = (plan?.pitDates.length ?? 0) + (plan?.insiderDates.length ?? 0) + (plan?.institutionalDates.length ?? 0);
   if (days > 4000 || dates > 4) throw new MarketError("RANGE_TOO_LARGE", "请缩短行情查询区间或减少不同的截止日");
   const cost = 1 + Math.ceil(symbols.length * (columns.length + days / 90 + dates * 4) / 10);
   return { symbols, columns, cost };
@@ -501,6 +503,12 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
     ({ symbol, limit }) => ({ cost: 2, run: () => getStockInsiderFilings(symbol, limit) }));
   register("get_stock_ownership_monitor", "读取美股已核实的内部人买卖、90 日净卖出统计和 Form 4 结构化覆盖。先读 resultSummary 区分覆盖缺口与空结果；section=plans 可分页读取已核实的 10b5-1 计划。", ownershipMonitorInput, "equity-ownership",
     prepareOwnershipMonitor);
+  register("search_13f_managers", "按机构中英文名、基金经理别名（如 巴菲特、段永平、高瓴、Berkshire）或 CIK 搜索 SEC Form 13F 申报机构，返回 CIK、最新报告期、持仓总市值和站内链接。", search13fManagersInput, "equity-institutions",
+    prepareSearch13fManagers);
+  register("get_13f_manager_portfolio", "按 SEC 10 位 CIK 读取某机构指定季度（或严格 PIT asOf）的 13F 完整有效持仓组合、环比增减仓（拆股对齐）、行业分布、历史 AUM 及 SEC 原文链接。支持按动作、正股/期权和关键词筛选分页。", get13fManagerPortfolioInput, "equity-institutions",
+    prepareGet13fManagerPortfolio);
+  register("get_stock_13f_holders", "查询一只美股在指定季度（或严格 PIT asOf）的 SEC Form 13F 机构股东汇总、历史趋势及重仓/增持/减持/精选机构明细（仅计正股）。支持 activeOnly 排除被动指数巨头。", getStock13fHoldersInput, "equity-institutions",
+    prepareGetStock13fHolders);
 
   register("compare_industries", "比较美股板块 ETF 或自定义同业篮子（传入 symbols 或 baskets，如 [\"DHI\",\"LEN\",\"PHM\",\"NVR\",\"TOL\"]）的聚合财务：输出营收增速、毛利率中位数、净利率、经营现金流、自由现金流与总净债务。",
     isAdminPrincipal ? industryComparisonAdmin : industryComparison, "equity-industries",

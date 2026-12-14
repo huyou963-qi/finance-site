@@ -11,6 +11,8 @@ import { ensureDailyBars, getLatestRawDailyBarsDbOnly, getRawDailyBarWindowsDbOn
 import { loadNasdaqSymbolDirectory } from "@/lib/equity/nasdaqSymbolDirectory";
 import { createBoundedCache, estimateJsonBytes } from "@/lib/observability/boundedCache";
 import type { RawDailyBar, SplitEvent } from "@/lib/equity/priceAdjustment";
+import { loadAdequatePeriods, loadFundingPeriods } from "@/lib/quant/fundingData";
+import { MIN_FILER_COVERAGE, type PeriodAgg } from "@/lib/quant/fundingFactors";
 import type { InsiderMonthAgg } from "@/lib/quant/insiderFactors";
 import { loadInsiderMonths } from "@/lib/quant/insiderFactorsData";
 import { buildPitRows, type PitEquityRow } from "@/lib/quant/pitCrossSection";
@@ -42,6 +44,35 @@ const BENCHMARK_SYMBOL = "SPY";
  */
 const MIN_MARKET_CAP = 1e6;
 
+const adequate13fCache = createBoundedCache<Set<string>>({
+  name: "equity:stock-data-adequate-13f",
+  maxEntries: 4,
+  ttlMs: 10 * 60_000,
+});
+
+/** 快速读取达到全市场覆盖门槛的 13F 报告期集合：优先走轻量级 institutional_filing 表（<5ms）并缓存 10 分钟，空表时回退扫 institutional_holding */
+async function loadAdequate13fPeriodsFast(db: Prisma.TransactionClient): Promise<Set<string>> {
+  const cached = adequate13fCache.get("default");
+  if (cached) return cached;
+  const rows = await db.$queryRaw<{ period_end: Date; n: bigint }[]>`
+    SELECT period_end, COUNT(DISTINCT filer_cik) AS n
+    FROM mds.institutional_filing
+    WHERE submission_type IN ('13F-HR', '13F-HR/A') AND holdings_loaded = true
+    GROUP BY period_end
+  `;
+  if (rows.length > 0) {
+    const adequate = new Set<string>();
+    for (const r of rows) {
+      if (Number(r.n) >= MIN_FILER_COVERAGE) adequate.add(r.period_end.toISOString().slice(0, 10));
+    }
+    adequate13fCache.set("default", adequate);
+    return adequate;
+  }
+  const fallback = await loadAdequatePeriods(MIN_FILER_COVERAGE, db);
+  adequate13fCache.set("default", fallback);
+  return fallback;
+}
+
 type MarketPlan = {
   windows: { from: string; to: string }[];
   /** 需要截止日可见基本面（估值、换手率）的显式日期 */
@@ -55,13 +86,16 @@ type MarketPlan = {
   needsBars: boolean;
   /** 内部人指标的截止日 */
   insiderDates: string[];
+  /** 13F 机构持仓指标的截止日 */
+  institutionalDates: string[];
 };
 
-/** 行情、估值、趋势、技术、内部人列要读哪些日线窗口、哪些日期的可见基本面 */
+/** 行情、估值、趋势、技术、内部人、机构持仓列要读哪些日线窗口、哪些日期的可见基本面 */
 export function planMarketData(columns: readonly ColumnSpec[], today: string): MarketPlan | null {
   const windows: { from: string; to: string }[] = [];
   const pitDates = new Set<string>();
   const insiderDates = new Set<string>();
+  const institutionalDates = new Set<string>();
   let needsLatestPit = false;
   let needsLatestBars = false;
   let needsBenchmark = false;
@@ -73,6 +107,16 @@ export function planMarketData(columns: readonly ColumnSpec[], today: string): M
     if (src.kind === "insider") {
       const params = normalizeParams(def, col.params);
       insiderDates.add(resolveAsOfDate(params.asOf, today));
+      continue;
+    }
+    if (src.kind === "institutional") {
+      const params = normalizeParams(def, col.params);
+      const isLatest = !params.asOf || params.asOf.kind === "latest";
+      institutionalDates.add(resolveAsOfDate(params.asOf, today));
+      if (src.field === "ownershipPct") {
+        if (isLatest) needsLatestPit = true;
+        else pitDates.add(resolveAsOfDate(params.asOf, today));
+      }
       continue;
     }
     if (src.kind !== "price" && src.kind !== "trend" && src.kind !== "valuation" && src.kind !== "technical") continue;
@@ -111,7 +155,7 @@ export function planMarketData(columns: readonly ColumnSpec[], today: string): M
       }
     }
   }
-  if (!windows.length && !pitDates.size && !needsLatestPit && !insiderDates.size) return null;
+  if (!windows.length && !pitDates.size && !needsLatestPit && !insiderDates.size && !institutionalDates.size) return null;
   return {
     windows: mergeWindows(windows),
     pitDates: [...pitDates],
@@ -120,6 +164,7 @@ export function planMarketData(columns: readonly ColumnSpec[], today: string): M
     needsBenchmark,
     needsBars: needsBars || windows.length > 0 || pitDates.size > 0 || needsLatestPit,
     insiderDates: [...insiderDates],
+    institutionalDates: [...institutionalDates],
   };
 }
 
@@ -130,6 +175,8 @@ type MarketData = {
   benchmark: Map<number, number> | null;
   benchmarkLatestDate: string | null;
   insider: Map<string, InsiderMonthAgg[]>;
+  institutional: Map<string, PeriodAgg[]>;
+  adequate13fPeriods?: Set<string>;
 };
 
 async function loadMarketData(
@@ -150,8 +197,11 @@ async function loadMarketData(
   const insiderMinMonth = plan.insiderDates.length
     ? shiftMonths([...plan.insiderDates].sort()[0]!, -8).slice(0, 7) + "-01"
     : null;
+  const instMinPeriod = plan.institutionalDates.length
+    ? shiftMonths([...plan.institutionalDates].sort()[0]!, -18)
+    : null;
   const latestQuerySymbols = plan.needsLatestBars ? [...new Set([...barSymbols, BENCHMARK_SYMBOL])] : [];
-  const [barSets, latestBars, pitSets, latestPitRows, insiderMap] = await Promise.all([
+  const [barSets, latestBars, pitSets, latestPitRows, insiderMap, institutionalMap, adequate13fPeriods] = await Promise.all([
     plan.windows.length
       ? Promise.all(plan.windows.map((w) => getRawDailyBarWindowsDbOnly({
           symbols: barSymbols, from: new Date(`${w.from}T00:00:00.000Z`), to: new Date(`${w.to}T00:00:00.000Z`),
@@ -167,6 +217,12 @@ async function loadMarketData(
     plan.insiderDates.length
       ? loadInsiderMonths(lookup, insiderMinMonth ?? undefined, db)
       : Promise.resolve(new Map<string, InsiderMonthAgg[]>()),
+    plan.institutionalDates.length
+      ? loadFundingPeriods(lookup, instMinPeriod ?? undefined, db)
+      : Promise.resolve(new Map<string, PeriodAgg[]>()),
+    plan.institutionalDates.length
+      ? loadAdequate13fPeriodsFast(db)
+      : Promise.resolve<Set<string> | undefined>(undefined),
   ]);
   const bars = new Map<string, RawDailyBar[]>();
   let splits = new Map<string, SplitEvent[]>();
@@ -207,6 +263,8 @@ async function loadMarketData(
     benchmark: plan.needsBenchmark ? benchmarkReturns(bars.get(BENCHMARK_SYMBOL)) : null,
     benchmarkLatestDate,
     insider: insiderMap,
+    institutional: institutionalMap,
+    adequate13fPeriods,
   };
 }
 
@@ -341,6 +399,7 @@ async function readStockData(
     if (!sec && !dir && !curatedEtf && !quarters.length && !bars.length && !hasPitQuarters && (directoryReady || dbOnly)) { ignored.push(symbol); continue; }
     const isFund = (dir?.type === "ETF" || Boolean(curatedEtf)) && !quarters.length && !hasPitQuarters;
     const insiderMonths = pick(market?.insider, symbol, (x) => x.length > 0) ?? [];
+    const institutionalPeriods = pick(market?.institutional, symbol, (x) => x.length > 0) ?? [];
     const resolver = market
       ? createMarketResolver(
           {
@@ -349,8 +408,14 @@ async function readStockData(
             pitByDate,
             isFund,
             insiderMonths,
+            institutionalPeriods,
           },
-          { today, benchmark: market.benchmark, benchmarkLatestDate: market.benchmarkLatestDate },
+          {
+            today,
+            benchmark: market.benchmark,
+            benchmarkLatestDate: market.benchmarkLatestDate,
+            adequate13fPeriods: market.adequate13fPeriods,
+          },
         )
       : undefined;
     const input: SymbolInput = {

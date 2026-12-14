@@ -10,6 +10,7 @@ export async function loadEnglishText(): Promise<TextDict> {
     import("./macro.json"),
     import("./markets.json"),
     import("./equity.json"),
+    import("./institutions.json"),
     import("./content.json"),
     import("./data.json"),
     import("./research.json"),

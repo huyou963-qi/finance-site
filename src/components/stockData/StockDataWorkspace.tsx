@@ -168,6 +168,7 @@ export function StockDataWorkspace() {
   const leftResize = useRef<{ startX: number; startW: number } | null>(null);
   const applySeq = useRef(0);
   const applyAbort = useRef<AbortController | null>(null);
+  const poolHandled = useRef(false);
   const [applyingTemplate, setApplyingTemplate] = useState(false);
 
   const draftKey = fetchSignature(draft.stocks.map((s) => s.symbol), draft.columns);
@@ -215,17 +216,66 @@ export function StockDataWorkspace() {
     }
   }, [tr]);
 
-  // 恢复上次的草稿与布局（刷新不丢），有股票和列时自动取一次数
+  // 恢复上次的草稿与布局（刷新不丢），有股票和列时自动取一次数（若 URL 携带 ?pool=13f:... 则交由下方深度链接接管）
   useEffect(() => {
     const saved = readDraft();
     const d = saved && (saved.stocks.length || saved.columns.length) ? saved : { stocks: [], columns: defaultColumns() };
     setDraft(d);
     setLayout(readLayoutPrefs());
     setRestored(true);
-    if (d.stocks.length && d.columns.length) void fetchData(d);
+    const pending13fPool = new URLSearchParams(window.location.search).get("pool")?.startsWith("13f:");
+    if (!pending13fPool && d.stocks.length && d.columns.length) void fetchData(d);
   }, [fetchData]);
   useEffect(() => { if (restored) writeDraft(draft); }, [draft, restored]);
   useEffect(() => { if (restored) writeLayoutPrefs(layout); }, [layout, restored]);
+
+  // 深度链接 ?pool=13f:{cik}：从 13F 机构详情页一键载入前 30 大重仓股并自动取数
+  const canUseInstitutions = features.can("equity-institutions");
+  useEffect(() => {
+    if (!restored || !features.loaded || poolHandled.current) return;
+    const url = new URL(window.location.href);
+    const poolParam = url.searchParams.get("pool")?.trim() ?? "";
+    if (!poolParam.startsWith("13f:")) return;
+    poolHandled.current = true;
+    if (!canUseInstitutions) {
+      if (draft.stocks.length && draft.columns.length) void fetchData(draft);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const r = await fetch(`/api/equity/stock-data/pools?id=${encodeURIComponent(poolParam)}`);
+        const j = (await r.json()) as { label?: string; members?: PickedStock[]; error?: string };
+        if (cancelled) return;
+        url.searchParams.delete("pool");
+        window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+        if (!r.ok || !Array.isArray(j.members)) {
+          showToast(j.error || tr("未能载入该机构持仓池"));
+          return;
+        }
+        const picked = j.members
+          .map((m) => ({ symbol: normalizeUsTicker(m.symbol) ?? "", name: m.name }))
+          .filter((m) => m.symbol)
+          .slice(0, MAX_SYMBOLS);
+        if (!picked.length) {
+          showToast(tr("该机构暂无可映射的美股持仓"));
+          return;
+        }
+        const next: Draft = {
+          ...draft,
+          stocks: picked,
+          columns: draft.columns.length ? draft.columns : defaultColumns(),
+        };
+        setDraft(next);
+        setNotice("");
+        showToast(tr("已载入「{label}」前 {count} 大重仓股", { label: j.label || poolParam, count: picked.length }), true);
+        void fetchData(next);
+      } catch {
+        if (!cancelled) showToast(tr("网络异常，机构持仓池未加载"));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [restored, features.loaded, canUseInstitutions, draft, fetchData, showToast, tr]);
 
   const patchLayout = useCallback((patch: Partial<StockDataLayoutPrefs>) => {
     setLayout((prev) => ({ ...prev, ...patch, colWidths: patch.colWidths ?? prev.colWidths }));

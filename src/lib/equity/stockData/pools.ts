@@ -4,11 +4,19 @@ import { prisma } from "@/lib/prisma";
 import { SP500_INDEX_CODE } from "@/lib/equity/equitySecurities";
 import { TOP_UNIVERSE_INDEX_CODE } from "@/lib/equity/fundamentalsUniverse";
 import { GICS_SECTOR_DEFS, isGicsSector } from "@/lib/equity/gicsCatalog";
+import { getManagerPortfolio } from "@/lib/equity/institutional/query";
+import { normalizeCik } from "@/lib/quant/thirteenF";
 
 export type PoolSummary = { id: string; label: string; count: number };
 export type PoolMember = { symbol: string; name: string };
+export type PoolResult = { label?: string; members: PoolMember[] };
 
 const SECTOR_PREFIX = "sector:";
+const INSTITUTIONAL_13F_PREFIX = "13f:";
+
+export function isInstitutionalPoolId(id: string): boolean {
+  return id.startsWith(INSTITUTIONAL_13F_PREFIX);
+}
 
 async function latestIndexAsOf(indexCode: string) {
   return prisma.indexConstituent.findFirst({
@@ -59,9 +67,9 @@ export async function listSystemPools(): Promise<PoolSummary[]> {
   ];
 }
 
-export async function loadPoolMembers(id: string): Promise<PoolMember[] | null> {
-  if (id === "sp500") return loadIndexMembers(SP500_INDEX_CODE);
-  if (id === "us-top3000") return loadIndexMembers(TOP_UNIVERSE_INDEX_CODE);
+export async function loadPoolWithMeta(id: string): Promise<PoolResult | null> {
+  if (id === "sp500") return { label: "标普 500", members: await loadIndexMembers(SP500_INDEX_CODE) };
+  if (id === "us-top3000") return { label: "美股公众流通市值前 3000", members: await loadIndexMembers(TOP_UNIVERSE_INDEX_CODE) };
   if (id.startsWith(SECTOR_PREFIX)) {
     const sector = id.slice(SECTOR_PREFIX.length);
     if (!isGicsSector(sector)) return null;
@@ -70,7 +78,38 @@ export async function loadPoolMembers(id: string): Promise<PoolMember[] | null> 
       orderBy: [{ marketCap: { sort: "desc", nulls: "last" } }, { symbol: "asc" }],
       select: { symbol: true, name: true },
     });
-    return rows.map((r) => ({ symbol: r.symbol.replace(".", "-"), name: r.name }));
+    const def = GICS_SECTOR_DEFS.find((d) => d.sector === sector);
+    return {
+      label: def ? `GICS · ${def.nameZh}` : sector,
+      members: rows.map((r) => ({ symbol: r.symbol.replace(".", "-"), name: r.name })),
+    };
+  }
+  if (id.startsWith(INSTITUTIONAL_13F_PREFIX)) {
+    const cik = normalizeCik(id.slice(INSTITUTIONAL_13F_PREFIX.length));
+    if (!cik) return null;
+    const portfolio = await getManagerPortfolio(cik, {
+      assetKind: "stock",
+      offset: 0,
+      limit: 50,
+    });
+    if (!portfolio) return null;
+    const seen = new Set<string>();
+    const members: PoolMember[] = [];
+    for (const h of portfolio.holdings) {
+      if (!h.symbol || h.value <= 0) continue;
+      const sym = h.symbol.replace(".", "-").toUpperCase();
+      if (seen.has(sym)) continue;
+      seen.add(sym);
+      members.push({ symbol: sym, name: h.name || sym });
+      if (members.length >= 30) break;
+    }
+    const label = portfolio.manager.displayNameZh ?? portfolio.manager.canonicalName;
+    return { label, members };
   }
   return null;
+}
+
+export async function loadPoolMembers(id: string): Promise<PoolMember[] | null> {
+  const res = await loadPoolWithMeta(id);
+  return res ? res.members : null;
 }

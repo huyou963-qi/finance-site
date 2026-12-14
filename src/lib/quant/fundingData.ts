@@ -3,6 +3,7 @@
  * 把 13F 的「as-reported 股数」归一到现拆股刻度，逐 symbol 聚合成 PeriodAgg。
  * 供 build-factors 基本面 pass 消费（computeFundingFactors）。
  */
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   aggregatePeriods,
@@ -32,10 +33,13 @@ function splitFactorForPeriod(splits: SplitEvt[], periodEndIso: string): number 
  * computeFundingFactors 据此把该期因子整期置 null，避免有偏值毒化回测/IC/选股。
  * 全表按 period_end 分组数 distinct filer_cik（走 [filerCik, periodEnd] 索引），一次查得。
  */
+type DbClient = Prisma.TransactionClient | typeof prisma;
+
 export async function loadAdequatePeriods(
   minFilers = MIN_FILER_COVERAGE,
+  db: DbClient = prisma,
 ): Promise<Set<string>> {
-  const rows = await prisma.$queryRaw<{ period_end: Date; n: bigint }[]>`
+  const rows = await db.$queryRaw<{ period_end: Date; n: bigint }[]>`
     SELECT period_end, COUNT(DISTINCT filer_cik) AS n
     FROM mds.institutional_holding
     GROUP BY period_end
@@ -54,6 +58,7 @@ export async function loadAdequatePeriods(
 export async function loadFundingPeriods(
   symbols: string[],
   minPeriodIso?: string,
+  db: DbClient = prisma,
 ): Promise<Map<string, PeriodAgg[]>> {
   const uniq = [...new Set(symbols)];
   const result = new Map<string, PeriodAgg[]>();
@@ -62,9 +67,10 @@ export async function loadFundingPeriods(
     const batch = uniq.slice(i, i + SYMBOL_BATCH);
 
     const [holdings, splits] = await Promise.all([
-      prisma.institutionalHolding.findMany({
+      db.institutionalHolding.findMany({
         where: {
           symbol: { in: batch },
+          putCall: "", // 量化因子严格只计普通股/正股（SH），排除 Put/Call 期权头寸
           ...(minPeriodIso ? { periodEnd: { gte: new Date(`${minPeriodIso}T00:00:00.000Z`) } } : {}),
         },
         // 必须显式定序：HHI/合计持股是浮点累加，行序不同会在末位产生 1e-16 级差异，
@@ -75,7 +81,7 @@ export async function loadFundingPeriods(
           symbol: true, filerCik: true, filedAt: true, periodEnd: true, shares: true, value: true,
         },
       }),
-      prisma.equitySplit.findMany({
+      db.equitySplit.findMany({
         where: { symbol: { in: batch } },
         orderBy: [{ symbol: "asc" }, { exDate: "asc" }],
         select: { symbol: true, exDate: true, ratio: true },

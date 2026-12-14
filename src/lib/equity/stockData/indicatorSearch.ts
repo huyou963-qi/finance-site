@@ -31,6 +31,11 @@ export const INDICATOR_SEARCH_ALIASES: Record<string, string[]> = {
   "px.close": ["收盘价", "close", "price"],
   "px.rangeReturn": ["区间涨跌幅", "return", "range return"],
   "tech.rsi14": ["相对强弱", "rsi"],
+  "inst.ownershipPct": ["13f", "机构持股比例", "institutional ownership"],
+  "inst.ownershipChgQoQ": ["13f", "机构持股环比", "institutional ownership change"],
+  "inst.holderCount": ["13f", "持仓机构家数", "机构数", "institutional holders"],
+  "inst.hhi": ["13f", "机构持仓集中度", "hhi", "institutional concentration"],
+  "inst.totalValue": ["13f", "机构持仓市值", "institutional value"],
 };
 
 const EN = enEquity as Record<string, string>;

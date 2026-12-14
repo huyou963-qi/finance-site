@@ -307,3 +307,101 @@ test("resolvePeerReturnDates aligns to common trading end date when stock lags S
   assert.equal(fresh.lastTradingDate, "2026-12-08");
   assert.equal(fresh.stalePriceNote, null);
 });
+
+// ---------- 13F 机构持仓指标（PIT + 稀疏期门控） ----------
+
+test("planMarketData schedules institutional dates and PIT shares only for ownershipPct", () => {
+  const planHolder = planMarketData([
+    { key: "a", indicatorId: "inst.holderCount", params: { asOf: { kind: "date", date: "2026-09-01" } } },
+  ], "2026-12-14");
+  assert.ok(planHolder);
+  assert.deepEqual(planHolder.institutionalDates, ["2026-09-01"]);
+  assert.equal(planHolder.pitDates.length, 0);
+  assert.equal(planHolder.needsLatestPit, false);
+
+  const planPct = planMarketData([
+    { key: "a", indicatorId: "inst.ownershipPct", params: { asOf: { kind: "latest" } } },
+    { key: "b", indicatorId: "inst.ownershipPct", params: { asOf: { kind: "date", date: "2026-09-01" } } },
+  ], "2026-12-14");
+  assert.ok(planPct);
+  assert.equal(planPct.needsLatestPit, true);
+  assert.deepEqual(planPct.pitDates, ["2026-09-01"]);
+  assert.deepEqual(planPct.institutionalDates.sort(), ["2026-09-01", "2026-12-14"]);
+});
+
+test("institutional resolver respects PIT visibility, adequate period gating, and ETF ownershipPct", () => {
+  const periods = [
+    {
+      periodEndIso: "2026-03-31",
+      visibilityIso: "2026-05-20",
+      totalShares: 1_000_000,
+      totalValue: 200_000_000,
+      holderCount: 120,
+      hhi: 0.08,
+    },
+    {
+      periodEndIso: "2026-06-30",
+      visibilityIso: "2026-08-19",
+      totalShares: 1_100_000,
+      totalValue: 250_000_000,
+      holderCount: 135,
+      hhi: 0.075,
+    },
+    {
+      periodEndIso: "2026-09-30",
+      visibilityIso: "2026-11-19",
+      totalShares: 150_000, // 模拟稀疏早鸟期
+      totalValue: 35_000_000,
+      holderCount: 4,
+      hhi: 0.52,
+    },
+  ];
+  const pit = { quarters: [{}], sharesCurrent: 2_000_000 } as unknown as PitEquityRow;
+  const adequate = new Set(["2026-03-31", "2026-06-30"]);
+
+  const stock = createMarketResolver(
+    {
+      bars: [],
+      splits: [],
+      pitByDate: new Map([[LATEST_PIT_KEY, pit], ["2026-09-01", pit]]),
+      isFund: false,
+      institutionalPeriods: periods,
+    },
+    { today: "2026-12-14", benchmark: null, adequate13fPeriods: adequate },
+  );
+
+  // 2026-09-01 时最新可见期是 2026-06-30（充分期）
+  const pct = stock.institutional("ownershipPct", { asOf: { kind: "date", date: "2026-09-01" } });
+  assert.equal(pct.s, "ok");
+  assert.equal(pct.p, "2026-06-30");
+  assert.ok(Math.abs((pct.v as number) - 0.55) < 1e-12);
+
+  const qoq = stock.institutional("ownershipChgQoQ", { asOf: { kind: "date", date: "2026-09-01" } });
+  assert.equal(qoq.s, "ok");
+  assert.ok(Math.abs((qoq.v as number) - 0.1) < 1e-12);
+
+  assert.equal(stock.institutional("holderCount", { asOf: { kind: "date", date: "2026-09-01" } }).v, 135);
+  assert.equal(stock.institutional("hhi", { asOf: { kind: "date", date: "2026-09-01" } }).v, 0.075);
+  assert.equal(stock.institutional("totalValue", { asOf: { kind: "date", date: "2026-09-01" } }).v, 250_000_000);
+
+  // 2026-12-14 asOf="latest" 自动回退跳过末尾稀疏早鸟期（2026-09-30），返回最近充分期 2026-06-30
+  const latestHolder = stock.institutional("holderCount", { asOf: { kind: "latest" } });
+  assert.equal(latestHolder.s, "ok");
+  assert.equal(latestHolder.p, "2026-06-30");
+  assert.equal(latestHolder.v, 135);
+
+  // 显式指定历史日期 2026-12-14（PIT 语义）则严格命中稀疏期 2026-09-30 → 返回 noValue，不输出有偏值
+  assert.equal(stock.institutional("holderCount", { asOf: { kind: "date", date: "2026-12-14" } }).s, "noValue");
+  assert.equal(stock.institutional("totalValue", { asOf: { kind: "date", date: "2026-12-14" } }).s, "noValue");
+
+  // 2026-05-01 尚无任何可见期 → noValue
+  assert.equal(stock.institutional("holderCount", { asOf: { kind: "date", date: "2026-05-01" } }).s, "noValue");
+
+  // ETF：ownershipPct 为 notApplicable，但 holderCount / totalValue 正常可用
+  const etf = createMarketResolver(
+    { bars: [], splits: [], pitByDate: new Map(), isFund: true, institutionalPeriods: periods },
+    { today: "2026-09-01", benchmark: null, adequate13fPeriods: adequate },
+  );
+  assert.equal(etf.institutional("ownershipPct", { asOf: { kind: "latest" } }).s, "notApplicable");
+  assert.equal(etf.institutional("holderCount", { asOf: { kind: "latest" } }).v, 135);
+});

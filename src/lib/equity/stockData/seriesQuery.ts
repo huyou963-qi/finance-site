@@ -37,7 +37,14 @@ export function buildHistoryColumns(
     return cols;
   }
 
-  if (src.kind === "price" || src.kind === "trend" || src.kind === "valuation" || src.kind === "technical" || src.kind === "insider") {
+  if (
+    src.kind === "price" ||
+    src.kind === "trend" ||
+    src.kind === "valuation" ||
+    src.kind === "technical" ||
+    src.kind === "insider" ||
+    src.kind === "institutional"
+  ) {
     // 按月末回溯：最近 12 个截止日
     const cols: ColumnSpec[] = [];
     for (let i = years - 1; i >= 0; i--) {

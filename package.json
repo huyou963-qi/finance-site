@@ -349,6 +349,8 @@
     "quant:probe-funding": "dotenv -e .env.local -- tsx scripts/quant/probe-funding-sources.ts",
     "quant:build-cusip-bridge": "dotenv -e .env.local -- tsx scripts/quant/build-cusip-bridge.ts",
     "quant:sync-13f": "dotenv -e .env.local -- tsx scripts/quant/sync-13f.ts",
+    "equity:sync-13f-featured": "dotenv -e .env.local -- tsx scripts/equity/sync-13f-featured.ts",
+    "equity:verify-13f": "dotenv -e .env.local -- tsx scripts/equity/verify-13f.ts",
     "quant:build-etf-flow": "dotenv -e .env.local -- tsx scripts/quant/build-etf-flow.ts",
     "quant:sync-short-interest": "dotenv -e .env.local -- tsx scripts/quant/sync-short-interest.ts",
     "quant:sync-form4": "dotenv -e .env.local -- tsx scripts/quant/sync-form4.ts",

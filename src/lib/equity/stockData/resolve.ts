@@ -305,6 +305,11 @@ export function resolveRow(input: SymbolInput, columns: readonly ColumnSpec[], m
       cells[col.key] = !market ? { v: null, s: "noValue" } : market.insider(src.field, params);
       continue;
     }
+    if (src.kind === "institutional") {
+      const params = normalizeParams(def, col.params);
+      cells[col.key] = !market ? { v: null, s: "noValue" } : market.institutional(src.field, params);
+      continue;
+    }
     if (input.isFund) { cells[col.key] = { v: null, s: "notApplicable" }; continue; }
     const p = getPrepared();
     if (!p) { cells[col.key] = { v: null, s: "uncovered" }; continue; }

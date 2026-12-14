@@ -121,6 +121,14 @@ export const FEATURE_CATALOG: readonly FeatureDefinition[] = [
     defaults: RELEASED,
   },
   {
+    id: "equity-institutions",
+    label: "机构持仓",
+    group: "美股",
+    paths: ["/equity/institutions"],
+    description: "SEC Form 13F 明星基金、全市场机构持仓与季度调仓共识",
+    defaults: IN_DEVELOPMENT,
+  },
+  {
     id: "equity-stock-data",
     label: "股票数据",
     group: "美股",

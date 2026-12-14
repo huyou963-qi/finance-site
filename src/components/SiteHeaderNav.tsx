@@ -70,6 +70,12 @@ const MAIN_LINKS = [
     match: ["/equity/ownership"],
   },
   {
+    featureId: "equity-institutions",
+    href: "/equity/institutions",
+    labelKey: "equityInstitutions",
+    match: ["/equity/institutions"],
+  },
+  {
     featureId: "equity-stock-data",
     href: "/equity/data",
     labelKey: "equityStockData",
@@ -245,11 +251,11 @@ export function SiteHeaderNav() {
         : "text-fs-muted hover:text-[#062f42]"
     }`;
 
-  // 主入口顺序：行情、宏观、指标预测、美股行业、美股历史、持股监控、股票数据、投资记录、量化、时间线、
+  // 主入口顺序：行情、宏观、指标预测、美股行业、美股历史、持股监控、机构持仓、股票数据、投资记录、量化、时间线、
   // AI周度观察、文章。指标预测与量化是带分页的分组入口，插在对应位置。
   const marketAndMacroLinks = MAIN_LINKS.slice(0, 2);
-  const beforeQuant = MAIN_LINKS.slice(2, 7);
-  const afterQuant = MAIN_LINKS.slice(7);
+  const beforeQuant = MAIN_LINKS.slice(2, 8);
+  const afterQuant = MAIN_LINKS.slice(8);
 
   const renderMain = (items: readonly (typeof MAIN_LINKS)[number][]) =>
     items

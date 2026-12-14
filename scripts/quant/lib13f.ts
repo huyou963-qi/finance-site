@@ -17,7 +17,12 @@ import {
 import { Readable } from "node:stream";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
-import { parseSecDate } from "../../src/lib/quant/thirteenF";
+import {
+  normalizeAmendmentType,
+  normalizeCik,
+  parseSecDate,
+  type AmendmentType,
+} from "../../src/lib/quant/thirteenF";
 
 const SEC_UA =
   process.env.SEC_USER_AGENT?.trim() || "hblook.com equity-funding admin@hblook.com";
@@ -288,6 +293,14 @@ export async function downloadZip(ds: Dataset, cacheDir: string): Promise<string
   throw new Error(`下载 ${ds.name} 全部候选失败（${last}）`);
 }
 
+const UNZIP_BIN = (() => {
+  if (process.env.UNZIP_BIN?.trim()) return process.env.UNZIP_BIN.trim();
+  if (process.platform === "win32" && existsSync("C:\\Program Files\\Git\\usr\\bin\\unzip.exe")) {
+    return "C:\\Program Files\\Git\\usr\\bin\\unzip.exe";
+  }
+  return "unzip";
+})();
+
 /**
  * 解压指定条目到目录（覆盖），返回解出的文件路径。依赖系统 `unzip`（Linux 部署需 apt-get install -y unzip）。
  * 用通配符 `*<entry>` + `-j`（去路径）匹配：SEC 部分季度的 zip 把内容多包了一层目录
@@ -296,7 +309,7 @@ export async function downloadZip(ds: Dataset, cacheDir: string): Promise<string
 export function extractEntry(zipPath: string, entry: string, destDir: string): Promise<string> {
   mkdirSync(destDir, { recursive: true });
   return new Promise((resolve, reject) => {
-    const p = spawn("unzip", ["-o", "-q", "-j", zipPath, `*${entry}`, "-d", destDir]);
+    const p = spawn(UNZIP_BIN, ["-o", "-q", "-j", zipPath, `*${entry}`, "-d", destDir]);
     let err = "";
     p.stderr.on("data", (d) => (err += d.toString()));
     p.on("error", (e) => {
@@ -348,7 +361,7 @@ export async function streamZipEntry(
   onLine: (line: string, lineNo: number) => void | Promise<void>,
 ): Promise<void> {
   // 通配符匹配：兼容部分季度 zip 多包一层目录的情况（见 extractEntry 注释）
-  const p = spawn("unzip", ["-p", zipPath, `*${entry}`]);
+  const p = spawn(UNZIP_BIN, ["-p", zipPath, `*${entry}`]);
   let err = "";
   p.stderr.on("data", (d) => (err += d.toString()));
   const exitPromise = new Promise<number>((resolve, reject) => {
@@ -393,23 +406,33 @@ export async function parseSubmissions(path: string): Promise<Map<string, Submis
     const filedIso = parseSecDate(gi(cols, "FILING_DATE"));
     const periodIso = parseSecDate(gi(cols, "PERIODOFREPORT"));
     if (!filedIso || !periodIso) continue;
+    const cik = normalizeCik(gi(cols, "CIK"));
+    if (!cik) continue;
     out.set(accession, {
       accession,
       filedIso,
       submissionType,
-      cik: gi(cols, "CIK").trim(),
+      cik,
       periodIso,
     });
   }
   return out;
 }
 
-/** 解析 COVERPAGE.tsv → accession → {filerName, isAmendment} */
-export async function parseCoverpages(
-  path: string,
-): Promise<Map<string, { filerName: string; isAmendment: boolean }>> {
+export type CoverpageMeta = {
+  filerName: string;
+  isAmendment: boolean;
+  amendmentType: AmendmentType | null;
+  amendmentNo: number | null;
+  isConfidentialOmitted: boolean;
+  city: string | null;
+  stateOrCountry: string | null;
+};
+
+/** 解析 COVERPAGE.tsv → accession → 封面元信息（含修正类型、序号、保密标记、注册地） */
+export async function parseCoverpages(path: string): Promise<Map<string, CoverpageMeta>> {
   const lines = await readTsvLines(path);
-  const out = new Map<string, { filerName: string; isAmendment: boolean }>();
+  const out = new Map<string, CoverpageMeta>();
   if (!lines.length) return out;
   const idx = new Map<string, number>();
   lines[0]!.split("\t").forEach((c, i) => idx.set(c.trim().toUpperCase(), i));
@@ -418,9 +441,46 @@ export async function parseCoverpages(
     const cols = lines[i]!.split("\t");
     const accession = gi(cols, "ACCESSION_NUMBER").trim();
     if (!accession) continue;
+    const isAmendment = gi(cols, "ISAMENDMENT").trim().toUpperCase() === "Y";
+    const amendNoRaw = Number(gi(cols, "AMENDMENTNO").trim());
     out.set(accession, {
       filerName: gi(cols, "FILINGMANAGER_NAME").trim().slice(0, 256),
-      isAmendment: gi(cols, "ISAMENDMENT").trim().toUpperCase() === "Y",
+      isAmendment,
+      amendmentType: isAmendment ? normalizeAmendmentType(gi(cols, "AMENDMENTTYPE")) : null,
+      amendmentNo: Number.isFinite(amendNoRaw) && amendNoRaw > 0 ? Math.trunc(amendNoRaw) : null,
+      isConfidentialOmitted: gi(cols, "ISCONFIDENTIALOMITTED").trim().toUpperCase() === "Y",
+      city: gi(cols, "FILINGMANAGER_CITY").trim().slice(0, 128) || null,
+      stateOrCountry: gi(cols, "FILINGMANAGER_STATEORCOUNTRY").trim().slice(0, 64) || null,
+    });
+  }
+  return out;
+}
+
+export type SummaryPageMeta = {
+  tableEntryTotal: number | null;
+  /** 原始 SUMMARYPAGE.TABLEVALUETOTAL（尚未做 2023-01-03 千元→元归一） */
+  rawTableValueTotal: number | null;
+  isConfidentialOmitted: boolean;
+};
+
+/** 解析 SUMMARYPAGE.tsv → accession → 官方汇总条目数、汇总总市值与保密标记 */
+export async function parseSummaryPages(path: string): Promise<Map<string, SummaryPageMeta>> {
+  const lines = await readTsvLines(path);
+  const out = new Map<string, SummaryPageMeta>();
+  if (!lines.length) return out;
+  const idx = new Map<string, number>();
+  lines[0]!.split("\t").forEach((c, i) => idx.set(c.trim().toUpperCase(), i));
+  const gi = (cols: string[], k: string) => cols[idx.get(k) ?? -1] ?? "";
+  for (let i = 1; i < lines.length; i++) {
+    const cols = lines[i]!.split("\t");
+    const accession = gi(cols, "ACCESSION_NUMBER").trim();
+    if (!accession) continue;
+    const entryRaw = Number(gi(cols, "TABLEENTRYTOTAL").trim());
+    const valueRaw = Number(gi(cols, "TABLEVALUETOTAL").trim());
+    out.set(accession, {
+      tableEntryTotal: Number.isFinite(entryRaw) && entryRaw >= 0 ? Math.trunc(entryRaw) : null,
+      rawTableValueTotal: Number.isFinite(valueRaw) && valueRaw >= 0 ? valueRaw : null,
+      isConfidentialOmitted: gi(cols, "ISCONFIDENTIALOMITTED").trim().toUpperCase() === "Y",
     });
   }
   return out;

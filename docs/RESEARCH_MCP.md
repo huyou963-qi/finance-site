@@ -82,6 +82,7 @@
 | `get_factor_research_summary` | 按站内月度截面研究最多 4 个因子、5 年历史。提供 IC、分层收益、IC 衰减、按宏观环境汇总的 IC 和因子相关矩阵。 |
 | `list_my_quant_reports`、`get_my_quant_report` | 查看本人已完成的回测与稳健性报告。回测提供净值和调仓期宏观状态，稳健性报告提供已有的参数扫描、样本外或滚动检验结果。详情可分页。 |
 | `get_stock_ownership_monitor` | 读取已核实的内部人买卖、按证券类别区分的 90 日净卖出统计，以及有证据支持的 10b5-1 计划。覆盖不足时比率或计划剩余额度为空。历史结果依据当前核实的披露重建。`resultSummary` 区分同步覆盖、已核实匹配数和本页行数。`form4Coverage` 按请求区间申报日统计站内 Form 4/4-A 索引、v2 结构化文档及可由该标的读取的文档。 |
+| `search_13f_managers`、`get_13f_manager_portfolio`、`get_stock_13f_holders` | 受 `equity-institutions` 功能权限控制（默认开发中，仅管理员可见，发布后向 Pro 开放）。按中英文名/经理别名/CIK 检索 13F 买方机构、读取指定季度或严格 PIT `asOf` 的有效持仓组合与拆股对齐环比增减仓，以及查询单只美股的 13F 机构股东与趋势（正股口径，支持 `activeOnly` 过滤被动巨头）。`query_stock_data` 与 `search_stock_indicators` 同时支持 `inst.ownershipPct`、`inst.ownershipChgQoQ`、`inst.holderCount`、`inst.hhi`、`inst.totalValue` 五项机构持仓指标。 |
 | `get_my_macro_templates`、`get_my_screener_strategies` | 不带 ID 时列出本人保存的宏观模板或选股策略；提供 ID 时读取图表分组、双轴与视觉配置、变换/派生配置或筛选条件。 |
 
 本人报告、宏观模板和策略使用可选权限 `research:workspace:read`。用户通过授权页勾选后可使用，新权限不会加入旧授权。工具发现和执行检查对应的网站功能权限。此批工具均为只读，回测任务在网站提交。
