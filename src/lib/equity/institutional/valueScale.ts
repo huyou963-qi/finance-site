@@ -29,6 +29,12 @@ export const SCALE_OVER_MAX = 2000;
 const SCALE_OVER_LOOSE_MIN = 300;
 const SCALE_OVER_LOOSE_MAX = 3000;
 
+/** 正常美元口径比值带 [0.3, 3.0]：用于拦截同一份申报混用千元与美元的异常申报（如 Banque Cantonale Vaudoise） */
+export const SCALE_NORMAL_MIN = 0.3;
+export const SCALE_NORMAL_MAX = 3.0;
+export const MAX_MIXED_NORMAL_ROW_SHARE = 0.1;
+export const MAX_MIXED_NORMAL_VALUE_SHARE = 0.1;
+
 const MIN_REF_CLOSE = 0.5;
 const MIN_MAJORITY_SHARE = 0.6;
 
@@ -48,6 +54,8 @@ export type ValueScaleDetection = {
   matchedCount: number;
   /** impliedPrice / close 中位数（无校验样本时为 null） */
   medianRatio: number | null;
+  /** 是否检出同一份申报混用美元与千元（此时禁止整份放大，避免将已按美元填报的重仓放大 1000 倍） */
+  isMixedUnit?: boolean;
 };
 
 function median(values: number[]): number {
@@ -102,6 +110,9 @@ export function detectAccessionValueScale(
 ): ValueScaleDetection {
   const ratios: number[] = [];
   let rawHoldingsSum = 0;
+  let matchedValueSum = 0;
+  let normalRowCount = 0;
+  let normalValueSum = 0;
 
   for (const h of holdings) {
     if (Number.isFinite(h.value) && h.value > 0) rawHoldingsSum += h.value;
@@ -115,27 +126,46 @@ export function detectAccessionValueScale(
     const ratio = h.value / adjShares / close;
     if (Number.isFinite(ratio) && ratio > 0) {
       ratios.push(ratio);
+      matchedValueSum += h.value;
+      if (ratio >= SCALE_NORMAL_MIN && ratio <= SCALE_NORMAL_MAX) {
+        normalRowCount += 1;
+        normalValueSum += h.value;
+      }
     }
   }
 
   if (ratios.length === 0) {
-    return { holdingScale: 1, summaryScale: 1, matchedCount: 0, medianRatio: null };
+    return { holdingScale: 1, summaryScale: 1, matchedCount: 0, medianRatio: null, isMixedUnit: false };
   }
 
   const med = median(ratios);
+  const normalRowShare = normalRowCount / ratios.length;
+  const normalValShare = matchedValueSum > 0 ? normalValueSum / matchedValueSum : 0;
+  const hasSubstantialNormalRows =
+    normalRowShare > MAX_MIXED_NORMAL_ROW_SHARE || normalValShare > MAX_MIXED_NORMAL_VALUE_SHARE;
+
   let holdingScale: 1 | 1000 | 0.001 = 1;
+  let isMixedUnit = false;
 
   if (med >= SCALE_THOUSANDS_MIN && med <= SCALE_THOUSANDS_MAX) {
     const inBand = ratios.filter((r) => r >= SCALE_THOUSANDS_LOOSE_MIN && r <= SCALE_THOUSANDS_LOOSE_MAX).length;
     const required = ratios.length <= 2 ? ratios.length : Math.ceil(ratios.length * MIN_MAJORITY_SHARE);
     if (inBand >= required) {
-      holdingScale = 1000;
+      if (hasSubstantialNormalRows) {
+        isMixedUnit = true;
+      } else {
+        holdingScale = 1000;
+      }
     }
   } else if (med >= SCALE_OVER_MIN && med <= SCALE_OVER_MAX) {
     const inBand = ratios.filter((r) => r >= SCALE_OVER_LOOSE_MIN && r <= SCALE_OVER_LOOSE_MAX).length;
     const required = ratios.length <= 2 ? ratios.length : Math.ceil(ratios.length * MIN_MAJORITY_SHARE);
     if (inBand >= required) {
-      holdingScale = 0.001;
+      if (hasSubstantialNormalRows) {
+        isMixedUnit = true;
+      } else {
+        holdingScale = 0.001;
+      }
     }
   }
 
@@ -145,6 +175,7 @@ export function detectAccessionValueScale(
     summaryScale,
     matchedCount: ratios.length,
     medianRatio: med,
+    isMixedUnit,
   };
 }
 

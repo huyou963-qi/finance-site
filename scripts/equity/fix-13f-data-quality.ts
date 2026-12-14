@@ -22,7 +22,11 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../../src/lib/prisma";
 import { refreshManagerLatestSnapshots } from "../../src/lib/equity/institutional/store";
 import {
+  MAX_MIXED_NORMAL_ROW_SHARE,
+  MAX_MIXED_NORMAL_VALUE_SHARE,
   resolveSummaryValueScale,
+  SCALE_NORMAL_MAX,
+  SCALE_NORMAL_MIN,
   SCALE_OVER_MAX,
   SCALE_OVER_MIN,
   SCALE_THOUSANDS_MAX,
@@ -46,6 +50,9 @@ type ScaleCandidateRow = {
   med_ratio: number;
   in_thou_cnt: bigint;
   in_over_cnt: bigint;
+  in_norm_cnt: bigint;
+  in_norm_val: number;
+  matched_val: number;
   raw_holdings_sum: number;
   table_value_total: number | null;
 };
@@ -114,6 +121,7 @@ async function main() {
 
   console.log(`\n[2] 按报告期扫描市值单位偏差（共 ${periods.length} 期）…`);
   let totalFixedAccessions = 0;
+  let totalMixedUnitAccessions = 0;
   let totalFixedHoldings = 0;
   let totalFixedFilings = 0;
   const topFixes: {
@@ -130,13 +138,26 @@ async function main() {
   for (const { period_end } of periods) {
     const pIso = period_end.toISOString().slice(0, 10);
     const candidates = await prisma.$queryRaw<ScaleCandidateRow[]>`
-      WITH px AS (
-        SELECT DISTINCT ON (b.symbol) b.symbol, b.close
-        FROM mds.equity_daily_bar b
-        WHERE b.date <= ${period_end}::date
-          AND b.date >= ${period_end}::date - INTERVAL '10 days'
-          AND b.close >= 0.5
-        ORDER BY b.symbol, b.date DESC
+      WITH syms AS (
+        SELECT DISTINCT symbol
+        FROM mds.institutional_holding
+        WHERE period_end = ${period_end}::date
+          AND put_call = ''
+          AND symbol IS NOT NULL
+      ),
+      px AS (
+        SELECT s.symbol, b.close
+        FROM syms s
+        INNER JOIN LATERAL (
+          SELECT close
+          FROM mds.equity_daily_bar
+          WHERE symbol = s.symbol
+            AND date <= ${period_end}::date
+            AND date >= ${period_end}::date - INTERVAL '10 days'
+            AND close >= 0.5
+          ORDER BY date DESC
+          LIMIT 1
+        ) b ON true
       ),
       sf AS (
         SELECT symbol, EXP(SUM(LN(ratio)))::double precision AS factor
@@ -147,6 +168,7 @@ async function main() {
       ratios AS (
         SELECT
           h.accession,
+          h.value,
           (h.value / (h.shares * COALESCE(sf.factor, 1.0))) / px.close AS ratio
         FROM mds.institutional_holding h
         INNER JOIN px ON px.symbol = h.symbol
@@ -162,7 +184,10 @@ async function main() {
           COUNT(*) AS n_syms,
           PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ratio) AS med_ratio,
           COUNT(*) FILTER (WHERE ratio BETWEEN 0.0003 AND 0.003) AS in_thou_cnt,
-          COUNT(*) FILTER (WHERE ratio BETWEEN 300 AND 3000) AS in_over_cnt
+          COUNT(*) FILTER (WHERE ratio BETWEEN 300 AND 3000) AS in_over_cnt,
+          COUNT(*) FILTER (WHERE ratio BETWEEN ${SCALE_NORMAL_MIN} AND ${SCALE_NORMAL_MAX}) AS in_norm_cnt,
+          COALESCE(SUM(value) FILTER (WHERE ratio BETWEEN ${SCALE_NORMAL_MIN} AND ${SCALE_NORMAL_MAX}), 0)::double precision AS in_norm_val,
+          COALESCE(SUM(value), 0)::double precision AS matched_val
         FROM ratios
         GROUP BY accession
       ),
@@ -186,6 +211,9 @@ async function main() {
         fl.med_ratio,
         fl.in_thou_cnt,
         fl.in_over_cnt,
+        fl.in_norm_cnt,
+        fl.in_norm_val,
+        fl.matched_val,
         COALESCE(hs.raw_holdings_sum, 0)::double precision AS raw_holdings_sum,
         f.table_value_total
       FROM flagged fl
@@ -194,6 +222,7 @@ async function main() {
     `;
 
     const periodActions: { accession: string; holdingScale: 1000 | 0.001; summaryScale: 1 | 1000 | 0.001 }[] = [];
+    const mixedUnitActions: { accession: string; cik: string; name: string; rowScale: 1000 | 0.001; normValPct: number }[] = [];
     for (const c of candidates) {
       const n = Number(c.n_syms);
       const required = n <= 2 ? n : Math.ceil(n * 0.6);
@@ -213,6 +242,20 @@ async function main() {
       }
       if (!holdingScale) continue;
 
+      const normRowShare = n > 0 ? Number(c.in_norm_cnt) / n : 0;
+      const normValShare = c.matched_val > 0 ? c.in_norm_val / c.matched_val : 0;
+      if (normRowShare > MAX_MIXED_NORMAL_ROW_SHARE || normValShare > MAX_MIXED_NORMAL_VALUE_SHARE) {
+        // 混合单位申报（如 Banque Cantonale Vaudoise 大仓位报美元、小仓位报千元）：禁止整份放大，仅按行修正异常行
+        mixedUnitActions.push({
+          accession: c.accession,
+          cik: c.filer_cik,
+          name: c.filer_name,
+          rowScale: holdingScale,
+          normValPct: normValShare,
+        });
+        continue;
+      }
+
       const summaryScale = resolveSummaryValueScale(c.raw_holdings_sum, c.table_value_total, holdingScale);
       periodActions.push({ accession: c.accession, holdingScale, summaryScale });
       topFixes.push({
@@ -227,11 +270,20 @@ async function main() {
       });
     }
 
-    if (periodActions.length === 0) continue;
+    if (periodActions.length === 0 && mixedUnitActions.length === 0) continue;
     totalFixedAccessions += periodActions.length;
-    console.log(`    ${pIso}: 检出 ${periodActions.length} 份千倍单位偏差申报`);
+    totalMixedUnitAccessions += mixedUnitActions.length;
+    console.log(
+      `    ${pIso}: 检出整表千倍偏差 ${periodActions.length} 份` +
+        (mixedUnitActions.length ? `，混合单位（仅逐行修正）${mixedUnitActions.length} 份` : ""),
+    );
+    for (const m of mixedUnitActions) {
+      console.log(
+        `      [mixed-unit] ${pIso} ${m.cik} ${m.name.slice(0, 32).padEnd(32)} ${m.accession} normValPct=${(m.normValPct * 100).toFixed(1)}% (仅逐行 ×${m.rowScale}，绝不放大已美元行)`,
+      );
+    }
 
-    if (apply) {
+    if (apply && periodActions.length > 0) {
       for (let i = 0; i < periodActions.length; i += 200) {
         const batch = periodActions.slice(i, i + 200);
         const hVals = batch.map((a) => Prisma.sql`(${a.accession}, ${a.holdingScale}::double precision)`);
@@ -254,6 +306,59 @@ async function main() {
         }
       }
     }
+
+    if (apply && mixedUnitActions.length > 0) {
+      for (const m of mixedUnitActions) {
+        const lo = m.rowScale === 1000 ? SCALE_THOUSANDS_MIN : SCALE_OVER_MIN;
+        const hi = m.rowScale === 1000 ? SCALE_THOUSANDS_MAX : SCALE_OVER_MAX;
+        const fixedRows = await prisma.$executeRaw`
+          WITH target_rows AS (
+            SELECT h.id
+            FROM mds.institutional_holding h
+            INNER JOIN LATERAL (
+              SELECT close
+              FROM mds.equity_daily_bar b
+              WHERE b.symbol = h.symbol
+                AND b.date <= ${period_end}::date
+                AND b.date >= ${period_end}::date - INTERVAL '10 days'
+                AND b.close >= 0.5
+              ORDER BY b.date DESC
+              LIMIT 1
+            ) px ON true
+            LEFT JOIN (
+              SELECT symbol, EXP(SUM(LN(ratio)))::double precision AS factor
+              FROM mds.equity_split
+              WHERE ex_date > ${period_end}::date AND ratio > 0
+              GROUP BY symbol
+            ) sf ON sf.symbol = h.symbol
+            WHERE h.accession = ${m.accession}
+              AND h.put_call = ''
+              AND h.shares > 0
+              AND h.value > 0
+              AND (h.value / (h.shares * COALESCE(sf.factor, 1.0))) / px.close BETWEEN ${lo} AND ${hi}
+          )
+          UPDATE mds.institutional_holding AS h
+          SET value = h.value * ${m.rowScale}::double precision, updated_at = CURRENT_TIMESTAMP
+          FROM target_rows t
+          WHERE h.id = t.id
+        `;
+        totalFixedHoldings += fixedRows;
+        // 混合单位修正小仓位后，若汇总持仓市值明显大于原官方错误混合加总值，按修正后明细总额回写 table_value_total
+        const updFiling = await prisma.$executeRaw`
+          UPDATE mds.institutional_filing AS f
+          SET table_value_total = s.sum_val, updated_at = CURRENT_TIMESTAMP
+          FROM (
+            SELECT COALESCE(SUM(value), 0)::double precision AS sum_val
+            FROM mds.institutional_holding
+            WHERE accession = ${m.accession} AND value > 0
+          ) s
+          WHERE f.accession = ${m.accession}
+            AND s.sum_val > 0
+            AND (f.table_value_total IS NULL OR f.table_value_total < s.sum_val * 0.95)
+        `;
+        totalFixedFilings += updFiling;
+      }
+    }
   }
 
   topFixes.sort((a, b) => b.adjustedVal - a.adjustedVal);
@@ -266,14 +371,14 @@ async function main() {
     }
   }
 
-  if (apply && (totalFixedAccessions > 0 || emptyLoadedRows.length > 0)) {
+  if (apply && (totalFixedAccessions > 0 || totalMixedUnitAccessions > 0 || emptyLoadedRows.length > 0)) {
     console.log("\n[3] 刷新 institutional_manager 最新快照与 Top 100 标星…");
     const refreshed = await refreshManagerLatestSnapshots({ refreshTop100Featured: true });
     console.log(`    ✓ 刷新机构 ${refreshed.updatedManagers} 家，Top100 标星 ${refreshed.top100Marked} 家`);
   }
 
   console.log(
-    `\n完成（${apply ? "已落库" : "DRY-RUN 未改库"}）：单位偏差申报 ${totalFixedAccessions} 份` +
+    `\n完成（${apply ? "已落库" : "DRY-RUN 未改库"}）：整表单位偏差 ${totalFixedAccessions} 份，混合单位逐行修正 ${totalMixedUnitAccessions} 份` +
       (apply ? `（更新持仓 ${totalFixedHoldings} 行 / 申报头 ${totalFixedFilings} 份）` : "") +
       `，耗时 ${((Date.now() - t0) / 1000).toFixed(1)}s`,
   );

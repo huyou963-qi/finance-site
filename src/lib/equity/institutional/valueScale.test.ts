@@ -102,6 +102,36 @@ describe("detectAccessionValueScale（SEC XML $1 vs $1,000 千倍单位归一化
     assert.ok(Math.abs(w - 312_129 / 999_124_702) < 1e-12);
   });
 
+  it("同一份申报混用美元（大仓位）与千元（小仓位，如 Banque Cantonale Vaudoise）时，禁止整份 ×1000 误伤重仓", () => {
+    const closeBySymbol = new Map<string, number>([
+      ["ALC", 67.1],
+      ["GOOGL", 357.37],
+      ["AVGO", 377.75],
+      ["AAA", 50],
+      ["BBB", 40],
+      ["CCC", 30],
+      ["DDD", 20],
+      ["EEE", 10],
+    ]);
+    // 3 只大仓位按真实美元（合计 $230M，ratio=1.0），5 只小仓位按千元（合计 $15K，ratio=0.001）
+    const holdings = [
+      { symbol: "ALC", putCall: "" as const, shares: 1_158_270, value: 78_402_000 },
+      { symbol: "GOOGL", putCall: "" as const, shares: 215_931, value: 77_166_000 },
+      { symbol: "AVGO", putCall: "" as const, shares: 195_945, value: 74_018_000 },
+      { symbol: "AAA", putCall: "" as const, shares: 100_000, value: 5_000 },
+      { symbol: "BBB", putCall: "" as const, shares: 100_000, value: 4_000 },
+      { symbol: "CCC", putCall: "" as const, shares: 100_000, value: 3_000 },
+      { symbol: "DDD", putCall: "" as const, shares: 100_000, value: 2_000 },
+      { symbol: "EEE", putCall: "" as const, shares: 100_000, value: 1_000 },
+    ];
+    const det = detectAccessionValueScale(holdings, closeBySymbol, {
+      tableValueTotal: 230_000_000,
+    });
+    assert.equal(det.holdingScale, 1);
+    assert.equal(det.summaryScale, 1);
+    assert.equal(det.isMixedUnit, true);
+  });
+
   it("resolveSummaryValueScale 对正常申报保持 1", () => {
     assert.equal(resolveSummaryValueScale(100_000_000, 120_000_000, 1), 1);
   });
