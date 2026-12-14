@@ -27,8 +27,21 @@ const xmlParser = new XMLParser({
   removeNSPrefix: true,
   parseTagValue: false,
   trimValues: true,
-  isArray: (tagName) => tagName === "infoTable" || tagName === "otherManager2",
+  isArray: (tagName) => {
+    const low = tagName.toLowerCase();
+    return low === "infotable" || low === "othermanager2";
+  },
 });
+
+function getPropCI(rec: Record<string, unknown> | null, name: string): unknown {
+  if (!rec) return undefined;
+  if (name in rec) return rec[name];
+  const low = name.toLowerCase();
+  for (const k of Object.keys(rec)) {
+    if (k.toLowerCase() === low) return rec[k];
+  }
+  return undefined;
+}
 
 /** 解析 13F XML 中常见日期："09-30-2025" / "2025-09-30" → "2025-09-30" */
 export function parse13fXmlDate(raw: unknown): string | null {
@@ -172,32 +185,31 @@ export function parseInfoTableXml(
 ): AggregatedInfoTableHolding[] {
   const includeOptions = opts?.includeOptions ?? true;
   const doc = asRecord(xmlParser.parse(xml));
-  const table = asRecord(doc?.informationTable) ?? doc ?? {};
-  const rawList = Array.isArray(table.infoTable)
-    ? table.infoTable
-    : table.infoTable
-      ? [table.infoTable]
-      : [];
+  const table = asRecord(getPropCI(doc, "informationTable")) ?? doc ?? {};
+  const rawInfo = getPropCI(table, "infoTable");
+  const rawList = Array.isArray(rawInfo) ? rawInfo : rawInfo ? [rawInfo] : [];
 
   const acc = new Map<string, AggregatedInfoTableHolding>();
   for (const item of rawList) {
     const rec = asRecord(item);
     if (!rec) continue;
-    const cusip = textVal(rec.cusip).toUpperCase();
+    const cusip = textVal(getPropCI(rec, "cusip")).toUpperCase();
     if (!cusip) continue;
 
-    const shrs = asRecord(rec.shrsOrPrnAmt);
-    const sshType = textVal(shrs?.sshPrnamtType).toUpperCase();
+    const shrs = asRecord(getPropCI(rec, "shrsOrPrnAmt"));
+    const sshType = textVal(getPropCI(shrs, "sshPrnamtType")).toUpperCase();
     if (sshType && sshType !== "SH") continue;
 
-    const rawPutCall = textVal(rec.putCall);
+    const rawPutCall = textVal(getPropCI(rec, "putCall"));
     const putCall = normalizePutCall(rawPutCall);
     if (rawPutCall && !putCall) continue;
     if (!includeOptions && putCall) continue;
 
-    const shares = numVal(shrs?.sshPrnamt);
-    const rawValue = numVal(rec.value);
+    const shares = numVal(getPropCI(shrs, "sshPrnamt"));
+    const rawValue = numVal(getPropCI(rec, "value"));
     if (shares == null || rawValue == null) continue;
+    // 跳过全表保密占位申报里的空占位行（如 NBIM 2026Q3: cusip=000000000, shares=0, value=0）
+    if (shares <= 0 && rawValue <= 0) continue;
 
     const valueUsd = scaleValueToUsd(rawValue, filedAtIso);
     const key = `${cusip}|${putCall}`;
@@ -206,8 +218,8 @@ export function parseInfoTableXml(
       acc.set(key, {
         cusip,
         putCall,
-        nameOfIssuer: textVal(rec.nameOfIssuer).slice(0, 256),
-        titleOfClass: textVal(rec.titleOfClass).slice(0, 128),
+        nameOfIssuer: textVal(getPropCI(rec, "nameOfIssuer")).slice(0, 256),
+        titleOfClass: textVal(getPropCI(rec, "titleOfClass")).slice(0, 128),
         shares,
         valueUsd,
       });

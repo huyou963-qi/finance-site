@@ -27,8 +27,10 @@ import {
   parsePrimaryDocXml,
   type SecDirectoryItem,
 } from "../../src/lib/equity/institutional/parse13fXml";
+import { detectAccessionValueScale } from "../../src/lib/equity/institutional/valueScale";
 import {
   loadCusipToSymbolMap,
+  loadPeriodValueScaleRefs,
   refreshManagerLatestSnapshots,
   seedCuratedManagers,
   upsertFilingsBulk,
@@ -66,6 +68,11 @@ function rawPrimaryXmlName(
   return fallback?.name ?? null;
 }
 
+type PeriodScaleRefMap = Map<
+  string,
+  { closeBySymbol: Map<string, number>; splitFactorBySymbol: Map<string, number> }
+>;
+
 async function syncOneManager(
   cik: string,
   opts: {
@@ -73,6 +80,7 @@ async function syncOneManager(
     maxFilings: number;
     force: boolean;
     cusipToSymbol: ReadonlyMap<string, string>;
+    scaleRefCache: PeriodScaleRefMap;
   },
 ): Promise<{ checked: number; ingested: number; holdings: number }> {
   const rows = await discoverSecFilings(cik, opts.since, false);
@@ -151,6 +159,51 @@ async function syncOneManager(
 
     const infoXml = await fetchSecText(`${baseDirUrl}/${infoTableXmlFile}`, 60_000);
     const parsedHoldings = parseInfoTableXml(infoXml, f.filedAt, { includeOptions: true });
+    const positiveHoldings = parsedHoldings.filter((h) => h.shares > 0 || h.valueUsd > 0);
+    const hasOfficialPositive =
+      (primaryMeta.tableValueTotalUsd != null && primaryMeta.tableValueTotalUsd > 0) ||
+      (primaryMeta.tableEntryTotal != null && primaryMeta.tableEntryTotal > 0);
+    const isEmptyPlaceholder = positiveHoldings.length === 0 && hasOfficialPositive;
+
+    if (isEmptyPlaceholder) {
+      console.warn(
+        `    ⚠ ${cik} ${f.accession} (${primaryMeta.periodEndIso}) 官方汇总>0 但无有效正持仓（${
+          primaryMeta.isConfidentialOmitted ? "SEC 全表保密占位" : "空解析异常"
+        }），标记 holdingsLoaded=false 隔离`,
+      );
+    }
+
+    // 市值单位（$1 vs $1,000）一致性校验与自动归一
+    let scaleRef = opts.scaleRefCache.get(primaryMeta.periodEndIso);
+    if (!scaleRef && positiveHoldings.length > 0) {
+      const loaded = await loadPeriodValueScaleRefs([primaryMeta.periodEndIso]);
+      scaleRef = loaded.get(primaryMeta.periodEndIso);
+      if (scaleRef) opts.scaleRefCache.set(primaryMeta.periodEndIso, scaleRef);
+    }
+
+    const scaleInput = positiveHoldings.map((h) => ({
+      symbol: opts.cusipToSymbol.get(h.cusip) ?? null,
+      putCall: h.putCall,
+      shares: h.shares,
+      value: h.valueUsd,
+    }));
+    const scaleDet = scaleRef
+      ? detectAccessionValueScale(scaleInput, scaleRef.closeBySymbol, {
+          tableValueTotal: primaryMeta.tableValueTotalUsd,
+          splitFactorBySymbol: scaleRef.splitFactorBySymbol,
+        })
+      : { holdingScale: 1 as const, summaryScale: 1 as const, matchedCount: 0, medianRatio: null };
+
+    if (scaleDet.holdingScale !== 1) {
+      console.warn(
+        `    ↻ ${cik} ${f.accession} (${primaryMeta.periodEndIso}) 检测到市值单位偏差 (matched=${scaleDet.matchedCount}, median=${scaleDet.medianRatio?.toFixed(6)})，自动 ×${scaleDet.holdingScale}（summary ×${scaleDet.summaryScale}）`,
+      );
+    }
+
+    const normalizedTableTotal =
+      primaryMeta.tableValueTotalUsd != null
+        ? primaryMeta.tableValueTotalUsd * scaleDet.summaryScale
+        : null;
 
     await upsertManagersBulk([
       {
@@ -173,9 +226,9 @@ async function syncOneManager(
         amendmentType: primaryMeta.amendmentType,
         amendmentNo: primaryMeta.amendmentNo,
         isConfidentialOmitted: primaryMeta.isConfidentialOmitted,
-        tableEntryTotal: primaryMeta.tableEntryTotal ?? parsedHoldings.length,
-        tableValueTotal: primaryMeta.tableValueTotalUsd,
-        holdingsLoaded: true,
+        tableEntryTotal: primaryMeta.tableEntryTotal ?? positiveHoldings.length,
+        tableValueTotal: normalizedTableTotal,
+        holdingsLoaded: positiveHoldings.length > 0,
         source: "sec-edgar-xml",
         primaryDocUrl: sec13fFilingIndexUrl(cik, f.accession),
       },
@@ -183,7 +236,7 @@ async function syncOneManager(
 
     const holdingRows: HoldingUpsertRow[] = [];
     const hints: CusipHintRow[] = [];
-    for (const h of parsedHoldings) {
+    for (const h of positiveHoldings) {
       const symbol = opts.cusipToSymbol.get(h.cusip) ?? null;
       holdingRows.push({
         cusip: h.cusip,
@@ -196,7 +249,7 @@ async function syncOneManager(
         submissionType: primaryMeta.submissionType,
         isAmendment: primaryMeta.isAmendment,
         shares: h.shares,
-        value: h.valueUsd,
+        value: h.valueUsd * scaleDet.holdingScale,
         accession: f.accession,
       });
       if (isValidCusip(h.cusip)) {
@@ -253,6 +306,7 @@ async function main() {
     `[sync-13f-featured] 目标机构 ${targetCiks.length} 家，since=${since}，maxFilings=${maxFilings}，force=${force}，CUSIP桥=${cusipToSymbol.size}`,
   );
 
+  const scaleRefCache: PeriodScaleRefMap = new Map();
   let ingestedFilings = 0;
   let totalHoldings = 0;
   let failed = 0;
@@ -261,7 +315,7 @@ async function main() {
   for (let i = 0; i < targetCiks.length; i++) {
     const cik = targetCiks[i]!;
     try {
-      const res = await syncOneManager(cik, { since, maxFilings, force, cusipToSymbol });
+      const res = await syncOneManager(cik, { since, maxFilings, force, cusipToSymbol, scaleRefCache });
       if (res.ingested > 0) {
         touchedCiks.push(cik);
         ingestedFilings += res.ingested;

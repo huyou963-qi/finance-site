@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  classifyPortfolioHealth,
   diffPortfoliosQoQ,
+  expectedPrevQuarterEnd,
+  isAdjacentQuarter,
+  reconcileStockHoldersQoQ,
   resolveEffectivePortfolio,
   selectEffectiveFilings,
   splitFactorBetweenPeriods,
   type FilingHeaderInput,
   type HoldingItemInput,
+  type StockFilerHoldingInput,
+  type ValidFilerPeriodMeta,
 } from "./effectivePortfolio";
 
 function mkFiling(overrides: Partial<FilingHeaderInput> & { accession: string; filedAtIso: string }): FilingHeaderInput {
@@ -199,5 +205,153 @@ describe("diffPortfoliosQoQ（跨季调仓对比与拆股归一）", () => {
     const googl = diff.rows.find((r) => r.symbol === "GOOGL")!;
     assert.equal(googl.action, "new");
     assert.equal(googl.sharesDeltaPct, null);
+  });
+});
+
+describe("季度连续性、空解析隔离与个股跨季股东对账（P0/P2 核心口径）", () => {
+  it("expectedPrevQuarterEnd 与 isAdjacentQuarter 准确识别连续季度与跨季断档", () => {
+    assert.equal(expectedPrevQuarterEnd("2026-09-30"), "2026-06-30");
+    assert.equal(expectedPrevQuarterEnd("2026-03-31"), "2025-12-31");
+    assert.equal(isAdjacentQuarter("2026-06-30", "2026-09-30"), true);
+    assert.equal(isAdjacentQuarter("2025-12-31", "2026-03-31"), true);
+    // Janus Henderson 缺失 2026-06-30：2026-03-31 → 2026-09-30 间隔 183 天，非相邻季
+    assert.equal(isAdjacentQuarter("2026-03-31", "2026-09-30"), false);
+  });
+
+  it("classifyPortfolioHealth 隔离 NBIM 全表保密占位申报与非保密空解析申报", () => {
+    const nbim = classifyPortfolioHealth({
+      effectiveFilingCount: 1,
+      officialTotalValue: 1_011_453_007_122,
+      officialEntryTotal: 1490,
+      isConfidentialOmitted: true,
+      positiveHoldingCount: 0,
+    });
+    assert.equal(nbim.status, "confidential_placeholder");
+    assert.equal(nbim.isQuarantined, true);
+    assert.ok(nbim.warning);
+
+    const broken = classifyPortfolioHealth({
+      effectiveFilingCount: 1,
+      officialTotalValue: 500_000_000,
+      officialEntryTotal: 42,
+      isConfidentialOmitted: false,
+      positiveHoldingCount: 0,
+    });
+    assert.equal(broken.status, "empty_parse_anomaly");
+    assert.equal(broken.isQuarantined, true);
+
+    const ok = classifyPortfolioHealth({
+      effectiveFilingCount: 1,
+      officialTotalValue: 500_000_000,
+      officialEntryTotal: 42,
+      isConfidentialOmitted: false,
+      positiveHoldingCount: 42,
+    });
+    assert.equal(ok.status, "ok");
+    assert.equal(ok.isQuarantined, false);
+  });
+
+  it("reconcileStockHoldersQoQ：早鸟期未同步不判 sold、真清仓取当期 filedAt、缺季机构标 reappeared、主动汇总与净流入准确", () => {
+    const mkH = (overrides: Partial<StockFilerHoldingInput> & { filerCik: string; shares: number; value: number }): StockFilerHoldingInput => ({
+      canonicalName: `MGR ${overrides.filerCik}`,
+      displayNameZh: null,
+      displayNameEn: null,
+      managerType: "active_long",
+      isCurated: false,
+      isFeatured: false,
+      tableValueTotal: 100_000_000,
+      filedAtIso: "2026-11-14",
+      fromAmendment: false,
+      primaryDocUrl: `https://sec.example/${overrides.filerCik}/q3`,
+      ...overrides,
+    });
+
+    // Q2（上期）持仓
+    const prevHoldings: StockFilerHoldingInput[] = [
+      // 1) Greenhaven：Q2 持有，但 Q3 尚未同步 → 绝不能判 sold！
+      mkH({ filerCik: "0000846222", shares: 2_000_000, value: 200_000_000, filedAtIso: "2026-08-14", primaryDocUrl: "https://sec.example/greenhaven/q2" }),
+      // 2) 真清仓主动基金：Q2 持有 100,000 股，Q3 已有效申报但持仓为 0 → 真实 sold，且 filedAt 取 Q3 申报日！
+      mkH({ filerCik: "0000000002", shares: 100_000, value: 10_000_000, filedAtIso: "2026-08-14", primaryDocUrl: "https://sec.example/seller/q2" }),
+      // 3) 主动增持机构：Q2 100,000 → Q3 150,000 (+50,000)
+      mkH({ filerCik: "0000000003", shares: 100_000, value: 10_000_000, filedAtIso: "2026-08-14" }),
+      // 4) 被动巨头 Vanguard：Q2 500,000 → Q3 600,000 (+100,000)，计入 matched，但不计入 activeSummary
+      mkH({ filerCik: "0002100119", managerType: "passive", shares: 500_000, value: 50_000_000, filedAtIso: "2026-08-14" }),
+    ];
+
+    // Q3（当期）持仓
+    const curHoldings: StockFilerHoldingInput[] = [
+      mkH({ filerCik: "0000000003", shares: 150_000, value: 18_000_000, filedAtIso: "2026-11-12" }),
+      mkH({ filerCik: "0002100119", managerType: "passive", shares: 600_000, value: 72_000_000, filedAtIso: "2026-11-13" }),
+      // 5) 真实新建仓主动基金：Q2 有有效申报（未持该股），Q3 买入 80,000 股
+      mkH({ filerCik: "0000000005", managerType: "hedge_fund", shares: 80_000, value: 9_600_000, filedAtIso: "2026-11-14" }),
+      // 6) Janus Henderson：Q2 缺报（不在 prevValidCiks），Q3 恢复出现 → 标 reappeared，不计入 new/matched/active 净买入！
+      mkH({ filerCik: "0001274173", shares: 300_000, value: 36_000_000, filedAtIso: "2026-11-16" }),
+    ];
+
+    const curValidFilingsByCik = new Map<string, ValidFilerPeriodMeta>([
+      ["0000000002", { filerCik: "0000000002", latestFiledAtIso: "2026-11-10", hasAmendment: false, primaryDocUrl: "https://sec.example/seller/q3", officialTotalValue: 80_000_000 }],
+      ["0000000003", { filerCik: "0000000003", latestFiledAtIso: "2026-11-12", hasAmendment: false, primaryDocUrl: "https://sec.example/0000000003/q3", officialTotalValue: 100_000_000 }],
+      ["0002100119", { filerCik: "0002100119", latestFiledAtIso: "2026-11-13", hasAmendment: false, primaryDocUrl: "https://sec.example/vanguard/q3", officialTotalValue: 500_000_000 }],
+      ["0000000005", { filerCik: "0000000005", latestFiledAtIso: "2026-11-14", hasAmendment: false, primaryDocUrl: "https://sec.example/0000000005/q3", officialTotalValue: 100_000_000 }],
+      ["0001274173", { filerCik: "0001274173", latestFiledAtIso: "2026-11-16", hasAmendment: false, primaryDocUrl: "https://sec.example/jh/q3", officialTotalValue: 200_000_000 }],
+    ]);
+    // 注意：0000846222 (Greenhaven) 不在 curValidFilingsByCik；0001274173 (Janus Henderson) 不在 prevValidCiks；0000000005 在 prevValidCiks（上期申报过但未持本股）
+    const prevValidCiks = new Set<string>(["0000846222", "0000000002", "0000000003", "0002100119", "0000000005"]);
+
+    const res = reconcileStockHoldersQoQ({
+      prevPeriod: "2026-06-30",
+      curHoldings,
+      prevHoldings,
+      curValidFilingsByCik,
+      prevValidCiks,
+      sfPrevToCur: 1,
+      sfCurToNow: 1,
+      sharesOutstanding: 10_000_000,
+      coverageAdequate: false,
+      periodClosePrice: 120,
+    });
+
+    // 1) Greenhaven 未同步 Q3 → 被排除出 holders，计入 unfiledPrevHolderCount
+    assert.equal(res.holders.find((h) => h.filerCik === "0000846222"), undefined);
+    assert.equal(res.matched.unfiledPrevHolderCount, 1);
+
+    // 2) 真清仓基金 → action="sold", sharesDeltaPct=-1, filedAt 为 Q3 真实申报日 2026-11-10
+    const seller = res.holders.find((h) => h.filerCik === "0000000002")!;
+    assert.equal(seller.action, "sold");
+    assert.equal(seller.sharesDelta, -100_000);
+    assert.equal(seller.sharesDeltaPct, -1);
+    assert.equal(seller.filedAt, "2026-11-10");
+    assert.equal(seller.primaryDocUrl, "https://sec.example/seller/q3");
+
+    // 3) Janus Henderson 上期缺失 → action="reappeared", sharesDelta=null, 不计入 new
+    const jh = res.holders.find((h) => h.filerCik === "0001274173")!;
+    assert.equal(jh.action, "reappeared");
+    assert.equal(jh.sharesDelta, null);
+    assert.equal(jh.prevSharesAdjusted, null);
+    assert.equal(res.matched.reappearedHolderCount, 1);
+
+    // 4) 真实新建仓 → action="new"
+    const buyer = res.holders.find((h) => h.filerCik === "0000000005")!;
+    assert.equal(buyer.action, "new");
+    assert.equal(buyer.sharesDelta, 80_000);
+
+    // 5) 同机构匹配汇总（含被动：#2 -100k, #3 +50k, Vanguard +100k, #5 +80k → prev=700k, cur=830k, net=+130k）
+    assert.equal(res.matched.matchedFilerCount, 4);
+    assert.equal(res.matched.matchedPrevShares, 700_000);
+    assert.equal(res.matched.matchedCurShares, 830_000);
+    assert.equal(res.matched.matchedNetSharesDelta, 130_000);
+    assert.ok(Math.abs((res.matched.matchedNetSharesDeltaPct ?? 0) - 130_000 / 700_000) < 1e-9);
+
+    // 6) 主动机构汇总（排除 Vanguard 与 reappeared Janus Henderson：#2 -100k, #3 +50k, #5 +80k → net=+30k，2 买 vs 1 卖，净流入 +$3.6M）
+    assert.equal(res.activeSummary.activeHolderCount, 3); // 当期持仓主动机构：#3, #5, Janus Henderson
+    assert.equal(res.activeSummary.matchedActiveFilerCount, 3); // 匹配主动机构：#2, #3, #5
+    assert.equal(res.activeSummary.buyersCount, 2); // #3 add + #5 new
+    assert.equal(res.activeSummary.sellersCount, 1); // #2 sold
+    assert.equal(res.activeSummary.newBuyers, 1);
+    assert.equal(res.activeSummary.addBuyers, 1);
+    assert.equal(res.activeSummary.soldSellers, 1);
+    assert.equal(res.activeSummary.netSharesDelta, 30_000);
+    assert.ok(Math.abs((res.activeSummary.netSharesDeltaPct ?? 0) - 30_000 / 200_000) < 1e-9);
+    assert.equal(res.activeSummary.estimatedNetFlowUsd, 30_000 * 120);
   });
 });

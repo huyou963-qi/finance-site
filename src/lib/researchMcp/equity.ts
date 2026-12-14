@@ -769,16 +769,27 @@ export const get13fManagerPortfolioInput = z.object({
     .describe("SEC 10 位 CIK（可省略前导零），可先调用 search_13f_managers 获取。"),
   periodEnd: day.optional().describe("报告期末（YYYY-MM-DD，如 2026-06-30）；默认该机构最新有效报告期。"),
   asOf: day.optional().describe("严格 PIT 截止日（YYYY-MM-DD），仅纳入 filedAt <= asOf 的申报与修正。"),
-  action: z.enum(["all", "new", "add", "unchanged", "trim", "sold"]).default("all"),
+  action: z.enum(["all", "new", "add", "unchanged", "trim", "sold", "reappeared"]).default("all"),
   assetKind: z.enum(["all", "stock", "option"]).default("all"),
   query: z.string().trim().min(1).max(80).optional().describe("按代码、发行人名称或 CUSIP 筛选组合持仓。"),
+  symbols: z.array(z.string().trim().min(1).max(16)).min(1).max(50).optional()
+    .describe("按美股/ETF 代码批量过滤该机构持仓（最多 50 只，如 [\"DHI\",\"LEN\",\"PHM\",\"TOL\"]），免去多次分页。"),
   offset: z.number().int().min(0).max(5000).default(0),
-  limit: z.number().int().min(1).max(50).default(25),
+  limit: z.number().int().min(1).max(100).default(25),
 }).strict();
 
 export function prepareGet13fManagerPortfolio(input: z.output<typeof get13fManagerPortfolioInput>) {
   const cik = normalizeCik(input.cik);
   if (!cik) throw new MarketError("INVALID_INPUT", "CIK 格式无效，应为纯数字（例如 0001067983）");
+  let normalizedSymbols: string[] | undefined;
+  if (input.symbols?.length) {
+    normalizedSymbols = [];
+    for (const raw of input.symbols) {
+      const sym = normalizeUsTicker(raw);
+      if (!sym) throw new MarketError("INVALID_INPUT", `美股代码无效：${raw}`);
+      normalizedSymbols.push(sym);
+    }
+  }
   return {
     cost: 2,
     run: async () => {
@@ -788,6 +799,7 @@ export function prepareGet13fManagerPortfolio(input: z.output<typeof get13fManag
         action: input.action,
         assetKind: input.assetKind,
         q: input.query,
+        symbols: normalizedSymbols,
         offset: input.offset,
         limit: input.limit,
       });
@@ -814,6 +826,7 @@ export function prepareGet13fManagerPortfolio(input: z.output<typeof get13fManag
         periodEnd: data.periodEnd,
         prevPeriodEnd: data.prevPeriodEnd,
         availablePeriods: data.availablePeriods.slice(0, 16),
+        ...(data.anomalousPeriods.length ? { anomalousPeriods: data.anomalousPeriods.slice(0, 8) } : {}),
         filing: {
           ...data.filing,
           primaryDocUrl: safeFilingUrl(data.filing.primaryDocUrl) ?? data.filing.primaryDocUrl,
@@ -827,7 +840,7 @@ export function prepareGet13fManagerPortfolio(input: z.output<typeof get13fManag
         nextOffset,
         holdings: data.holdings,
         methodologyNote:
-          "SEC Form 13F 仅覆盖美国 13(f) 证券多头与挂牌期权，不含空头、现金、非美股普通股与保密申请豁免项；环比股数已做拆股对齐；postPeriodReturn 为季末收盘至最新收盘参考涨跌幅，并非机构真实持仓成本盈亏。",
+          "SEC Form 13F 仅覆盖美国 13(f) 证券多头与挂牌期权，不含空头、现金、非美股普通股与保密申请豁免项；RESTATEMENT 已彻底作废原报，NEW HOLDINGS 已追加合并；空解析/全表保密占位申报已打标隔离不参与环比；若缺少上一连续报告期则自动暂停环比（prevPeriodEnd=null）；环比股数已做拆股对齐；postPeriodReturn 为季末收盘至最新收盘参考涨跌幅，并非机构真实持仓成本盈亏。",
         websiteUrl: absoluteUrl(`/equity/institutions/${cik}`),
       };
     },
@@ -870,6 +883,7 @@ export function prepareGetStock13fHolders(input: z.output<typeof getStock13fHold
         coverageAdequate: data.summary.coverageAdequate,
         marketFilerCount: data.summary.marketFilerCount,
         summary: data.summary,
+        activeSummary: data.activeSummary,
         history: data.history.slice(-12),
         totalFiltered: data.totalFiltered,
         offset: input.offset,
@@ -881,7 +895,7 @@ export function prepareGetStock13fHolders(input: z.output<typeof getStock13fHold
           managerUrl: absoluteUrl(`/equity/institutions/${h.filerCik}`),
         })),
         methodologyNote:
-          "个股 13F 统计仅计普通股正股（排除 Put/Call 期权）；当 coverageAdequate=false 时该报告期处于申报季早期，尚未覆盖全市场机构。",
+          "个股 13F 统计仅计普通股正股（排除 Put/Call 期权），与机构组合共用同一套 effectiveAccessions 语义（RESTATEMENT 作废原报，空解析/保密占位申报已隔离）。仅当机构在当期存在有效申报且持股为 0 时才标 sold，尚未同步当期的机构已自动排除出变动统计（见 unfiledPrevHolderCount）；上期缺失有效申报的机构标为 reappeared 且不计入 new/adds 或环比净变动。summary.matched* 与 activeSummary 均基于「当期与上期均有有效申报的同机构匹配样本」计算（在 coverageAdequate=false 早鸟期同样无偏），activeSummary.estimatedNetFlowUsd = 匹配主动机构净增减股数 × 报告期末收盘价。多类股流通股本按 sharesBasis（outstanding/diluted/basic/implied_market_cap）透明标明，history 附每期 marketFilerCount 供判断跨期可比性。",
         websiteUrl: absoluteUrl(`/equity/stocks/${encodeURIComponent(data.symbol)}`),
       };
     },

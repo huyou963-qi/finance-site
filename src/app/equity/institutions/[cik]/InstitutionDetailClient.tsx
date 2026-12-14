@@ -256,6 +256,12 @@ export function InstitutionDetailClient({ cik }: { cik: string }) {
             ) : null}
           </div>
 
+          {data.filing.dataQualityWarning || data.filing.priorQuarterNote ? (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-500">
+              {data.filing.dataQualityWarning ?? data.filing.priorQuarterNote}
+            </div>
+          ) : null}
+
           {/* 4 张核心 KPI 卡 */}
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
             <div className="rounded-xl border border-fs-border bg-fs-surface p-4">

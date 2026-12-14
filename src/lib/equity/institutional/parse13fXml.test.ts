@@ -126,6 +126,21 @@ describe("parseInfoTableXml", () => {
     const stocksOnly = parseInfoTableXml(xml, "2025-11-14", { includeOptions: false });
     assert.equal(stocksOnly.length, 1);
   });
+
+  it("忽略全表保密占位申报里的零股零值占位行（如 NBIM 2026Q3 cusip=000000000）", () => {
+    const nbimPlaceholderXml = `<?xml version="1.0" encoding="UTF-8"?>
+    <informationTable xmlns="http://www.sec.gov/edgar/document/thirteenf/informationtable">
+      <infoTable>
+        <nameOfIssuer>NA</nameOfIssuer>
+        <titleOfClass>NA</titleOfClass>
+        <cusip>000000000</cusip>
+        <value>0</value>
+        <shrsOrPrnAmt><sshPrnamt>0</sshPrnamt><sshPrnamtType>SH</sshPrnamtType></shrsOrPrnAmt>
+      </infoTable>
+    </informationTable>`;
+    const rows = parseInfoTableXml(nbimPlaceholderXml, "2026-11-13", { includeOptions: true });
+    assert.equal(rows.length, 0);
+  });
 });
 
 describe("find13fInfoTableXmlName", () => {

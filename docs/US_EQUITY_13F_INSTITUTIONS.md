@@ -17,8 +17,13 @@
    - `RESTATEMENT`：整份替换同报告期此前的原报或更早重述；
    - `NEW HOLDINGS`：增补持仓（典型场景：SEC 获批保密持仓事后解密），**追加合并**到基座申报，绝不覆盖原报；
    - **研究视图 vs PIT 视图同源**：传 `asOf` 时严格截断 `filedAt <= asOf`（无前视）；不传时返回截至当前最终生效组合，并在来自修正报的行上标出 `fromAmendment` 与实际 `filedAt`。
-2. **金额单位归一**：沿用 `scaleValueToUsd`（`filedAt < 2023-01-03` 按千元 ×1000 归一为美元；`>= 2023-01-03` 为元）。
-3. **拆股归一跨季对比**：`diffPortfoliosQoQ` 将上期持股数按 `(prevPeriodEnd, curPeriodEnd]` 区间内 `mds.equity_split` 乘数调整到当期刻度后再判定 `new / add / unchanged / trim / sold`，杜绝拆股导致的假增仓。
+2. **金额单位归一**：沿用 `scaleValueToUsd`（`filedAt < 2023-01-03` 按千元 ×1000 归一为美元；`>= 2023-01-03` 为元），并叠加 `valueScale.ts` 季末收盘价一致性校验（自动检测并修正 2023 年后仍按千元错报或千倍多乘的个别机构申报，涵盖入库、读时兜底与历史修复脚本 `equity:fix-13f-quality`）。
+3. **跨季对比、同机构匹配与异常隔离**：
+   - `diffPortfoliosQoQ` 与 `reconcileStockHoldersQoQ` 将上期持股数按 `(prevPeriodEnd, curPeriodEnd]` 区间内 `mds.equity_split` 乘数调整到当期刻度；
+   - 个股股东视图与机构组合共用同一套 `effectiveAccessions` 语义（`RESTATEMENT` 彻底作废原报，`NEW HOLDINGS` 追加合并）；
+   - 官方总市值 > 0 但正持仓为 0 的空解析/全表保密占位申报（如 NBIM 保密占位）自动打标隔离，不参与环比；
+   - 仅当机构在当期存在有效非隔离申报且持股为 0 时才标 `sold`，尚未同步当期的机构排除出减仓统计（`unfiledPrevHolderCount`）；上期缺失有效申报的机构标为 `reappeared` 且不计入 `new`/净变动；
+   - 个股接口透出无偏同机构匹配口径（`matchedFilerCount`/`matchedNetSharesDelta`/`matchedNetSharesDeltaPct`）、排除被动巨头的主动机构汇总块（`activeSummary`，含期末价估算净流入）与每期 `history[].marketFilerCount`；多类股流通股本沿用 `resolveValuationSharesFromHistory` 补齐 `ownershipPct` 与 `sharesBasis`。
 4. **分层保留与重点机构池**：
    - 重点机构池 = 代码精选明星名单（`src/lib/equity/institutional/featuredManagers.ts`，84 家经 SEC 核验的明星大师/对冲/华人/被动/主权机构，含 2026 先锋领航拆分实体组）∪ 每季全市场 AUM Top 100（去重约 150 家）；
    - 重点机构享有**每日 EDGAR XML 快轨直抓**与**全历史 100% 全部持仓行（含 `symbol=null` 与期权）保留**；
@@ -40,7 +45,11 @@ npm run quant:sync-13f -- --datasets=2
 npm run equity:sync-13f-featured -- --latest
 npm run equity:sync-13f-featured -- --ciks=0001067983,0001759760 --since=2024-01-01
 
-# 5. 数据质量验收（四表覆盖、伯克希尔官方权重 sanity、跨季拆股调仓、CIK 规范）
+# 5. 存量质量巡检与修复（默认 --dry-run，加 --apply 正式修正千倍单位偏差与空占位隔离）
+npm run equity:fix-13f-quality
+npm run equity:fix-13f-quality -- --apply
+
+# 6. 数据质量验收（四表覆盖、伯克希尔官方权重 sanity、跨季拆股调仓、CIK 规范、空占位与千倍单位校验）
 npm run equity:verify-13f
 ```
 

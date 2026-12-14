@@ -1150,6 +1150,13 @@ test("13F institutional tools are feature-gated by equity-institutions, read-onl
   assert.equal(badCik.result.isError, true);
   assert.equal(badCik.result.structuredContent.error.code, "INVALID_INPUT");
 
+  const badBatchSym = await send("tools/call", {
+    name: "get_13f_manager_portfolio",
+    arguments: { cik: "0001067983", symbols: ["AAPL", "600519.SH"] },
+  }, with13fUser);
+  assert.equal(badBatchSym.result.isError, true);
+  assert.equal(badBatchSym.result.structuredContent.error.code, "INVALID_INPUT");
+
   const badTicker = await send("tools/call", {
     name: "get_stock_13f_holders",
     arguments: { symbol: "600519.SH" },

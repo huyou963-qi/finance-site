@@ -11,7 +11,7 @@ import {
 
 type Ctx = { params: Promise<{ cik: string }> };
 
-const VALID_ACTIONS = new Set(["all", "new", "add", "trim", "sold", "unchanged"]);
+const VALID_ACTIONS = new Set(["all", "new", "add", "trim", "sold", "unchanged", "reappeared"]);
 const VALID_ASSET_KINDS = new Set(["all", "stock", "option"]);
 
 export async function GET(req: NextRequest, ctx: Ctx) {
@@ -36,6 +36,17 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   const rawAsset = (sp.get("assetKind") ?? "all").trim().toLowerCase();
   const assetKind = (VALID_ASSET_KINDS.has(rawAsset) ? rawAsset : "all") as "all" | "stock" | "option";
   const q = (sp.get("q") ?? "").trim().slice(0, 64);
+  const rawSymbols = sp.get("symbols");
+  const symbols = rawSymbols
+    ? [
+        ...new Set(
+          rawSymbols
+            .split(",")
+            .map((s) => s.trim().toUpperCase())
+            .filter((s) => /^[A-Z0-9.\-]{1,16}$/.test(s)),
+        ),
+      ].slice(0, 50)
+    : undefined;
   const offset = parseIntParam(sp.get("offset"), 0, 0, 50_000);
   const limit = parseIntParam(sp.get("limit"), 100, 1, 200);
 
@@ -46,6 +57,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       action,
       assetKind,
       q,
+      symbols,
       offset,
       limit,
     });

@@ -156,6 +156,8 @@
   "清仓家数": "Full exits",
   "热门新建仓 Top 20": "Top 20 new initiations",
   "净变动 {sh} 股": "Net {sh} shares",
+  "同机构匹配 {n} 家（净变动 {sh} 股）": "Matched {n} filers (net {sh} shares)",
+  "恢复持仓": "Reappeared",
   "申报总市值": "Reported value",
   "申报类型": "Form type",
   "站内暂未同步 {sym} 的 13F 机构持仓记录。": "No 13F institutional holdings synced yet for {sym}.",

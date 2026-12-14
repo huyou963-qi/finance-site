@@ -64,6 +64,8 @@ export function actionLabel(action: PositionAction, tr: Tr): string {
       return tr("清仓");
     case "unchanged":
       return tr("不变");
+    case "reappeared":
+      return tr("恢复持仓");
   }
 }
 
@@ -79,6 +81,8 @@ export function actionBadgeClass(action: PositionAction): string {
       return "bg-red-500/15 text-red-400";
     case "unchanged":
       return "bg-fs-elevated text-fs-muted";
+    case "reappeared":
+      return "bg-sky-500/15 text-sky-400";
   }
 }
 

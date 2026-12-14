@@ -22,6 +22,7 @@
 import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../../src/lib/prisma";
 import { SP500_INDEX_CODE } from "../../src/lib/equity/equitySecurities";
 import {
@@ -34,9 +35,11 @@ import {
   splitTsv,
   type PutCall,
 } from "../../src/lib/quant/thirteenF";
+import { detectAccessionValueScale } from "../../src/lib/equity/institutional/valueScale";
 import {
   loadCusipToSymbolMap,
   loadFeaturedCikSet,
+  loadPeriodValueScaleRefs,
   refreshManagerLatestSnapshots,
   seedCuratedManagers,
   upsertFilingsBulk,
@@ -155,6 +158,15 @@ async function ingestZip(
   await upsertManagersBulk(managerRows);
   const filingsWritten = await upsertFilingsBulk(filingRows);
 
+  // 1.5) 预载该 zip 覆盖的所有报告期收盘价与拆股因子，用于按申报检测并修正 $1 vs $1,000 千倍单位偏差
+  const distinctPeriods = [...new Set([...submissions.values()].map((m) => m.periodIso))];
+  const scaleRefsByPeriod = await loadPeriodValueScaleRefs(distinctPeriods);
+  const filingTotalByAcc = new Map<string, number | null>(
+    filingRows.map((f) => [f.accession, f.tableValueTotal]),
+  );
+  const summaryScaleUpdates: { accession: string; scale: number }[] = [];
+  let scaledAccessions = 0;
+
   // 2) 流式扫 INFOTABLE.tsv：按 accession 边界聚合 (cusip, putCall) 并分批写库
   console.log(`    直接从 zip 流式读 INFOTABLE（不落临时文件）…`);
   const FLUSH_ROWS = 20_000;
@@ -186,22 +198,56 @@ async function ingestZip(
     const meta = submissions.get(curAcc);
     if (meta) {
       const cov = coverpages.get(curAcc);
-      loadedAccessions.add(curAcc);
-      for (const e of accMap.values()) {
-        pending.push({
-          cusip: e.cusip,
-          putCall: e.putCall,
+      const positiveEntries = [...accMap.values()]
+        .map((e) => ({
+          ...e,
           symbol: ctx.cusipToSymbol.get(e.cusip) ?? null,
-          filerCik: meta.cik,
-          filerName: cov?.filerName ?? null,
-          periodEndIso: meta.periodIso,
-          filedAtIso: meta.filedIso,
-          submissionType: meta.submissionType,
-          isAmendment: cov?.isAmendment ?? meta.submissionType.endsWith("/A"),
-          shares: e.shares,
-          value: scaleValueToUsd(e.value, meta.filedIso),
-          accession: curAcc,
-        });
+          valueUsd: scaleValueToUsd(e.value, meta.filedIso),
+        }))
+        .filter((e) => e.shares > 0 || e.valueUsd > 0);
+
+      if (positiveEntries.length > 0) {
+        const ref = scaleRefsByPeriod.get(meta.periodIso);
+        const det = ref
+          ? detectAccessionValueScale(
+              positiveEntries.map((e) => ({
+                symbol: e.symbol,
+                putCall: e.putCall,
+                shares: e.shares,
+                value: e.valueUsd,
+              })),
+              ref.closeBySymbol,
+              {
+                tableValueTotal: filingTotalByAcc.get(curAcc) ?? null,
+                splitFactorBySymbol: ref.splitFactorBySymbol,
+              },
+            )
+          : { holdingScale: 1 as const, summaryScale: 1 as const, matchedCount: 0, medianRatio: null };
+
+        if (det.holdingScale !== 1) {
+          scaledAccessions++;
+          if (det.summaryScale !== 1) {
+            summaryScaleUpdates.push({ accession: curAcc, scale: det.summaryScale });
+          }
+        }
+
+        loadedAccessions.add(curAcc);
+        for (const e of positiveEntries) {
+          pending.push({
+            cusip: e.cusip,
+            putCall: e.putCall,
+            symbol: e.symbol,
+            filerCik: meta.cik,
+            filerName: cov?.filerName ?? null,
+            periodEndIso: meta.periodIso,
+            filedAtIso: meta.filedIso,
+            submissionType: meta.submissionType,
+            isAmendment: cov?.isAmendment ?? meta.submissionType.endsWith("/A"),
+            shares: e.shares,
+            value: e.valueUsd * det.holdingScale,
+            accession: curAcc,
+          });
+        }
       }
     }
     finalizedAcc.add(curAcc);
@@ -274,8 +320,21 @@ async function ingestZip(
     });
   }
 
+  if (summaryScaleUpdates.length) {
+    for (let i = 0; i < summaryScaleUpdates.length; i += 500) {
+      const batch = summaryScaleUpdates.slice(i, i + 500);
+      const vals = batch.map((u) => Prisma.sql`(${u.accession}, ${u.scale}::double precision)`);
+      await prisma.$executeRaw`
+        UPDATE "mds"."institutional_filing" AS f
+        SET "table_value_total" = f."table_value_total" * v.scale, "updated_at" = CURRENT_TIMESTAMP
+        FROM (VALUES ${Prisma.join(vals)}) AS v(accession, scale)
+        WHERE f."accession" = v.accession AND f."table_value_total" IS NOT NULL
+      `;
+    }
+  }
+
   console.log(
-    `    INFOTABLE 扫 ${scanned} 行，留存 ${kept}，写持仓 ${written} 行，申报头 ${filingsWritten} 份（已载入明细 ${loadedList.length} 份）`,
+    `    INFOTABLE 扫 ${scanned} 行，留存 ${kept}，写持仓 ${written} 行，申报头 ${filingsWritten} 份（已载入明细 ${loadedList.length} 份，自动修正单位偏差 ${scaledAccessions} 份）`,
   );
 
   for (const p of [subPath, covPath, ...(sumPath ? [sumPath] : [])]) {

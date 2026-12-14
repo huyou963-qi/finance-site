@@ -505,9 +505,9 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
     prepareOwnershipMonitor);
   register("search_13f_managers", "按机构中英文名、基金经理别名（如 巴菲特、段永平、高瓴、Berkshire）或 CIK 搜索 SEC Form 13F 申报机构，返回 CIK、最新报告期、持仓总市值和站内链接。", search13fManagersInput, "equity-institutions",
     prepareSearch13fManagers);
-  register("get_13f_manager_portfolio", "按 SEC 10 位 CIK 读取某机构指定季度（或严格 PIT asOf）的 13F 完整有效持仓组合、环比增减仓（拆股对齐）、行业分布、历史 AUM 及 SEC 原文链接。支持按动作、正股/期权和关键词筛选分页。", get13fManagerPortfolioInput, "equity-institutions",
+  register("get_13f_manager_portfolio", "按 SEC 10 位 CIK 读取某机构指定季度（或严格 PIT asOf）的 13F 完整有效持仓组合、环比增减仓（拆股对齐）、行业分布、历史 AUM 及 SEC 原文链接。支持按动作、正股/期权、关键词及 symbols 代码数组批量过滤分页。", get13fManagerPortfolioInput, "equity-institutions",
     prepareGet13fManagerPortfolio);
-  register("get_stock_13f_holders", "查询一只美股在指定季度（或严格 PIT asOf）的 SEC Form 13F 机构股东汇总、历史趋势及重仓/增持/减持/精选机构明细（仅计正股）。支持 activeOnly 排除被动指数巨头。", getStock13fHoldersInput, "equity-institutions",
+  register("get_stock_13f_holders", "查询一只美股在指定季度（或严格 PIT asOf）的 SEC Form 13F 机构股东汇总（含同机构匹配口径 matched* 与排除被动巨头的主动汇总块 activeSummary）、附 marketFilerCount 的历史趋势，以及重仓/增持/减持/精选机构明细（仅计正股）。支持 activeOnly 排除被动指数巨头。", getStock13fHoldersInput, "equity-institutions",
     prepareGetStock13fHolders);
 
   register("compare_industries", "比较美股板块 ETF 或自定义同业篮子（传入 symbols 或 baskets，如 [\"DHI\",\"LEN\",\"PHM\",\"NVR\",\"TOL\"]）的聚合财务：输出营收增速、毛利率中位数、净利率、经营现金流、自由现金流与总净债务。",

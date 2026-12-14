@@ -84,7 +84,86 @@ export type EffectivePortfolio = {
   holdings: EffectiveHoldingRow[];
 };
 
-export type PositionAction = "new" | "add" | "unchanged" | "trim" | "sold";
+export type PositionAction = "new" | "add" | "unchanged" | "trim" | "sold" | "reappeared";
+
+export type PortfolioHealthStatus =
+  | "ok"
+  | "confidential_placeholder"
+  | "empty_parse_anomaly";
+
+export type PortfolioHealthAssessment = {
+  status: PortfolioHealthStatus;
+  /** 是否应打标隔离、禁止参与环比增减仓统计 */
+  isQuarantined: boolean;
+  warning: string | null;
+};
+
+const DAY_MS = 86_400_000;
+
+/**
+ * 标准 13F 季末日（03-31 / 06-30 / 09-30 / 12-31）的上一连续报告期；非标准日返回 null。
+ */
+export function expectedPrevQuarterEnd(periodEndIso: string): string | null {
+  const m = /^(\d{4})-(03-31|06-30|09-30|12-31)$/.exec(periodEndIso.trim());
+  if (!m) return null;
+  const year = Number(m[1]);
+  switch (m[2]) {
+    case "03-31":
+      return `${year - 1}-12-31`;
+    case "06-30":
+      return `${year}-03-31`;
+    case "09-30":
+      return `${year}-06-30`;
+    case "12-31":
+      return `${year}-09-30`;
+    default:
+      return null;
+  }
+}
+
+/**
+ * 判断两个报告期末是否为相邻连续季度（严格满足 60–105 天间隔，排除跨季断档）。
+ */
+export function isAdjacentQuarter(prevPeriodEndIso: string, curPeriodEndIso: string): boolean {
+  const prevMs = Date.parse(`${prevPeriodEndIso}T00:00:00Z`);
+  const curMs = Date.parse(`${curPeriodEndIso}T00:00:00Z`);
+  if (!Number.isFinite(prevMs) || !Number.isFinite(curMs)) return false;
+  const days = (curMs - prevMs) / DAY_MS;
+  return days >= 60 && days <= 105;
+}
+
+/**
+ * 检测空解析或全表保密占位申报（例如 NBIM 2026-09-30 官方汇总 $1,011B 但正持仓数 = 0）。
+ * 命中时打标隔离，不参与跨季环比，杜绝触发全市场 -100% 假清仓 / 假新建。
+ */
+export function classifyPortfolioHealth(input: {
+  effectiveFilingCount: number;
+  officialTotalValue: number | null;
+  officialEntryTotal: number | null;
+  isConfidentialOmitted: boolean;
+  positiveHoldingCount: number;
+}): PortfolioHealthAssessment {
+  const hasOfficialPositive =
+    (input.officialTotalValue != null && Number.isFinite(input.officialTotalValue) && input.officialTotalValue > 0) ||
+    (input.officialEntryTotal != null && Number.isFinite(input.officialEntryTotal) && input.officialEntryTotal > 0);
+  if (input.effectiveFilingCount > 0 && input.positiveHoldingCount === 0 && hasOfficialPositive) {
+    if (input.isConfidentialOmitted) {
+      return {
+        status: "confidential_placeholder",
+        isQuarantined: true,
+        warning:
+          "该报告期为 SEC 保密占位申报（官方汇总总市值 > 0 但公开持仓明细为空），已自动隔离不参与环比调仓统计",
+      };
+    }
+    return {
+      status: "empty_parse_anomaly",
+      isQuarantined: true,
+      warning:
+        "该报告期官方汇总 > 0 但未解析到有效正持仓明细，已自动打标隔离不参与环比调仓统计",
+    };
+  }
+  return { status: "ok", isQuarantined: false, warning: null };
+}
 
 export type SplitEventInput = {
   exIso: string;
@@ -464,5 +543,338 @@ export function diffPortfoliosQoQ(
     prevPeriodEndIso: prev?.periodEndIso ?? null,
     rows,
     counts,
+  };
+}
+
+export type StockFilerHoldingInput = {
+  filerCik: string;
+  canonicalName: string;
+  displayNameZh: string | null;
+  displayNameEn: string | null;
+  managerType: string | null;
+  isCurated: boolean;
+  isFeatured: boolean;
+  shares: number;
+  value: number;
+  tableValueTotal: number | null;
+  filedAtIso: string;
+  fromAmendment: boolean;
+  primaryDocUrl: string | null;
+};
+
+export type ValidFilerPeriodMeta = {
+  filerCik: string;
+  latestFiledAtIso: string;
+  hasAmendment: boolean;
+  primaryDocUrl: string | null;
+  officialTotalValue: number | null;
+};
+
+export type ReconciledStockHolder = {
+  filerCik: string;
+  canonicalName: string;
+  displayNameZh: string | null;
+  displayNameEn: string | null;
+  managerType: string | null;
+  isCurated: boolean;
+  isFeatured: boolean;
+  shares: number;
+  prevSharesAdjusted: number | null;
+  sharesDelta: number | null;
+  sharesDeltaPct: number | null;
+  value: number;
+  pctOfSharesOut: number | null;
+  portfolioWeight: number | null;
+  action: PositionAction;
+  filedAt: string;
+  fromAmendment: boolean;
+  primaryDocUrl: string | null;
+};
+
+export type StockMatchedCohortStats = {
+  matchedFilerCount: number;
+  matchedPrevShares: number | null;
+  matchedCurShares: number | null;
+  matchedNetSharesDelta: number | null;
+  matchedNetSharesDeltaPct: number | null;
+  unfiledPrevHolderCount: number;
+  reappearedHolderCount: number;
+};
+
+export type StockActiveSummary = {
+  activeHolderCount: number;
+  activeTotalShares: number;
+  activeTotalValue: number;
+  activeOwnershipPct: number | null;
+  matchedActiveFilerCount: number;
+  buyersCount: number;
+  sellersCount: number;
+  newBuyers: number;
+  addBuyers: number;
+  trimSellers: number;
+  soldSellers: number;
+  unchangedCount: number;
+  netSharesDelta: number | null;
+  netSharesDeltaPct: number | null;
+  estimatedNetFlowUsd: number | null;
+};
+
+/**
+ * 个股 13F 跨季股东对账纯函数（严格按「当期 & 上期均存在有效非隔离申报」判定调仓动作）。
+ *
+ * 2×2 真值表：
+ * - inCur && inPrev（同机构匹配样本）：正常判定 new / add / unchanged / trim / sold；
+ *   真实清仓（sold）的 filedAt 与 primaryDocUrl 取自当期有效申报（绝不误用上期申报日）。
+ * - !inCur && inPrev（当期未同步/缺报/空解析隔离）：绝不判为 sold，直接排除出当期明细与减仓统计，
+ *   计入 unfiledPrevHolderCount 供透明展示。
+ * - inCur && !inPrev（上期缺报/隔离/新进库机构）：保留在当期重仓列表，但动作标为 reappeared，
+ *   prevSharesAdjusted / sharesDelta / sharesDeltaPct 置 null，不计入 new / adds / 同机构净变动。
+ */
+export function reconcileStockHoldersQoQ(params: {
+  prevPeriod: string | null;
+  curHoldings: readonly StockFilerHoldingInput[];
+  prevHoldings: readonly StockFilerHoldingInput[];
+  curValidFilingsByCik: ReadonlyMap<string, ValidFilerPeriodMeta>;
+  prevValidCiks: ReadonlySet<string>;
+  sfPrevToCur: number;
+  sfCurToNow: number;
+  sharesOutstanding: number | null;
+  coverageAdequate: boolean;
+  periodClosePrice?: number | null;
+}): {
+  holders: ReconciledStockHolder[];
+  matched: StockMatchedCohortStats;
+  activeSummary: StockActiveSummary;
+} {
+  const {
+    prevPeriod,
+    curHoldings,
+    prevHoldings,
+    curValidFilingsByCik,
+    prevValidCiks,
+    sfPrevToCur,
+    sfCurToNow,
+    sharesOutstanding,
+    coverageAdequate,
+    periodClosePrice,
+  } = params;
+
+  const curByCik = new Map<string, StockFilerHoldingInput>();
+  for (const h of curHoldings) {
+    if (h.shares > 0) curByCik.set(h.filerCik, h);
+  }
+  const prevByCik = new Map<string, StockFilerHoldingInput>();
+  for (const h of prevHoldings) {
+    if (h.shares > 0) prevByCik.set(h.filerCik, h);
+  }
+
+  const allCiks = new Set<string>([...curByCik.keys(), ...prevByCik.keys()]);
+  const holders: ReconciledStockHolder[] = [];
+
+  let matchedFilerCount = 0;
+  let matchedPrevSharesNow = 0;
+  let matchedCurSharesNow = 0;
+  let unfiledPrevHolderCount = 0;
+  let reappearedHolderCount = 0;
+
+  let activeHolderCount = 0;
+  let activeTotalSharesNow = 0;
+  let activeTotalValue = 0;
+  let matchedActiveFilerCount = 0;
+  let matchedActivePrevSharesNow = 0;
+  let matchedActiveCurSharesNow = 0;
+  let newBuyers = 0;
+  let addBuyers = 0;
+  let trimSellers = 0;
+  let soldSellers = 0;
+  let activeUnchangedCount = 0;
+
+  const impliedPricesNow: number[] = [];
+
+  for (const cik of allCiks) {
+    const c = curByCik.get(cik) ?? null;
+    const p = prevByCik.get(cik) ?? null;
+    const curFilingMeta = curValidFilingsByCik.get(cik) ?? null;
+    const inCur = c != null || curFilingMeta != null;
+    const inPrev = prevPeriod != null && (p != null || prevValidCiks.has(cik));
+
+    // 当期无有效非隔离申报（如申报季早期未同步、缺季、或空解析占位）→ 严禁标为 sold，排除出变动统计
+    if (!inCur) {
+      if (p) unfiledPrevHolderCount++;
+      continue;
+    }
+
+    const ref = c ?? p!;
+    const curShares = c?.shares ?? 0;
+    const isActive = ref.managerType !== "passive";
+
+    if (c && curShares > 0) {
+      const curSharesNow = curShares * sfCurToNow;
+      if (c.value > 0 && curSharesNow > 0) {
+        impliedPricesNow.push(c.value / curSharesNow);
+      }
+      if (isActive) {
+        activeHolderCount++;
+        activeTotalSharesNow += curSharesNow;
+        activeTotalValue += c.value;
+      }
+    }
+
+    let action: PositionAction;
+    let prevSharesAdjusted: number | null;
+    let sharesDelta: number | null;
+    let sharesDeltaPct: number | null;
+
+    if (!prevPeriod) {
+      action = "unchanged";
+      prevSharesAdjusted = null;
+      sharesDelta = null;
+      sharesDeltaPct = null;
+    } else if (!inPrev) {
+      // 上期缺失有效申报（如 Janus Henderson 缺 Q2、NBIM 上期空占位或数据库扩充前未覆盖）→ 禁止标 new
+      if (curShares <= 0) continue;
+      action = "reappeared";
+      prevSharesAdjusted = null;
+      sharesDelta = null;
+      sharesDeltaPct = null;
+      reappearedHolderCount++;
+    } else {
+      // 同机构匹配样本：当期与上期均存在有效非隔离申报
+      const prevAdj = (p?.shares ?? 0) * sfPrevToCur;
+      const delta = curShares - prevAdj;
+      prevSharesAdjusted = prevAdj;
+      sharesDelta = delta;
+
+      if (prevAdj <= 0 && curShares > 0) {
+        action = "new";
+        sharesDeltaPct = null;
+      } else if (prevAdj > 0 && curShares <= 0) {
+        action = "sold";
+        sharesDeltaPct = -1;
+      } else {
+        const rel = prevAdj > 0 ? delta / prevAdj : 0;
+        if (Math.abs(rel) < 1e-6) {
+          action = "unchanged";
+          sharesDeltaPct = 0;
+        } else if (delta > 0) {
+          action = "add";
+          sharesDeltaPct = rel;
+        } else {
+          action = "trim";
+          sharesDeltaPct = rel;
+        }
+      }
+
+      if (curShares > 0 || prevAdj > 0) {
+        const curNow = curShares * sfCurToNow;
+        const prevNow = prevAdj * sfCurToNow;
+        matchedFilerCount++;
+        matchedCurSharesNow += curNow;
+        matchedPrevSharesNow += prevNow;
+
+        if (isActive) {
+          matchedActiveFilerCount++;
+          matchedActiveCurSharesNow += curNow;
+          matchedActivePrevSharesNow += prevNow;
+          if (action === "new") newBuyers++;
+          else if (action === "add") addBuyers++;
+          else if (action === "trim") trimSellers++;
+          else if (action === "sold") soldSellers++;
+          else if (action === "unchanged") activeUnchangedCount++;
+        }
+      }
+    }
+
+    const filedAt = c?.filedAtIso ?? curFilingMeta?.latestFiledAtIso ?? ref.filedAtIso;
+    const fromAmendment = c ? c.fromAmendment : Boolean(curFilingMeta?.hasAmendment);
+    const primaryDocUrl = c?.primaryDocUrl ?? curFilingMeta?.primaryDocUrl ?? ref.primaryDocUrl ?? null;
+
+    holders.push({
+      filerCik: cik,
+      canonicalName: ref.canonicalName,
+      displayNameZh: ref.displayNameZh,
+      displayNameEn: ref.displayNameEn,
+      managerType: ref.managerType,
+      isCurated: ref.isCurated,
+      isFeatured: ref.isFeatured,
+      shares: curShares,
+      prevSharesAdjusted,
+      sharesDelta,
+      sharesDeltaPct,
+      value: c?.value ?? 0,
+      pctOfSharesOut:
+        c && sharesOutstanding && sharesOutstanding > 0 ? (curShares * sfCurToNow) / sharesOutstanding : null,
+      portfolioWeight:
+        c && c.tableValueTotal && c.tableValueTotal > 0 ? c.value / c.tableValueTotal : null,
+      action,
+      filedAt,
+      fromAmendment,
+      primaryDocUrl,
+    });
+  }
+
+  const hasMatched = prevPeriod != null && matchedFilerCount > 0;
+  const matchedNetSharesDelta = hasMatched ? matchedCurSharesNow - matchedPrevSharesNow : null;
+  const matchedNetSharesDeltaPct =
+    hasMatched && matchedPrevSharesNow > 0 && matchedNetSharesDelta != null
+      ? matchedNetSharesDelta / matchedPrevSharesNow
+      : null;
+
+  const hasMatchedActive = prevPeriod != null && matchedActiveFilerCount > 0;
+  const activeNetSharesDelta = hasMatchedActive
+    ? matchedActiveCurSharesNow - matchedActivePrevSharesNow
+    : null;
+  const activeNetSharesDeltaPct =
+    hasMatchedActive && matchedActivePrevSharesNow > 0 && activeNetSharesDelta != null
+      ? activeNetSharesDelta / matchedActivePrevSharesNow
+      : null;
+
+  let flowPriceNow: number | null =
+    periodClosePrice != null && Number.isFinite(periodClosePrice) && periodClosePrice > 0
+      ? periodClosePrice
+      : null;
+  if (flowPriceNow == null && impliedPricesNow.length > 0) {
+    impliedPricesNow.sort((a, b) => a - b);
+    const mid = Math.floor(impliedPricesNow.length / 2);
+    flowPriceNow =
+      impliedPricesNow.length % 2 === 1
+        ? impliedPricesNow[mid]!
+        : (impliedPricesNow[mid - 1]! + impliedPricesNow[mid]!) / 2;
+  }
+
+  const estimatedNetFlowUsd =
+    activeNetSharesDelta != null && flowPriceNow != null ? activeNetSharesDelta * flowPriceNow : null;
+
+  return {
+    holders,
+    matched: {
+      matchedFilerCount,
+      matchedPrevShares: hasMatched ? matchedPrevSharesNow : null,
+      matchedCurShares: hasMatched ? matchedCurSharesNow : null,
+      matchedNetSharesDelta,
+      matchedNetSharesDeltaPct,
+      unfiledPrevHolderCount,
+      reappearedHolderCount,
+    },
+    activeSummary: {
+      activeHolderCount,
+      activeTotalShares: activeTotalSharesNow,
+      activeTotalValue,
+      activeOwnershipPct:
+        coverageAdequate && sharesOutstanding && sharesOutstanding > 0
+          ? activeTotalSharesNow / sharesOutstanding
+          : null,
+      matchedActiveFilerCount,
+      buyersCount: newBuyers + addBuyers,
+      sellersCount: trimSellers + soldSellers,
+      newBuyers,
+      addBuyers,
+      trimSellers,
+      soldSellers,
+      unchangedCount: activeUnchangedCount,
+      netSharesDelta: activeNetSharesDelta,
+      netSharesDeltaPct: activeNetSharesDeltaPct,
+      estimatedNetFlowUsd,
+    },
   };
 }

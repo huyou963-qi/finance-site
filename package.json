@@ -350,6 +350,7 @@
     "quant:build-cusip-bridge": "dotenv -e .env.local -- tsx scripts/quant/build-cusip-bridge.ts",
     "quant:sync-13f": "dotenv -e .env.local -- tsx scripts/quant/sync-13f.ts",
     "equity:sync-13f-featured": "dotenv -e .env.local -- tsx scripts/equity/sync-13f-featured.ts",
+    "equity:fix-13f-quality": "dotenv -e .env.local -- tsx scripts/equity/fix-13f-data-quality.ts",
     "equity:verify-13f": "dotenv -e .env.local -- tsx scripts/equity/verify-13f.ts",
     "quant:build-etf-flow": "dotenv -e .env.local -- tsx scripts/quant/build-etf-flow.ts",
     "quant:sync-short-interest": "dotenv -e .env.local -- tsx scripts/quant/sync-short-interest.ts",

@@ -15,6 +15,12 @@ import { prisma } from "@/lib/prisma";
 import { createBoundedCache, estimateJsonBytes } from "@/lib/observability/boundedCache";
 import { getCuratedEtf } from "@/lib/equity/etfCatalog";
 import { getSectorDef, isGicsSector } from "@/lib/equity/gicsCatalog";
+import {
+  readSharesAnomaly,
+  resolveValuationSharesFromHistory,
+  type QuarterSharesInput,
+} from "@/lib/equity/sharesValidation";
+import { readStatementLines } from "@/lib/equity/statementTemplate";
 import { MIN_FILER_COVERAGE } from "@/lib/quant/fundingFactors";
 import {
   normalizeCik,
@@ -22,16 +28,28 @@ import {
   type PutCall,
 } from "@/lib/quant/thirteenF";
 import {
+  classifyPortfolioHealth,
   diffPortfoliosQoQ,
+  expectedPrevQuarterEnd,
+  isAdjacentQuarter,
+  reconcileStockHoldersQoQ,
   resolveEffectivePortfolio,
   selectEffectiveFilings,
   splitFactorBetweenPeriods,
   type EffectivePortfolio,
   type FilingHeaderInput,
   type HoldingItemInput,
+  type PortfolioHealthStatus,
   type PositionAction,
   type SplitEventInput,
+  type StockActiveSummary,
+  type StockFilerHoldingInput,
+  type ValidFilerPeriodMeta,
 } from "./effectivePortfolio";
+import {
+  detectAccessionValueScale,
+  normalizeSingleStockHoldingValue,
+} from "./valueScale";
 import type { ManagerType } from "./featuredManagers";
 
 const CACHE_TTL_MS = 15 * 60_000;
@@ -121,6 +139,14 @@ export type ManagerPortfolioHoldingView = {
   filedAt: string | null;
 };
 
+export type AnomalousPeriodItem = {
+  periodEnd: string;
+  status: Exclude<PortfolioHealthStatus, "ok">;
+  officialTotalValue: number | null;
+  officialEntryTotal: number | null;
+  warning: string;
+};
+
 export type ManagerPortfolioSnapshot = {
   manager: ManagerListItem & {
     relatedManagers: {
@@ -134,6 +160,7 @@ export type ManagerPortfolioSnapshot = {
   periodEnd: string;
   prevPeriodEnd: string | null;
   availablePeriods: string[];
+  anomalousPeriods: AnomalousPeriodItem[];
   filing: {
     baseAccession: string | null;
     effectiveAccessions: string[];
@@ -150,6 +177,10 @@ export type ManagerPortfolioSnapshot = {
     stockCount: number;
     optionCount: number;
     cr10: number | null;
+    holdingsStatus: PortfolioHealthStatus;
+    dataQualityWarning: string | null;
+    priorQuarterNote: string | null;
+    valueScaleApplied: 1 | 1000 | 0.001;
   };
   counts: {
     newCount: number;
@@ -184,6 +215,8 @@ export type ManagerHoldingHistoryPoint = {
   fromAmendment: boolean;
 };
 
+export type SharesDenominatorBasis = "outstanding" | "diluted" | "basic" | "implied_market_cap";
+
 export type StockHolderItem = {
   filerCik: string;
   canonicalName: string;
@@ -193,8 +226,8 @@ export type StockHolderItem = {
   isCurated: boolean;
   isFeatured: boolean;
   shares: number;
-  prevSharesAdjusted: number;
-  sharesDelta: number;
+  prevSharesAdjusted: number | null;
+  sharesDelta: number | null;
   sharesDeltaPct: number | null;
   value: number;
   pctOfSharesOut: number | null;
@@ -215,17 +248,26 @@ export type StockInstitutionsSnapshot = {
     totalShares: number;
     totalValue: number;
     sharesOutstanding: number | null;
+    sharesBasis: SharesDenominatorBasis | null;
     ownershipPct: number | null;
     holderCount: number;
     holderCountDelta: number | null;
     netSharesDelta: number | null;
     netSharesDeltaPct: number | null;
+    matchedFilerCount: number;
+    matchedPrevShares: number | null;
+    matchedCurShares: number | null;
+    matchedNetSharesDelta: number | null;
+    matchedNetSharesDeltaPct: number | null;
+    unfiledPrevHolderCount: number;
+    reappearedHolderCount: number;
     hhi: number | null;
     optionHolderCount: number;
     marketFilerCount: number;
     coverageAdequate: boolean;
     coverageNote: string | null;
   };
+  activeSummary: StockActiveSummary;
   history: {
     periodEnd: string;
     holderCount: number;
@@ -233,6 +275,7 @@ export type StockInstitutionsSnapshot = {
     totalValue: number;
     ownershipPct: number | null;
     hhi: number | null;
+    marketFilerCount: number;
     coverageAdequate: boolean;
   }[];
   holders: StockHolderItem[];
@@ -354,16 +397,51 @@ function mapManagerRow(m: {
   };
 }
 
-/** 获取各报告期全市场已加载持仓的机构数（用于覆盖度门槛校验） */
+/**
+ * 获取各报告期全市场已加载有效正持仓（排除空解析/全表保密占位申报，并按生效申报去重）的机构数。
+ */
 export async function getPeriodMarketFilerCounts(): Promise<Map<string, number>> {
   const cached = periodCoverageCache.get("all");
   if (cached) return cached;
   const rows = await prisma.$queryRaw<{ period_end: Date; n: bigint }[]>`
-    SELECT period_end, COUNT(DISTINCT filer_cik) AS n
-    FROM mds.institutional_filing
-    WHERE submission_type IN ('13F-HR', '13F-HR/A') AND holdings_loaded = true
-    GROUP BY period_end
-    ORDER BY period_end DESC
+    WITH eligible AS (
+      SELECT
+        f.accession, f.filer_cik, f.period_end, f.is_amendment, f.amendment_type, f.holdings_loaded,
+        ROW_NUMBER() OVER (
+          PARTITION BY f.filer_cik, f.period_end
+          ORDER BY
+            f.filed_at ASC,
+            CASE WHEN NOT f.is_amendment AND UPPER(f.submission_type) = '13F-HR' THEN 0 ELSE 1 END ASC,
+            COALESCE(f.amendment_no, 0) ASC,
+            f.accession ASC
+        ) AS seq_asc
+      FROM mds.institutional_filing f
+      WHERE UPPER(f.submission_type) IN ('13F-HR', '13F-HR/A')
+    ),
+    base_seq AS (
+      SELECT
+        filer_cik, period_end,
+        MAX(seq_asc) FILTER (WHERE NOT (is_amendment AND amendment_type = 'NEW HOLDINGS')) AS base_pos
+      FROM eligible
+      GROUP BY filer_cik, period_end
+    ),
+    effective AS (
+      SELECT e.accession, e.filer_cik, e.period_end
+      FROM eligible e
+      INNER JOIN base_seq b ON b.filer_cik = e.filer_cik AND b.period_end = e.period_end
+      WHERE e.holdings_loaded = true
+        AND (b.base_pos IS NULL
+         OR e.seq_asc = b.base_pos
+         OR (e.seq_asc > b.base_pos AND e.is_amendment AND e.amendment_type = 'NEW HOLDINGS'))
+    )
+    SELECT ef.period_end, COUNT(DISTINCT ef.filer_cik) AS n
+    FROM effective ef
+    WHERE EXISTS (
+      SELECT 1 FROM mds.institutional_holding h
+      WHERE h.accession = ef.accession AND (h.shares > 0 OR h.value > 0)
+    )
+    GROUP BY ef.period_end
+    ORDER BY ef.period_end DESC
   `;
   const map = new Map<string, number>();
   for (const r of rows) {
@@ -509,26 +587,51 @@ export async function searchManagers(opts?: {
           name_of_issuer: string | null;
         }[]
       >`
-        WITH latest_acc AS (
-          SELECT DISTINCT ON (f.filer_cik)
-            f.filer_cik, f.accession, f.period_end
+        WITH eligible AS (
+          SELECT
+            f.filer_cik, f.accession, f.period_end, f.is_amendment, f.amendment_type,
+            ROW_NUMBER() OVER (
+              PARTITION BY f.filer_cik
+              ORDER BY
+                f.filed_at ASC,
+                CASE WHEN NOT f.is_amendment AND UPPER(f.submission_type) = '13F-HR' THEN 0 ELSE 1 END ASC,
+                COALESCE(f.amendment_no, 0) ASC,
+                f.accession ASC
+            ) AS seq_asc
           FROM mds.institutional_filing f
           INNER JOIN mds.institutional_manager m ON m.cik = f.filer_cik AND f.period_end = m.latest_period_end
           WHERE f.filer_cik = ANY(${ciksWithPeriod}::text[])
-            AND f.submission_type IN ('13F-HR', '13F-HR/A')
-            AND f.holdings_loaded = true
-            AND COALESCE(f.amendment_type, '') <> 'NEW HOLDINGS'
-          ORDER BY f.filer_cik, f.filed_at DESC, COALESCE(f.amendment_no, 0) DESC, f.accession DESC
+            AND UPPER(f.submission_type) IN ('13F-HR', '13F-HR/A')
+        ),
+        base_seq AS (
+          SELECT filer_cik,
+                 MAX(seq_asc) FILTER (WHERE NOT (is_amendment AND amendment_type = 'NEW HOLDINGS')) AS base_pos
+          FROM eligible
+          GROUP BY filer_cik
+        ),
+        effective_acc AS (
+          SELECT e.filer_cik, e.accession, e.seq_asc
+          FROM eligible e
+          INNER JOIN base_seq b ON b.filer_cik = e.filer_cik
+          WHERE b.base_pos IS NULL
+             OR e.seq_asc = b.base_pos
+             OR (e.seq_asc > b.base_pos AND e.is_amendment AND e.amendment_type = 'NEW HOLDINGS')
+        ),
+        dedup_h AS (
+          SELECT DISTINCT ON (ea.filer_cik, h.cusip)
+            ea.filer_cik, h.cusip, h.symbol, h.value
+          FROM effective_acc ea
+          INNER JOIN mds.institutional_holding h
+            ON h.accession = ea.accession AND h.put_call = '' AND (h.shares > 0 OR h.value > 0)
+          ORDER BY ea.filer_cik, h.cusip, ea.seq_asc DESC
         ),
         ranked AS (
           SELECT
             h.filer_cik, h.cusip, h.symbol, h.value,
             cs.name_of_issuer,
             ROW_NUMBER() OVER (PARTITION BY h.filer_cik ORDER BY h.value DESC) AS rn
-          FROM mds.institutional_holding h
-          INNER JOIN latest_acc la ON la.accession = h.accession
+          FROM dedup_h h
           LEFT JOIN mds.sec_cusip_security cs ON cs.cusip = h.cusip
-          WHERE h.put_call = ''
         )
         SELECT filer_cik, cusip, symbol, value, name_of_issuer
         FROM ranked
@@ -673,6 +776,50 @@ function toFilingHeader(f: {
   };
 }
 
+function applyScaleToEffectivePortfolio(
+  port: EffectivePortfolio,
+  holdingScale: 1 | 1000 | 0.001,
+  summaryScale: 1 | 1000 | 0.001,
+): EffectivePortfolio {
+  if (holdingScale === 1 && summaryScale === 1) return port;
+  const scaledHoldings = port.holdings.map((h) => ({
+    ...h,
+    value: h.value * holdingScale,
+  }));
+  const holdingsValueSum = scaledHoldings.reduce((s, h) => s + h.value, 0);
+  const officialTotalValue =
+    port.selection.officialTotalValue != null && Number.isFinite(port.selection.officialTotalValue)
+      ? port.selection.officialTotalValue * summaryScale
+      : null;
+  const useOfficial = officialTotalValue != null && officialTotalValue > 0;
+  const totalValue = useOfficial ? officialTotalValue : holdingsValueSum;
+  const totalValueBasis = useOfficial ? "official_summary" : "holdings_sum";
+  const coverageRatio = useOfficial ? holdingsValueSum / officialTotalValue : null;
+  for (const h of scaledHoldings) {
+    h.weight = totalValue > 0 ? h.value / totalValue : null;
+  }
+  const cr10 =
+    totalValue > 0
+      ? scaledHoldings
+          .filter((r) => r.putCall === "")
+          .slice(0, 10)
+          .reduce((s, r) => s + (r.weight ?? 0), 0)
+      : null;
+  return {
+    ...port,
+    selection: {
+      ...port.selection,
+      officialTotalValue,
+    },
+    totalValue,
+    totalValueBasis,
+    holdingsValueSum,
+    coverageRatio,
+    cr10,
+    holdings: scaledHoldings,
+  };
+}
+
 async function computeManagerPortfolioSnapshot(
   cik: string,
   periodEndParam: string | null,
@@ -713,33 +860,110 @@ async function computeManagerPortfolioSnapshot(
     byPeriod.set(p, arr);
   }
 
-  // 有明细加载的报告期排在最前供选择
-  const availablePeriods = [...byPeriod.entries()]
-    .filter(([, fs]) => fs.some((f) => f.holdingsLoaded))
-    .map(([p]) => p)
-    .sort((a, b) => b.localeCompare(a));
+  // 对该机构全部报告期预判有效生效申报，并单次聚合核验每份生效申报实际有效正持仓数（隔离空解析/全表保密占位申报）
+  const selByPeriod = new Map<string, ReturnType<typeof selectEffectiveFilings>>();
+  const allEffectiveAccessions: string[] = [];
+  for (const [p, fs] of byPeriod.entries()) {
+    const sel = selectEffectiveFilings(fs.map(toFilingHeader), asOf ? { asOf } : undefined);
+    if (!sel.effectiveFilings.length) continue;
+    selByPeriod.set(p, sel);
+    for (const ef of sel.effectiveFilings) {
+      allEffectiveAccessions.push(ef.accession);
+    }
+  }
 
-  if (!availablePeriods.length) return null;
+  const posCounts = allEffectiveAccessions.length
+    ? await prisma.$queryRaw<{ accession: string; pos_cnt: bigint }[]>`
+        SELECT accession, COUNT(*) FILTER (WHERE shares > 0 OR value > 0) AS pos_cnt
+        FROM mds.institutional_holding
+        WHERE accession = ANY(${allEffectiveAccessions}::text[])
+        GROUP BY accession
+      `
+    : [];
+  const posByAcc = new Map<string, number>(posCounts.map((r) => [r.accession, Number(r.pos_cnt)]));
 
+  const availablePeriods: string[] = [];
+  const anomalousPeriods: AnomalousPeriodItem[] = [];
+  const healthByPeriod = new Map<string, ReturnType<typeof classifyPortfolioHealth>>();
+
+  for (const p of [...selByPeriod.keys()].sort((a, b) => b.localeCompare(a))) {
+    const sel = selByPeriod.get(p)!;
+    const posCnt = sel.effectiveFilings.reduce((s, f) => s + (posByAcc.get(f.accession) ?? 0), 0);
+    const health = classifyPortfolioHealth({
+      effectiveFilingCount: sel.effectiveFilings.length,
+      officialTotalValue: sel.officialTotalValue,
+      officialEntryTotal: sel.officialEntryTotal,
+      isConfidentialOmitted: sel.isConfidentialOmitted,
+      positiveHoldingCount: posCnt,
+    });
+    healthByPeriod.set(p, health);
+
+    if (posCnt > 0 && !health.isQuarantined) {
+      availablePeriods.push(p);
+    } else if (health.isQuarantined && health.status !== "ok") {
+      anomalousPeriods.push({
+        periodEnd: p,
+        status: health.status,
+        officialTotalValue: sel.officialTotalValue,
+        officialEntryTotal: sel.officialEntryTotal,
+        warning: health.warning ?? "空解析申报已隔离",
+      });
+    }
+  }
+
+  if (!availablePeriods.length && !anomalousPeriods.length) return null;
+
+  const anomalousPeriodSet = new Set(anomalousPeriods.map((a) => a.periodEnd));
   const targetPeriod =
-    periodEndParam && availablePeriods.includes(periodEndParam)
+    periodEndParam && (availablePeriods.includes(periodEndParam) || anomalousPeriodSet.has(periodEndParam))
       ? periodEndParam
-      : availablePeriods[0]!;
-  const targetIdx = availablePeriods.indexOf(targetPeriod);
-  const prevPeriod = targetIdx >= 0 && targetIdx + 1 < availablePeriods.length
-    ? availablePeriods[targetIdx + 1]!
-    : null;
+      : (availablePeriods[0] ?? anomalousPeriods[0]!);
+
+  const targetHealth = healthByPeriod.get(targetPeriod) ?? {
+    status: "ok" as const,
+    isQuarantined: false,
+    warning: null,
+  };
+
+  let prevPeriod: string | null = null;
+  let priorQuarterNote: string | null = null;
+
+  if (targetHealth.isQuarantined) {
+    prevPeriod = null;
+    priorQuarterNote = targetHealth.warning;
+  } else {
+    const targetIdx = availablePeriods.indexOf(targetPeriod);
+    const candidatePrev =
+      targetIdx >= 0 && targetIdx + 1 < availablePeriods.length
+        ? availablePeriods[targetIdx + 1]!
+        : null;
+    const expectedPrev = expectedPrevQuarterEnd(targetPeriod);
+
+    if (candidatePrev && isAdjacentQuarter(candidatePrev, targetPeriod)) {
+      prevPeriod = candidatePrev;
+    } else if (expectedPrev && anomalousPeriodSet.has(expectedPrev)) {
+      prevPeriod = null;
+      priorQuarterNote = `上一连续报告期 ${expectedPrev} 为空解析或全表保密占位申报（已隔离），本期暂停环比调仓统计`;
+    } else if (candidatePrev) {
+      prevPeriod = null;
+      priorQuarterNote = `该机构缺少上一连续报告期 ${expectedPrev ?? "（相邻季度）"} 有效申报（上一可用期为 ${candidatePrev}），本期暂停环比调仓统计以避免误判新建/清仓`;
+    }
+  }
 
   const curHeaders = (byPeriod.get(targetPeriod) ?? []).map(toFilingHeader);
   const prevHeaders = prevPeriod ? (byPeriod.get(prevPeriod) ?? []).map(toFilingHeader) : [];
 
-  const curSel = selectEffectiveFilings(curHeaders, asOf ? { asOf } : undefined);
-  const prevSel = prevPeriod ? selectEffectiveFilings(prevHeaders, asOf ? { asOf } : undefined) : null;
+  const curSel = selByPeriod.get(targetPeriod) ?? selectEffectiveFilings(curHeaders, asOf ? { asOf } : undefined);
+  const prevSel = prevPeriod
+    ? (selByPeriod.get(prevPeriod) ?? selectEffectiveFilings(prevHeaders, asOf ? { asOf } : undefined))
+    : null;
 
-  const neededAccessions = [
-    ...curSel.effectiveFilings.map((f) => f.accession),
-    ...(prevSel?.effectiveFilings.map((f) => f.accession) ?? []),
-  ];
+  const neededAccessions = targetHealth.isQuarantined
+    ? []
+    : [
+        ...curSel.effectiveFilings.map((f) => f.accession),
+        ...(prevSel?.effectiveFilings.map((f) => f.accession) ?? []),
+      ];
 
   const rawHoldings = neededAccessions.length
     ? await prisma.institutionalHolding.findMany({
@@ -767,14 +991,14 @@ async function computeManagerPortfolioSnapshot(
   });
 
   const holdingItems = rawHoldings.map(toItem);
-  const curPort: EffectivePortfolio = resolveEffectivePortfolio(
+  let curPort: EffectivePortfolio = resolveEffectivePortfolio(
     cik,
     targetPeriod,
     curHeaders,
     holdingItems,
     asOf ? { asOf } : undefined,
   );
-  const prevPort: EffectivePortfolio | null = prevPeriod
+  let prevPort: EffectivePortfolio | null = prevPeriod
     ? resolveEffectivePortfolio(
         cik,
         prevPeriod,
@@ -807,23 +1031,44 @@ async function computeManagerPortfolioSnapshot(
           select: { symbol: true, name: true, gicsSector: true },
         })
       : Promise.resolve([]),
-    allSymbols.length && prevPeriod
+    allSymbols.length
       ? prisma.equitySplit.findMany({
           where: { symbol: { in: allSymbols } },
           orderBy: [{ symbol: "asc" }, { exDate: "asc" }],
           select: { symbol: true, exDate: true, ratio: true },
         })
       : Promise.resolve([]),
-    // 批量查季末日与最新日的复权收盘价（单次 SQL，无循环查库）
+    // 批量查当期季末、上期季末与最新日收盘价（单次 SQL：同时服务季末至今表现与 $1/$1000 单位归一校验）
     allSymbols.length
-      ? prisma.$queryRaw<{ symbol: string; period_adj: number | null; latest_adj: number | null; latest_close: number | null }[]>`
+      ? prisma.$queryRaw<
+          {
+            symbol: string;
+            period_adj: number | null;
+            period_close: number | null;
+            prev_close: number | null;
+            latest_adj: number | null;
+            latest_close: number | null;
+          }[]
+        >`
           WITH target_syms AS (SELECT unnest(${allSymbols}::text[]) AS symbol),
           p_bar AS (
-            SELECT DISTINCT ON (b.symbol) b.symbol, b.adj_close
+            SELECT DISTINCT ON (b.symbol) b.symbol, b.adj_close, b.close
             FROM mds.equity_daily_bar b
             INNER JOIN target_syms ts ON ts.symbol = b.symbol
             WHERE b.date <= ${new Date(`${targetPeriod}T00:00:00.000Z`)}::date
               AND b.date >= ${new Date(`${targetPeriod}T00:00:00.000Z`)}::date - INTERVAL '10 days'
+            ORDER BY b.symbol, b.date DESC
+          ),
+          prev_bar AS (
+            SELECT DISTINCT ON (b.symbol) b.symbol, b.close
+            FROM mds.equity_daily_bar b
+            INNER JOIN target_syms ts ON ts.symbol = b.symbol
+            WHERE ${
+              prevPeriod
+                ? Prisma.sql`b.date <= ${new Date(`${prevPeriod}T00:00:00.000Z`)}::date
+                  AND b.date >= ${new Date(`${prevPeriod}T00:00:00.000Z`)}::date - INTERVAL '10 days'`
+                : Prisma.sql`false`
+            }
             ORDER BY b.symbol, b.date DESC
           ),
           l_bar AS (
@@ -832,9 +1077,16 @@ async function computeManagerPortfolioSnapshot(
             INNER JOIN target_syms ts ON ts.symbol = b.symbol
             ORDER BY b.symbol, b.date DESC
           )
-          SELECT ts.symbol, p_bar.adj_close AS period_adj, l_bar.adj_close AS latest_adj, l_bar.close AS latest_close
+          SELECT
+            ts.symbol,
+            p_bar.adj_close AS period_adj,
+            p_bar.close AS period_close,
+            prev_bar.close AS prev_close,
+            l_bar.adj_close AS latest_adj,
+            l_bar.close AS latest_close
           FROM target_syms ts
           LEFT JOIN p_bar ON p_bar.symbol = ts.symbol
+          LEFT JOIN prev_bar ON prev_bar.symbol = ts.symbol
           LEFT JOIN l_bar ON l_bar.symbol = ts.symbol
         `
       : Promise.resolve([]),
@@ -849,6 +1101,40 @@ async function computeManagerPortfolioSnapshot(
     splitsBySymbol.set(s.symbol, arr);
   }
   const priceMap = new Map(barPerfRows.map((r) => [r.symbol, r]));
+
+  // 读时兜底检测并修正个别机构 SEC XML $1 vs $1,000 千倍单位偏差（修库前即生效、修库后自然 noop）
+  const curCloseBySym = new Map<string, number>();
+  const prevCloseBySym = new Map<string, number>();
+  const curSplitToNow = new Map<string, number>();
+  const prevSplitToNow = new Map<string, number>();
+  for (const r of barPerfRows) {
+    const up = r.symbol.toUpperCase();
+    if (r.period_close != null && r.period_close > 0) curCloseBySym.set(up, r.period_close);
+    if (r.prev_close != null && r.prev_close > 0) prevCloseBySym.set(up, r.prev_close);
+  }
+  for (const sym of allSymbols) {
+    const up = sym.toUpperCase();
+    const list = splitsBySymbol.get(sym);
+    curSplitToNow.set(up, splitFactorBetweenPeriods(list, targetPeriod, "9999-12-31"));
+    if (prevPeriod) {
+      prevSplitToNow.set(up, splitFactorBetweenPeriods(list, prevPeriod, "9999-12-31"));
+    }
+  }
+
+  const curScaleDet = detectAccessionValueScale(curPort.holdings, curCloseBySym, {
+    tableValueTotal: curPort.selection.officialTotalValue,
+    splitFactorBySymbol: curSplitToNow,
+  });
+  curPort = applyScaleToEffectivePortfolio(curPort, curScaleDet.holdingScale, curScaleDet.summaryScale);
+
+  let prevScaleDet: ReturnType<typeof detectAccessionValueScale> | null = null;
+  if (prevPort) {
+    prevScaleDet = detectAccessionValueScale(prevPort.holdings, prevCloseBySym, {
+      tableValueTotal: prevPort.selection.officialTotalValue,
+      splitFactorBySymbol: prevSplitToNow,
+    });
+    prevPort = applyScaleToEffectivePortfolio(prevPort, prevScaleDet.holdingScale, prevScaleDet.summaryScale);
+  }
 
   const diff = diffPortfoliosQoQ(curPort, prevPort, splitsBySymbol);
 
@@ -925,16 +1211,22 @@ async function computeManagerPortfolioSnapshot(
     }))
     .sort((a, b) => b.value - a.value);
 
-  // 历史总规模序列（直接由申报头计算，零持仓表扫描，最近 20 期升序）
+  // 历史总规模序列（直接由申报头计算，最近 20 期升序；当期/上期若触发读时单位归一同步修正）
   const aumHistory: ManagerPortfolioSnapshot["aumHistory"] = [];
   const allPeriodsAsc = [...byPeriod.keys()].sort((a, b) => a.localeCompare(b)).slice(-20);
   for (const p of allPeriodsAsc) {
-    const sel = selectEffectiveFilings((byPeriod.get(p) ?? []).map(toFilingHeader), asOf ? { asOf } : undefined);
+    const sel = selByPeriod.get(p) ?? selectEffectiveFilings((byPeriod.get(p) ?? []).map(toFilingHeader), asOf ? { asOf } : undefined);
     if (!sel.latestFiledAtIso) continue;
+    let totalValue = sel.officialTotalValue;
+    if (p === targetPeriod && curScaleDet.summaryScale !== 1 && totalValue != null) {
+      totalValue = totalValue * curScaleDet.summaryScale;
+    } else if (p === prevPeriod && prevScaleDet && prevScaleDet.summaryScale !== 1 && totalValue != null) {
+      totalValue = totalValue * prevScaleDet.summaryScale;
+    }
     aumHistory.push({
       periodEnd: p,
       filedAt: sel.latestFiledAtIso,
-      totalValue: sel.officialTotalValue,
+      totalValue,
       entryTotal: sel.officialEntryTotal,
     });
   }
@@ -950,11 +1242,16 @@ async function computeManagerPortfolioSnapshot(
   return {
     manager: {
       ...managerBase,
+      latestTotalValue:
+        managerBase.latestPeriodEnd === targetPeriod && curScaleDet.summaryScale !== 1 && managerBase.latestTotalValue != null
+          ? managerBase.latestTotalValue * curScaleDet.summaryScale
+          : managerBase.latestTotalValue,
       relatedManagers: relatedRows,
     },
     periodEnd: targetPeriod,
     prevPeriodEnd: prevPeriod,
     availablePeriods,
+    anomalousPeriods,
     filing: {
       baseAccession: curPort.selection.baseFiling?.accession ?? null,
       effectiveAccessions: curPort.selection.effectiveFilings.map((f) => f.accession),
@@ -973,6 +1270,10 @@ async function computeManagerPortfolioSnapshot(
       stockCount: curPort.stockCount,
       optionCount: curPort.optionCount,
       cr10: curPort.cr10,
+      holdingsStatus: targetHealth.status,
+      dataQualityWarning: targetHealth.warning,
+      priorQuarterNote,
+      valueScaleApplied: curScaleDet.holdingScale,
     },
     counts: diff.counts,
     sectorBreakdown,
@@ -981,7 +1282,7 @@ async function computeManagerPortfolioSnapshot(
   };
 }
 
-/** 读取单家机构持仓与调仓明细（支持缓存 + 筛选与分页） */
+/** 读取单家机构持仓与调仓明细（支持缓存 + 筛选、symbols 批量过滤与分页） */
 export async function getManagerPortfolio(
   cikRaw: string,
   opts?: {
@@ -990,6 +1291,7 @@ export async function getManagerPortfolio(
     action?: "all" | PositionAction;
     assetKind?: "all" | "stock" | "option";
     q?: string;
+    symbols?: readonly string[];
     offset?: number;
     limit?: number;
   },
@@ -1015,6 +1317,17 @@ export async function getManagerPortfolio(
   const action = opts?.action ?? "all";
   const assetKind = opts?.assetKind ?? "all";
   const q = (opts?.q ?? "").trim().toLowerCase();
+  let symbolSet: Set<string> | null = null;
+  if (opts?.symbols && opts.symbols.length > 0) {
+    symbolSet = new Set<string>();
+    for (const raw of opts.symbols) {
+      const s = raw.trim().toUpperCase();
+      if (!s) continue;
+      symbolSet.add(s);
+      symbolSet.add(s.replace(/\./g, "-"));
+      symbolSet.add(s.replace(/-/g, "."));
+    }
+  }
   const offset = Math.max(0, opts?.offset ?? 0);
   const limit = Math.max(1, Math.min(opts?.limit ?? 100, 200));
 
@@ -1022,6 +1335,9 @@ export async function getManagerPortfolio(
     if (action !== "all" && h.action !== action) return false;
     if (assetKind === "stock" && h.putCall !== "") return false;
     if (assetKind === "option" && h.putCall === "") return false;
+    if (symbolSet && symbolSet.size > 0) {
+      if (!h.symbol || !symbolSet.has(h.symbol.toUpperCase())) return false;
+    }
     if (q) {
       const hit =
         (h.symbol && h.symbol.toLowerCase().includes(q)) ||
@@ -1147,33 +1463,131 @@ export async function getManagerHoldingHistory(
   return { cik, cusip: resolvedCusip, symbol: resolvedSymbol, putCall, points };
 }
 
-async function resolveCanonicalSymbol(raw: string): Promise<{ symbol: string; name: string } | null> {
+async function resolveCanonicalSymbol(
+  raw: string,
+): Promise<{ symbol: string; name: string; marketCap: number | null } | null> {
   const up = raw.trim().toUpperCase();
   const candidates = [...new Set([up, up.replace(".", "-"), up.replace("-", ".")])];
   const sec = await prisma.equitySecurity.findFirst({
     where: { symbol: { in: candidates } },
     orderBy: { symbol: "asc" },
-    select: { symbol: true, name: true },
+    select: { symbol: true, name: true, marketCap: true },
   });
   if (sec) return sec;
   for (const c of candidates) {
     const etf = getCuratedEtf(c);
-    if (etf) return { symbol: etf.symbol, name: etf.name };
+    if (etf) return { symbol: etf.symbol, name: etf.name, marketCap: null };
   }
   return null;
+}
+
+function emptyActiveSummary(): StockActiveSummary {
+  return {
+    activeHolderCount: 0,
+    activeTotalShares: 0,
+    activeTotalValue: 0,
+    activeOwnershipPct: null,
+    matchedActiveFilerCount: 0,
+    buyersCount: 0,
+    sellersCount: 0,
+    newBuyers: 0,
+    addBuyers: 0,
+    trimSellers: 0,
+    soldSellers: 0,
+    unchangedCount: 0,
+    netSharesDelta: null,
+    netSharesDeltaPct: null,
+    estimatedNetFlowUsd: null,
+  };
+}
+
+/**
+ * 为 13F 持股占比解析统一流通股本分母（现拆股刻度）：
+ * 1. 优先沿用 sharesValidation.resolveValuationSharesFromHistory（自动覆盖多类股/Up-C 如 LEN/META/RKT：
+ *    sharesOutstanding → lines.sharesDiluted → lines.sharesBasic）；
+ * 2. 若仅因单类/合并口径差触发 shares_reference_mismatch 且有可靠的 sharesDiluted/sharesBasic 参考，
+ *    按稀释/基本股本补齐占比分母（并透出 sharesBasis）；
+ * 3. 若仍缺失且存在 equity_security.marketCap 与最新收盘价，兜底用 marketCap / latestClose 估算。
+ */
+function resolveStockSharesDenominator(
+  fundSnapsDesc: readonly {
+    asOf: Date;
+    firstReportedAt: Date | null;
+    sharesOutstanding: number | null;
+    sharesAnomaly: Prisma.JsonValue | null;
+    lines: Prisma.JsonValue | null;
+    netIncome: number | null;
+    eps: number | null;
+  }[],
+  splits: readonly SplitEventInput[],
+  marketCap: number | null,
+  latestClose: number | null,
+): { shares: number | null; basis: SharesDenominatorBasis | null } {
+  if (fundSnapsDesc.length > 0) {
+    // 转为升序（resolveValuationSharesFromHistory 从末尾往前回溯）
+    const asc = [...fundSnapsDesc].reverse();
+    const latest = asc[asc.length - 1]!;
+    const anchorIso =
+      latest.firstReportedAt?.toISOString().slice(0, 10) ??
+      latest.asOf.toISOString().slice(0, 10);
+    const lateSplitFactor = splitFactorBetweenPeriods(splits, anchorIso, "9999-12-31");
+
+    const quarterInputs: QuarterSharesInput[] = asc.map((s) => ({
+      sharesOutstanding: s.sharesOutstanding,
+      sharesAnomaly: readSharesAnomaly(s.sharesAnomaly),
+      lines: readStatementLines(s.lines),
+      netIncome: s.netIncome,
+      eps: s.eps,
+    }));
+
+    const resolved = resolveValuationSharesFromHistory(quarterInputs, lateSplitFactor, 6);
+    if (resolved.shares != null && resolved.shares > 0 && resolved.basis) {
+      return { shares: resolved.shares, basis: resolved.basis };
+    }
+    // 多类股 / Up-C 封面单类流通股与合并稀释股本不一致时，优先使用被信任的总稀释/基本股本参考
+    if (
+      resolved.anomaly?.code === "shares_reference_mismatch" &&
+      (resolved.anomaly.referenceSource === "sharesDiluted" ||
+        resolved.anomaly.referenceSource === "sharesBasic") &&
+      Number.isFinite(resolved.anomaly.reference) &&
+      resolved.anomaly.reference > 0
+    ) {
+      return {
+        shares: resolved.anomaly.reference * lateSplitFactor,
+        basis: resolved.anomaly.referenceSource === "sharesDiluted" ? "diluted" : "basic",
+      };
+    }
+  }
+
+  if (
+    marketCap != null &&
+    Number.isFinite(marketCap) &&
+    marketCap > 0 &&
+    latestClose != null &&
+    Number.isFinite(latestClose) &&
+    latestClose > 0
+  ) {
+    return { shares: marketCap / latestClose, basis: "implied_market_cap" };
+  }
+
+  return { shares: null, basis: null };
 }
 
 async function computeStockInstitutionsSnapshot(
   symbol: string,
   name: string,
+  marketCap: number | null,
   periodEndParam: string | null,
   asOf: string | null,
 ): Promise<StockInstitutionsSnapshot> {
-  const [periodRows, periodCoverage, splits, latestFund] = await Promise.all([
+  const [periodRows, periodCoverage, splits, fundSnapsDesc, latestBarRow] = await Promise.all([
     prisma.$queryRaw<{ period_end: Date }[]>`
       SELECT DISTINCT period_end
       FROM mds.institutional_holding
-      WHERE symbol = ${symbol} AND put_call = ''
+      WHERE symbol = ${symbol}
+        AND put_call = ''
+        AND shares > 0
+        ${asOf ? Prisma.sql`AND filed_at <= ${new Date(`${asOf}T00:00:00.000Z`)}::date` : Prisma.empty}
       ORDER BY period_end DESC
       LIMIT 20
     `,
@@ -1183,19 +1597,69 @@ async function computeStockInstitutionsSnapshot(
       orderBy: { exDate: "asc" },
       select: { exDate: true, ratio: true },
     }),
-    prisma.equityFundamentalSnapshot.findFirst({
-      where: { symbol, sharesOutstanding: { not: null } },
-      orderBy: { asOf: "desc" },
-      select: { sharesOutstanding: true },
+    prisma.equityFundamentalSnapshot
+      .findMany({
+        where: { symbol },
+        orderBy: { asOf: "desc" },
+        take: 6,
+        select: {
+          asOf: true,
+          firstReportedAt: true,
+          sharesOutstanding: true,
+          sharesAnomaly: true,
+          lines: true,
+          netIncome: true,
+          eps: true,
+        },
+      })
+      .catch(async () => {
+        // 兼容尚未应用 shares_anomaly 迁移的本地开发库
+        const rows = await prisma.$queryRaw<
+          {
+            as_of: Date;
+            first_reported_at: Date | null;
+            shares_outstanding: number | null;
+            lines: Prisma.JsonValue | null;
+            net_income: number | null;
+            eps: number | null;
+          }[]
+        >`
+          SELECT as_of, first_reported_at, shares_outstanding, lines, net_income, eps
+          FROM mds.equity_fundamental_snapshot
+          WHERE symbol = ${symbol}
+          ORDER BY as_of DESC
+          LIMIT 6
+        `;
+        return rows.map((r) => ({
+          asOf: r.as_of,
+          firstReportedAt: r.first_reported_at,
+          sharesOutstanding: r.shares_outstanding,
+          sharesAnomaly: null as Prisma.JsonValue | null,
+          lines: r.lines,
+          netIncome: r.net_income,
+          eps: r.eps,
+        }));
+      }),
+    prisma.equityDailyBar.findFirst({
+      where: { symbol },
+      orderBy: { date: "desc" },
+      select: { close: true },
     }),
   ]);
 
   const availablePeriods = periodRows.map((r) => r.period_end.toISOString().slice(0, 10));
-  const sharesOutstanding = latestFund?.sharesOutstanding ?? null;
   const splitList: SplitEventInput[] = splits.map((s) => ({
     exIso: s.exDate.toISOString().slice(0, 10),
     ratio: s.ratio,
   }));
+  const resolvedShares = resolveStockSharesDenominator(
+    fundSnapsDesc,
+    splitList,
+    marketCap,
+    latestBarRow?.close ?? null,
+  );
+  const sharesOutstanding = resolvedShares.shares;
+  const sharesBasis = resolvedShares.basis;
 
   if (!availablePeriods.length) {
     return {
@@ -1208,62 +1672,390 @@ async function computeStockInstitutionsSnapshot(
         totalShares: 0,
         totalValue: 0,
         sharesOutstanding,
+        sharesBasis,
         ownershipPct: null,
         holderCount: 0,
         holderCountDelta: null,
         netSharesDelta: null,
         netSharesDeltaPct: null,
+        matchedFilerCount: 0,
+        matchedPrevShares: null,
+        matchedCurShares: null,
+        matchedNetSharesDelta: null,
+        matchedNetSharesDeltaPct: null,
+        unfiledPrevHolderCount: 0,
+        reappearedHolderCount: 0,
         hhi: null,
         optionHolderCount: 0,
         marketFilerCount: 0,
         coverageAdequate: false,
         coverageNote: "站内暂未同步该标的的 13F 机构持仓记录",
       },
+      activeSummary: emptyActiveSummary(),
       history: [],
       holders: [],
     };
   }
 
-  // 默认优先选最新「全市场覆盖达标」的报告期（避免披露季初期仅 6 家快轨入库时，个股页默认只显示 4 家机构）；
+  // 默认优先选最新「全市场覆盖达标」的报告期（避免披露季初期仅少数快轨入库时，个股页默认只显示局部机构）；
   // 早期快轨期仍保留在 availablePeriods 首位，用户可手动切换预览。
   const defaultPeriod =
     availablePeriods.find((p) => (periodCoverage.get(p) ?? 0) >= MIN_FILER_COVERAGE) ??
     availablePeriods[0]!;
   const targetPeriod =
-    periodEndParam && availablePeriods.includes(periodEndParam)
+    periodEndParam && (availablePeriods.includes(periodEndParam) || periodCoverage.has(periodEndParam))
       ? periodEndParam
       : defaultPeriod;
+
+  // 严格按连续相邻季度定位 prevPeriod（防止跨季断档触发伪环比）
+  const expectedPrev = expectedPrevQuarterEnd(targetPeriod);
   const targetIdx = availablePeriods.indexOf(targetPeriod);
+  const nextAvail = targetIdx >= 0 && targetIdx + 1 < availablePeriods.length ? availablePeriods[targetIdx + 1]! : null;
   const prevPeriod =
-    targetIdx >= 0 && targetIdx + 1 < availablePeriods.length
-      ? availablePeriods[targetIdx + 1]!
-      : null;
+    expectedPrev && (periodCoverage.has(expectedPrev) || availablePeriods.includes(expectedPrev))
+      ? expectedPrev
+      : nextAvail && isAdjacentQuarter(nextAvail, targetPeriod)
+        ? nextAvail
+        : null;
 
-  // 1) 历史季度汇总曲线（按各季每 filer 取最新有效正股行，拆股归一到现刻度）
-  const historyRaw = await prisma.$queryRaw<
-    { period_end: Date; filer_cik: string; shares: number; value: number }[]
-  >`
-    SELECT DISTINCT ON (h.period_end, h.filer_cik)
-      h.period_end, h.filer_cik, h.shares, h.value
-    FROM mds.institutional_holding h
-    WHERE h.symbol = ${symbol}
-      AND h.put_call = ''
-      AND h.period_end = ANY(${availablePeriods.map((p) => new Date(`${p}T00:00:00.000Z`))}::date[])
-      ${asOf ? Prisma.sql`AND h.filed_at <= ${new Date(`${asOf}T00:00:00.000Z`)}::date` : Prisma.empty}
-    ORDER BY h.period_end DESC, h.filer_cik ASC, h.filed_at DESC, h.is_amendment DESC, h.accession DESC
-  `;
+  const historyPeriods = [...new Set([...availablePeriods, targetPeriod, ...(prevPeriod ? [prevPeriod] : [])])].sort(
+    (a, b) => b.localeCompare(a),
+  );
+  const historyPeriodDates = historyPeriods.map((p) => new Date(`${p}T00:00:00.000Z`));
+  const comparePeriods = prevPeriod ? [targetPeriod, prevPeriod] : [targetPeriod];
+  const comparePeriodDates = comparePeriods.map((p) => new Date(`${p}T00:00:00.000Z`));
+  const asOfDate = asOf ? new Date(`${asOf}T00:00:00.000Z`) : null;
 
+  // 1) 并行查询：
+  //    - 历史各期收盘价（用于单行 $1/$1000 读时兜底与主动净流入金额估算）
+  //    - 历史季度生效持仓（与 effectivePortfolio.selectEffectiveFilings 完全同源，彻底作废被 RESTATEMENT 替换的旧 accession！）
+  //    - 当期与上期逐机构生效持仓明细
+  //    - 候选机构在当期/上期是否存在「有效且非空解析」的 13F 申报（用于区分真实清仓 vs 未同步/缺季/空占位）
+  //    - 当期生效期权持有家数
+  const [periodCloseRows, historyRaw, detailRows, validFilerPeriodRows, optionCountRows] = await Promise.all([
+    prisma.$queryRaw<{ period_end: Date; close: number }[]>`
+      WITH p_list AS (SELECT unnest(${historyPeriodDates}::date[]) AS period_end)
+      SELECT DISTINCT ON (p.period_end) p.period_end, b.close
+      FROM p_list p
+      INNER JOIN mds.equity_daily_bar b
+        ON b.symbol = ${symbol}
+       AND b.date <= p.period_end
+       AND b.date >= p.period_end - INTERVAL '10 days'
+      ORDER BY p.period_end DESC, b.date DESC
+    `,
+    prisma.$queryRaw<{ period_end: Date; filer_cik: string; shares: number; value: number }[]>`
+      WITH candidate_fp AS (
+        SELECT DISTINCT h.filer_cik, h.period_end
+        FROM mds.institutional_holding h
+        WHERE h.symbol = ${symbol}
+          AND h.put_call = ''
+          AND h.period_end = ANY(${historyPeriodDates}::date[])
+          ${asOfDate ? Prisma.sql`AND h.filed_at <= ${asOfDate}::date` : Prisma.empty}
+      ),
+      eligible_filings AS (
+        SELECT
+          f.accession, f.filer_cik, f.period_end, f.is_amendment, f.amendment_type,
+          ROW_NUMBER() OVER (
+            PARTITION BY f.filer_cik, f.period_end
+            ORDER BY
+              f.filed_at ASC,
+              CASE WHEN NOT f.is_amendment AND UPPER(f.submission_type) = '13F-HR' THEN 0 ELSE 1 END ASC,
+              COALESCE(f.amendment_no, 0) ASC,
+              f.accession ASC
+          ) AS seq_asc
+        FROM mds.institutional_filing f
+        INNER JOIN candidate_fp cc ON cc.filer_cik = f.filer_cik AND cc.period_end = f.period_end
+        WHERE UPPER(f.submission_type) IN ('13F-HR', '13F-HR/A')
+          ${asOfDate ? Prisma.sql`AND f.filed_at <= ${asOfDate}::date` : Prisma.empty}
+      ),
+      base_seq AS (
+        SELECT filer_cik, period_end,
+               MAX(seq_asc) FILTER (WHERE NOT (is_amendment AND amendment_type = 'NEW HOLDINGS')) AS base_pos
+        FROM eligible_filings
+        GROUP BY filer_cik, period_end
+      ),
+      effective_filings AS (
+        SELECT e.accession, e.filer_cik, e.period_end, e.seq_asc
+        FROM eligible_filings e
+        INNER JOIN base_seq b ON b.filer_cik = e.filer_cik AND b.period_end = e.period_end
+        WHERE b.base_pos IS NULL
+           OR e.seq_asc = b.base_pos
+           OR (e.seq_asc > b.base_pos AND e.is_amendment AND e.amendment_type = 'NEW HOLDINGS')
+      ),
+      per_cusip AS (
+        SELECT DISTINCT ON (ef.period_end, ef.filer_cik, h.cusip)
+          ef.period_end, ef.filer_cik, h.cusip, h.shares, h.value
+        FROM effective_filings ef
+        INNER JOIN mds.institutional_holding h
+          ON h.accession = ef.accession AND h.symbol = ${symbol} AND h.put_call = ''
+        ORDER BY ef.period_end DESC, ef.filer_cik ASC, h.cusip ASC, ef.seq_asc DESC
+      )
+      SELECT
+        period_end,
+        filer_cik,
+        SUM(shares)::double precision AS shares,
+        SUM(value)::double precision AS value
+      FROM per_cusip
+      GROUP BY period_end, filer_cik
+      HAVING SUM(shares) > 0
+    `,
+    prisma.$queryRaw<
+      {
+        period_end: Date;
+        filer_cik: string;
+        shares: number;
+        value: number;
+        filed_at: Date;
+        is_amendment: boolean;
+        table_value_total: number | null;
+        primary_doc_url: string | null;
+        canonical_name: string | null;
+        display_name_zh: string | null;
+        display_name_en: string | null;
+        manager_type: string | null;
+        is_curated: boolean | null;
+        is_featured: boolean | null;
+      }[]
+    >`
+      WITH candidate_ciks AS (
+        SELECT DISTINCT h.filer_cik
+        FROM mds.institutional_holding h
+        WHERE h.symbol = ${symbol}
+          AND h.put_call = ''
+          AND h.period_end = ANY(${comparePeriodDates}::date[])
+          ${asOfDate ? Prisma.sql`AND h.filed_at <= ${asOfDate}::date` : Prisma.empty}
+      ),
+      eligible_filings AS (
+        SELECT
+          f.accession, f.filer_cik, f.period_end, f.filed_at, f.is_amendment, f.amendment_type,
+          f.table_value_total, f.primary_doc_url,
+          ROW_NUMBER() OVER (
+            PARTITION BY f.filer_cik, f.period_end
+            ORDER BY
+              f.filed_at ASC,
+              CASE WHEN NOT f.is_amendment AND UPPER(f.submission_type) = '13F-HR' THEN 0 ELSE 1 END ASC,
+              COALESCE(f.amendment_no, 0) ASC,
+              f.accession ASC
+          ) AS seq_asc
+        FROM mds.institutional_filing f
+        INNER JOIN candidate_ciks cc ON cc.filer_cik = f.filer_cik
+        WHERE UPPER(f.submission_type) IN ('13F-HR', '13F-HR/A')
+          AND f.period_end = ANY(${comparePeriodDates}::date[])
+          ${asOfDate ? Prisma.sql`AND f.filed_at <= ${asOfDate}::date` : Prisma.empty}
+      ),
+      base_seq AS (
+        SELECT filer_cik, period_end,
+               MAX(seq_asc) FILTER (WHERE NOT (is_amendment AND amendment_type = 'NEW HOLDINGS')) AS base_pos
+        FROM eligible_filings
+        GROUP BY filer_cik, period_end
+      ),
+      effective_filings AS (
+        SELECT e.*
+        FROM eligible_filings e
+        INNER JOIN base_seq b ON b.filer_cik = e.filer_cik AND b.period_end = e.period_end
+        WHERE b.base_pos IS NULL
+           OR e.seq_asc = b.base_pos
+           OR (e.seq_asc > b.base_pos AND e.is_amendment AND e.amendment_type = 'NEW HOLDINGS')
+      ),
+      effective_totals AS (
+        SELECT
+          period_end,
+          filer_cik,
+          CASE
+            WHEN BOOL_AND(table_value_total IS NOT NULL AND table_value_total >= 0)
+            THEN SUM(table_value_total)::double precision
+            ELSE NULL
+          END AS official_total_value
+        FROM effective_filings
+        GROUP BY period_end, filer_cik
+      ),
+      per_cusip AS (
+        SELECT DISTINCT ON (ef.period_end, ef.filer_cik, h.cusip)
+          ef.period_end, ef.filer_cik, h.cusip, h.shares, h.value,
+          ef.filed_at, ef.is_amendment, ef.primary_doc_url, ef.seq_asc
+        FROM effective_filings ef
+        INNER JOIN mds.institutional_holding h
+          ON h.accession = ef.accession AND h.symbol = ${symbol} AND h.put_call = ''
+        ORDER BY ef.period_end DESC, ef.filer_cik ASC, h.cusip ASC, ef.seq_asc DESC
+      ),
+      agg_sym AS (
+        SELECT
+          period_end,
+          filer_cik,
+          SUM(shares)::double precision AS shares,
+          SUM(value)::double precision AS value,
+          MAX(filed_at) AS filed_at,
+          BOOL_OR(is_amendment) AS is_amendment,
+          (ARRAY_AGG(primary_doc_url ORDER BY seq_asc DESC))[1] AS primary_doc_url
+        FROM per_cusip
+        GROUP BY period_end, filer_cik
+        HAVING SUM(shares) > 0
+      )
+      SELECT
+        a.period_end, a.filer_cik, a.shares, a.value, a.filed_at, a.is_amendment,
+        et.official_total_value AS table_value_total,
+        a.primary_doc_url,
+        m.canonical_name, m.display_name_zh, m.display_name_en,
+        m.manager_type, m.is_curated, m.is_featured
+      FROM agg_sym a
+      LEFT JOIN effective_totals et ON et.period_end = a.period_end AND et.filer_cik = a.filer_cik
+      LEFT JOIN mds.institutional_manager m ON m.cik = a.filer_cik
+    `,
+    prisma.$queryRaw<
+      {
+        period_end: Date;
+        filer_cik: string;
+        latest_filed_at: Date;
+        has_amendment: boolean;
+        primary_doc_url: string | null;
+        official_total_value: number | null;
+      }[]
+    >`
+      WITH candidate_ciks AS (
+        SELECT DISTINCT h.filer_cik
+        FROM mds.institutional_holding h
+        WHERE h.symbol = ${symbol}
+          AND h.put_call = ''
+          AND h.period_end = ANY(${comparePeriodDates}::date[])
+          ${asOfDate ? Prisma.sql`AND h.filed_at <= ${asOfDate}::date` : Prisma.empty}
+      ),
+      eligible_filings AS (
+        SELECT
+          f.accession, f.filer_cik, f.period_end, f.filed_at, f.is_amendment, f.amendment_type,
+          f.table_value_total, f.primary_doc_url,
+          ROW_NUMBER() OVER (
+            PARTITION BY f.filer_cik, f.period_end
+            ORDER BY
+              f.filed_at ASC,
+              CASE WHEN NOT f.is_amendment AND UPPER(f.submission_type) = '13F-HR' THEN 0 ELSE 1 END ASC,
+              COALESCE(f.amendment_no, 0) ASC,
+              f.accession ASC
+          ) AS seq_asc
+        FROM mds.institutional_filing f
+        INNER JOIN candidate_ciks cc ON cc.filer_cik = f.filer_cik
+        WHERE UPPER(f.submission_type) IN ('13F-HR', '13F-HR/A')
+          AND f.period_end = ANY(${comparePeriodDates}::date[])
+          ${asOfDate ? Prisma.sql`AND f.filed_at <= ${asOfDate}::date` : Prisma.empty}
+      ),
+      base_seq AS (
+        SELECT filer_cik, period_end,
+               MAX(seq_asc) FILTER (WHERE NOT (is_amendment AND amendment_type = 'NEW HOLDINGS')) AS base_pos
+        FROM eligible_filings
+        GROUP BY filer_cik, period_end
+      ),
+      effective_filings AS (
+        SELECT
+          e.*,
+          EXISTS (
+            SELECT 1 FROM mds.institutional_holding h
+            WHERE h.accession = e.accession AND (h.shares > 0 OR h.value > 0)
+          ) AS has_pos
+        FROM eligible_filings e
+        INNER JOIN base_seq b ON b.filer_cik = e.filer_cik AND b.period_end = e.period_end
+        WHERE b.base_pos IS NULL
+           OR e.seq_asc = b.base_pos
+           OR (e.seq_asc > b.base_pos AND e.is_amendment AND e.amendment_type = 'NEW HOLDINGS')
+      )
+      SELECT
+        period_end,
+        filer_cik,
+        MAX(filed_at) AS latest_filed_at,
+        BOOL_OR(is_amendment) AS has_amendment,
+        (ARRAY_AGG(primary_doc_url ORDER BY seq_asc DESC))[1] AS primary_doc_url,
+        CASE
+          WHEN BOOL_AND(table_value_total IS NOT NULL AND table_value_total >= 0)
+          THEN SUM(table_value_total)::double precision
+          ELSE NULL
+        END AS official_total_value
+      FROM effective_filings
+      GROUP BY period_end, filer_cik
+      HAVING BOOL_OR(has_pos)
+    `,
+    prisma.$queryRaw<{ c: bigint }[]>`
+      WITH candidate_opt AS (
+        SELECT DISTINCT h.filer_cik
+        FROM mds.institutional_holding h
+        WHERE h.symbol = ${symbol}
+          AND h.put_call <> ''
+          AND h.period_end = ${new Date(`${targetPeriod}T00:00:00.000Z`)}::date
+          ${asOfDate ? Prisma.sql`AND h.filed_at <= ${asOfDate}::date` : Prisma.empty}
+      ),
+      eligible_filings AS (
+        SELECT
+          f.accession, f.filer_cik, f.is_amendment, f.amendment_type,
+          ROW_NUMBER() OVER (
+            PARTITION BY f.filer_cik
+            ORDER BY
+              f.filed_at ASC,
+              CASE WHEN NOT f.is_amendment AND UPPER(f.submission_type) = '13F-HR' THEN 0 ELSE 1 END ASC,
+              COALESCE(f.amendment_no, 0) ASC,
+              f.accession ASC
+          ) AS seq_asc
+        FROM mds.institutional_filing f
+        INNER JOIN candidate_opt co ON co.filer_cik = f.filer_cik
+        WHERE UPPER(f.submission_type) IN ('13F-HR', '13F-HR/A')
+          AND f.period_end = ${new Date(`${targetPeriod}T00:00:00.000Z`)}::date
+          ${asOfDate ? Prisma.sql`AND f.filed_at <= ${asOfDate}::date` : Prisma.empty}
+      ),
+      base_seq AS (
+        SELECT filer_cik,
+               MAX(seq_asc) FILTER (WHERE NOT (is_amendment AND amendment_type = 'NEW HOLDINGS')) AS base_pos
+        FROM eligible_filings
+        GROUP BY filer_cik
+      ),
+      effective_filings AS (
+        SELECT e.accession, e.filer_cik
+        FROM eligible_filings e
+        INNER JOIN base_seq b ON b.filer_cik = e.filer_cik
+        WHERE b.base_pos IS NULL
+           OR e.seq_asc = b.base_pos
+           OR (e.seq_asc > b.base_pos AND e.is_amendment AND e.amendment_type = 'NEW HOLDINGS')
+      )
+      SELECT COUNT(DISTINCT ef.filer_cik) AS c
+      FROM effective_filings ef
+      INNER JOIN mds.institutional_holding h
+        ON h.accession = ef.accession AND h.symbol = ${symbol} AND h.put_call <> '' AND (h.shares > 0 OR h.value > 0)
+    `,
+  ]);
+
+  const periodCloseMap = new Map<string, number>(
+    periodCloseRows.map((r) => [r.period_end.toISOString().slice(0, 10), r.close]),
+  );
+
+  // 若个别标的缺失某期 equity_daily_bar（如未同步日线或已退市），用同报告期跨机构隐含价中位数兜底（97%+ 机构按美元填报，中位数即精确季末价）
+  const impliedPricesByPeriod = new Map<string, number[]>();
+  for (const r of historyRaw) {
+    const p = r.period_end.toISOString().slice(0, 10);
+    if (periodCloseMap.has(p) || r.shares <= 0 || r.value <= 0) continue;
+    const sf = splitFactorBetweenPeriods(splitList, p, "9999-12-31");
+    const px = r.value / (r.shares * sf);
+    if (Number.isFinite(px) && px >= 0.5) {
+      const arr = impliedPricesByPeriod.get(p) ?? [];
+      arr.push(px);
+      impliedPricesByPeriod.set(p, arr);
+    }
+  }
+  for (const [p, list] of impliedPricesByPeriod.entries()) {
+    if (list.length === 0) continue;
+    list.sort((a, b) => a - b);
+    const mid = Math.floor(list.length / 2);
+    const med = list.length % 2 === 1 ? list[mid]! : (list[mid - 1]! + list[mid]!) / 2;
+    periodCloseMap.set(p, med);
+  }
+
+  // 汇总各历史季曲线（含读时 $1/$1000 兜底归一与每期 marketFilerCount 基数）
   const histGrouped = new Map<string, { sharesList: number[]; totalShares: number; totalValue: number }>();
   for (const r of historyRaw) {
     const p = r.period_end.toISOString().slice(0, 10);
     const sf = splitFactorBetweenPeriods(splitList, p, "9999-12-31");
     const adj = r.shares * sf;
+    const norm = normalizeSingleStockHoldingValue(r.shares, r.value, periodCloseMap.get(p), sf);
     const g = histGrouped.get(p) ?? { sharesList: [], totalShares: 0, totalValue: 0 };
     if (adj > 0) {
       g.sharesList.push(adj);
       g.totalShares += adj;
     }
-    g.totalValue += r.value;
+    g.totalValue += norm.value;
     histGrouped.set(p, g);
   }
 
@@ -1281,6 +2073,7 @@ async function computeStockInstitutionsSnapshot(
           totalValue: 0,
           ownershipPct: null,
           hhi: null,
+          marketFilerCount: marketFilers,
           coverageAdequate,
         };
       }
@@ -1300,131 +2093,89 @@ async function computeStockInstitutionsSnapshot(
             ? g.totalShares / sharesOutstanding
             : null,
         hhi: coverageAdequate ? hhi : null,
+        marketFilerCount: marketFilers,
         coverageAdequate,
       };
     });
 
-  // 2) 当期与上期逐机构明细对比
-  const comparePeriods = prevPeriod ? [targetPeriod, prevPeriod] : [targetPeriod];
-  const [detailRows, optionCountRows] = await Promise.all([
-    prisma.$queryRaw<
-      {
-        period_end: Date;
-        filer_cik: string;
-        accession: string;
-        shares: number;
-        value: number;
-        filed_at: Date;
-        is_amendment: boolean;
-        table_value_total: number | null;
-        primary_doc_url: string | null;
-        canonical_name: string | null;
-        display_name_zh: string | null;
-        display_name_en: string | null;
-        manager_type: string | null;
-        is_curated: boolean | null;
-        is_featured: boolean | null;
-      }[]
-    >`
-      SELECT DISTINCT ON (h.period_end, h.filer_cik)
-        h.period_end, h.filer_cik, h.accession, h.shares, h.value, h.filed_at, h.is_amendment,
-        f.table_value_total, f.primary_doc_url,
-        m.canonical_name, m.display_name_zh, m.display_name_en,
-        m.manager_type, m.is_curated, m.is_featured
-      FROM mds.institutional_holding h
-      LEFT JOIN mds.institutional_filing f ON f.accession = h.accession
-      LEFT JOIN mds.institutional_manager m ON m.cik = h.filer_cik
-      WHERE h.symbol = ${symbol}
-        AND h.put_call = ''
-        AND h.period_end = ANY(${comparePeriods.map((p) => new Date(`${p}T00:00:00.000Z`))}::date[])
-        ${asOf ? Prisma.sql`AND h.filed_at <= ${new Date(`${asOf}T00:00:00.000Z`)}::date` : Prisma.empty}
-      ORDER BY h.period_end DESC, h.filer_cik ASC, h.filed_at DESC, h.is_amendment DESC, h.accession DESC
-    `,
-    prisma.$queryRaw<{ c: bigint }[]>`
-      SELECT COUNT(DISTINCT filer_cik) AS c
-      FROM mds.institutional_holding
-      WHERE symbol = ${symbol}
-        AND put_call <> ''
-        AND period_end = ${new Date(`${targetPeriod}T00:00:00.000Z`)}::date
-    `,
-  ]);
-
-  const curByCik = new Map<string, (typeof detailRows)[number]>();
-  const prevByCik = new Map<string, (typeof detailRows)[number]>();
-  for (const r of detailRows) {
-    const p = r.period_end.toISOString().slice(0, 10);
-    if (p === targetPeriod) curByCik.set(r.filer_cik, r);
-    else if (prevPeriod && p === prevPeriod) prevByCik.set(r.filer_cik, r);
-  }
-
+  // 2) 组装当期与上期明细 + 有效非空申报集合，送入纯函数 reconcileStockHoldersQoQ
   const sfPrevToCur = prevPeriod ? splitFactorBetweenPeriods(splitList, prevPeriod, targetPeriod) : 1;
   const sfCurToNow = splitFactorBetweenPeriods(splitList, targetPeriod, "9999-12-31");
-  const allCiks = new Set<string>([...curByCik.keys(), ...prevByCik.keys()]);
+  const sfPrevToNow = prevPeriod ? splitFactorBetweenPeriods(splitList, prevPeriod, "9999-12-31") : 1;
+
+  const curHoldings: StockFilerHoldingInput[] = [];
+  const prevHoldings: StockFilerHoldingInput[] = [];
+  for (const r of detailRows) {
+    const p = r.period_end.toISOString().slice(0, 10);
+    const sfToNow = p === targetPeriod ? sfCurToNow : sfPrevToNow;
+    const norm = normalizeSingleStockHoldingValue(
+      r.shares,
+      r.value,
+      periodCloseMap.get(p),
+      sfToNow,
+      r.table_value_total,
+    );
+    const item: StockFilerHoldingInput = {
+      filerCik: r.filer_cik,
+      canonicalName: r.canonical_name ?? r.filer_cik,
+      displayNameZh: r.display_name_zh,
+      displayNameEn: r.display_name_en,
+      managerType: r.manager_type,
+      isCurated: Boolean(r.is_curated),
+      isFeatured: Boolean(r.is_featured),
+      shares: r.shares,
+      value: norm.value,
+      tableValueTotal: norm.tableValueTotal,
+      filedAtIso: r.filed_at.toISOString().slice(0, 10),
+      fromAmendment: Boolean(r.is_amendment),
+      primaryDocUrl: r.primary_doc_url,
+    };
+    if (p === targetPeriod) curHoldings.push(item);
+    else if (prevPeriod && p === prevPeriod) prevHoldings.push(item);
+  }
+
+  const curValidFilingsByCik = new Map<string, ValidFilerPeriodMeta>();
+  const prevValidCiks = new Set<string>();
+  for (const vf of validFilerPeriodRows) {
+    const p = vf.period_end.toISOString().slice(0, 10);
+    if (p === targetPeriod) {
+      curValidFilingsByCik.set(vf.filer_cik, {
+        filerCik: vf.filer_cik,
+        latestFiledAtIso: vf.latest_filed_at.toISOString().slice(0, 10),
+        hasAmendment: Boolean(vf.has_amendment),
+        primaryDocUrl: vf.primary_doc_url,
+        officialTotalValue: vf.official_total_value,
+      });
+    } else if (prevPeriod && p === prevPeriod) {
+      prevValidCiks.add(vf.filer_cik);
+    }
+  }
+
   const prevMarketFilers = prevPeriod ? (periodCoverage.get(prevPeriod) ?? 0) : 0;
   const curMarketFilers = periodCoverage.get(targetPeriod) ?? 0;
+  const coverageAdequate = curMarketFilers >= MIN_FILER_COVERAGE;
   const bothAdequate = prevPeriod != null && curMarketFilers >= MIN_FILER_COVERAGE && prevMarketFilers >= MIN_FILER_COVERAGE;
 
-  const holders: StockHolderItem[] = [];
-  for (const cik of allCiks) {
-    const c = curByCik.get(cik) ?? null;
-    const p = prevByCik.get(cik) ?? null;
-    const ref = c ?? p!;
-    const curShares = c?.shares ?? 0;
-    const prevAdj = (p?.shares ?? 0) * sfPrevToCur;
-    const delta = curShares - prevAdj;
+  const reconciled = reconcileStockHoldersQoQ({
+    prevPeriod,
+    curHoldings,
+    prevHoldings,
+    curValidFilingsByCik,
+    prevValidCiks,
+    sfPrevToCur,
+    sfCurToNow,
+    sharesOutstanding,
+    coverageAdequate,
+    periodClosePrice: periodCloseMap.get(targetPeriod) ?? null,
+  });
 
-    let action: PositionAction;
-    let deltaPct: number | null;
-    if (!prevPeriod) {
-      action = "unchanged";
-      deltaPct = null;
-    } else if (prevAdj <= 0 && curShares > 0) {
-      action = "new";
-      deltaPct = null;
-    } else if (prevAdj > 0 && curShares <= 0) {
-      action = "sold";
-      deltaPct = -1;
-    } else {
-      const rel = prevAdj > 0 ? delta / prevAdj : 0;
-      if (Math.abs(rel) < 1e-6) {
-        action = "unchanged";
-        deltaPct = 0;
-      } else if (delta > 0) {
-        action = "add";
-        deltaPct = rel;
-      } else {
-        action = "trim";
-        deltaPct = rel;
-      }
-    }
-
-    holders.push({
-      filerCik: cik,
-      canonicalName: ref.canonical_name ?? cik,
-      displayNameZh: ref.display_name_zh,
-      displayNameEn: ref.display_name_en,
-      managerType: (ref.manager_type as ManagerType | null) ?? null,
-      isCurated: Boolean(ref.is_curated),
-      isFeatured: Boolean(ref.is_featured),
-      shares: curShares,
-      prevSharesAdjusted: prevAdj,
-      sharesDelta: delta,
-      sharesDeltaPct: deltaPct,
-      value: c?.value ?? 0,
-      pctOfSharesOut:
-        c && sharesOutstanding && sharesOutstanding > 0 ? (curShares * sfCurToNow) / sharesOutstanding : null,
-      portfolioWeight:
-        c && c.table_value_total && c.table_value_total > 0 ? c.value / c.table_value_total : null,
-      action,
-      filedAt: (c ?? p!).filed_at.toISOString().slice(0, 10),
-      fromAmendment: Boolean(c?.is_amendment),
-      primaryDocUrl: c?.primary_doc_url ?? p?.primary_doc_url ?? null,
-    });
-  }
+  const holders: StockHolderItem[] = reconciled.holders.map((h) => ({
+    ...h,
+    managerType: (h.managerType as ManagerType | null) ?? null,
+  }));
 
   const curHist = history.find((h) => h.periodEnd === targetPeriod);
   const prevHist = prevPeriod ? history.find((h) => h.periodEnd === prevPeriod) : null;
-  const coverageAdequate = curMarketFilers >= MIN_FILER_COVERAGE;
 
   return {
     symbol,
@@ -1436,6 +2187,7 @@ async function computeStockInstitutionsSnapshot(
       totalShares: curHist?.totalSharesAdjusted ?? 0,
       totalValue: curHist?.totalValue ?? 0,
       sharesOutstanding,
+      sharesBasis,
       ownershipPct: curHist?.ownershipPct ?? null,
       holderCount: curHist?.holderCount ?? 0,
       holderCountDelta:
@@ -1446,14 +2198,22 @@ async function computeStockInstitutionsSnapshot(
         bothAdequate && curHist && prevHist && prevHist.totalSharesAdjusted > 0
           ? curHist.totalSharesAdjusted / prevHist.totalSharesAdjusted - 1
           : null,
+      matchedFilerCount: reconciled.matched.matchedFilerCount,
+      matchedPrevShares: reconciled.matched.matchedPrevShares,
+      matchedCurShares: reconciled.matched.matchedCurShares,
+      matchedNetSharesDelta: reconciled.matched.matchedNetSharesDelta,
+      matchedNetSharesDeltaPct: reconciled.matched.matchedNetSharesDeltaPct,
+      unfiledPrevHolderCount: reconciled.matched.unfiledPrevHolderCount,
+      reappearedHolderCount: reconciled.matched.reappearedHolderCount,
       hhi: curHist?.hhi ?? null,
       optionHolderCount: Number(optionCountRows[0]?.c ?? 0),
       marketFilerCount: curMarketFilers,
       coverageAdequate,
       coverageNote: coverageAdequate
         ? null
-        : `该报告期全市场已入库机构仅 ${curMarketFilers} 家（低于 ${MIN_FILER_COVERAGE} 完整门槛），占比与集中度指标已暂停显示，仅展示已入库机构明细`,
+        : `该报告期全市场已入库有效机构仅 ${curMarketFilers} 家（低于 ${MIN_FILER_COVERAGE} 完整门槛），全市场占比与集中度已暂停；请参考同机构匹配口径（matchedFilerCount=${reconciled.matched.matchedFilerCount}）观察无偏增减仓趋势，未同步机构已自动排除出减仓/清仓统计`,
     },
+    activeSummary: reconciled.activeSummary,
     history,
     holders,
   };
@@ -1483,6 +2243,7 @@ export async function getStockInstitutionalHolders(
     snap = await computeStockInstitutionsSnapshot(
       resolved.symbol,
       resolved.name,
+      resolved.marketCap,
       opts?.periodEnd?.trim() || null,
       opts?.asOf?.trim() || null,
     );
@@ -1500,11 +2261,11 @@ export async function getStockInstitutionalHolders(
   } else if (view === "adds") {
     list = list
       .filter((h) => h.action === "new" || h.action === "add")
-      .sort((a, b) => b.sharesDelta - a.sharesDelta || b.value - a.value);
+      .sort((a, b) => (b.sharesDelta ?? 0) - (a.sharesDelta ?? 0) || b.value - a.value);
   } else if (view === "trims") {
     list = list
       .filter((h) => h.action === "trim" || h.action === "sold")
-      .sort((a, b) => a.sharesDelta - b.sharesDelta || b.prevSharesAdjusted - a.prevSharesAdjusted);
+      .sort((a, b) => (a.sharesDelta ?? 0) - (b.sharesDelta ?? 0) || (b.prevSharesAdjusted ?? 0) - (a.prevSharesAdjusted ?? 0));
   } else if (view === "featured") {
     list = list
       .filter((h) => h.isFeatured && (h.shares > 0 || h.action === "sold"))
@@ -1561,10 +2322,12 @@ export async function getQuarterlyConsensus(opts?: {
   if (cached) return cached;
 
   const targetIdx = availablePeriods.indexOf(targetPeriod);
-  const prevPeriod =
+  const candidatePrev =
     targetIdx >= 0 && targetIdx + 1 < availablePeriods.length
       ? availablePeriods[targetIdx + 1]!
       : null;
+  const prevPeriod =
+    candidatePrev && isAdjacentQuarter(candidatePrev, targetPeriod) ? candidatePrev : null;
 
   const scopeFilter =
     scope === "featured"
@@ -1574,110 +2337,97 @@ export async function getQuarterlyConsensus(opts?: {
         : Prisma.empty;
 
   const comparePeriods = prevPeriod ? [targetPeriod, prevPeriod] : [targetPeriod];
+  const comparePeriodDates = comparePeriods.map((p) => new Date(`${p}T00:00:00.000Z`));
+  const targetDate = new Date(`${targetPeriod}T00:00:00.000Z`);
+  const prevDate = prevPeriod ? new Date(`${prevPeriod}T00:00:00.000Z`) : null;
 
-  // 单条 SQL 在数据库侧聚合两期每只股票的持仓与变动统计，极低 Node 堆内存开销
-  const [stockAggRows, sectorRows, filerStats] = await Promise.all([
-    prisma.$queryRaw<
-      {
-        symbol: string;
-        name: string;
-        gics_sector: string | null;
-        cur_holders: bigint;
-        prev_holders: bigint;
-        cur_val: number;
-        prev_val: number;
-        new_buyers: bigint;
-        add_buyers: bigint;
-        trim_sellers: bigint;
-        exited_sellers: bigint;
-      }[]
-    >`
-      WITH dedup AS (
-        SELECT DISTINCT ON (h.period_end, h.filer_cik, h.symbol)
-          h.period_end, h.filer_cik, h.symbol, h.shares, h.value
-        FROM mds.institutional_holding h
-        INNER JOIN mds.institutional_manager m ON m.cik = h.filer_cik
-        WHERE h.symbol IS NOT NULL
-          AND h.put_call = ''
-          AND h.period_end = ANY(${comparePeriods.map((p) => new Date(`${p}T00:00:00.000Z`))}::date[])
-          ${scopeFilter}
-        ORDER BY h.period_end DESC, h.filer_cik, h.symbol, h.filed_at DESC, h.is_amendment DESC, h.accession DESC
-      ),
-      cur_p AS (
-        SELECT filer_cik, symbol, shares, value
-        FROM dedup
-        WHERE period_end = ${new Date(`${targetPeriod}T00:00:00.000Z`)}::date
-      ),
-      prev_p AS (
-        SELECT filer_cik, symbol, shares, value
-        FROM dedup
-        WHERE ${prevPeriod ? Prisma.sql`period_end = ${new Date(`${prevPeriod}T00:00:00.000Z`)}::date` : Prisma.sql`false`}
-      ),
-      paired AS (
+  // 第一步：仅扫轻量级 institutional_filing 表（~100ms），获取：
+  // 1) 被 RESTATEMENT 替换作废的少数 superseded accessions（每季约百份）；
+  // 2) 当期与上期在 scope 内的有效非空申报机构集合（同时判定 hasPrevQuarter，避免无意义双期全表扫描）。
+  const [supersededRows, validFilerRows] = await Promise.all([
+    prisma.$queryRaw<{ accession: string }[]>`
+      WITH eligible_filings AS (
         SELECT
-          COALESCE(c.symbol, p.symbol) AS symbol,
-          COALESCE(c.shares, 0) AS cur_shares,
-          COALESCE(p.shares, 0) AS prev_shares,
-          COALESCE(c.value, 0) AS cur_val,
-          COALESCE(p.value, 0) AS prev_val
-        FROM cur_p c
-        FULL OUTER JOIN prev_p p ON p.filer_cik = c.filer_cik AND p.symbol = c.symbol
+          f.accession, f.filer_cik, f.period_end, f.is_amendment, f.amendment_type,
+          ROW_NUMBER() OVER (
+            PARTITION BY f.filer_cik, f.period_end
+            ORDER BY
+              f.filed_at ASC,
+              CASE WHEN NOT f.is_amendment AND UPPER(f.submission_type) = '13F-HR' THEN 0 ELSE 1 END ASC,
+              COALESCE(f.amendment_no, 0) ASC,
+              f.accession ASC
+          ) AS seq_asc
+        FROM mds.institutional_filing f
+        WHERE UPPER(f.submission_type) IN ('13F-HR', '13F-HR/A')
+          AND f.period_end = ANY(${comparePeriodDates}::date[])
+      ),
+      base_seq AS (
+        SELECT filer_cik, period_end,
+               MAX(seq_asc) FILTER (WHERE NOT (is_amendment AND amendment_type = 'NEW HOLDINGS')) AS base_pos
+        FROM eligible_filings
+        GROUP BY filer_cik, period_end
       )
-      SELECT
-        pa.symbol,
-        COALESCE(es.name, pa.symbol) AS name,
-        es.gics_sector,
-        COUNT(*) FILTER (WHERE pa.cur_shares > 0) AS cur_holders,
-        COUNT(*) FILTER (WHERE pa.prev_shares > 0) AS prev_holders,
-        COALESCE(SUM(pa.cur_val), 0)::double precision AS cur_val,
-        COALESCE(SUM(pa.prev_val), 0)::double precision AS prev_val,
-        COUNT(*) FILTER (WHERE pa.prev_shares = 0 AND pa.cur_shares > 0) AS new_buyers,
-        COUNT(*) FILTER (WHERE pa.prev_shares > 0 AND pa.cur_shares > pa.prev_shares * 1.001) AS add_buyers,
-        COUNT(*) FILTER (WHERE pa.prev_shares > 0 AND pa.cur_shares > 0 AND pa.cur_shares < pa.prev_shares * 0.999) AS trim_sellers,
-        COUNT(*) FILTER (WHERE pa.prev_shares > 0 AND pa.cur_shares = 0) AS exited_sellers
-      FROM paired pa
-      LEFT JOIN mds.equity_security es ON es.symbol = pa.symbol
-      GROUP BY pa.symbol, es.name, es.gics_sector
-      HAVING COUNT(*) FILTER (WHERE pa.cur_shares > 0) >= 2 OR COUNT(*) FILTER (WHERE pa.prev_shares > 0) >= 2
+      SELECT e.accession
+      FROM eligible_filings e
+      INNER JOIN base_seq b ON b.filer_cik = e.filer_cik AND b.period_end = e.period_end
+      WHERE b.base_pos IS NOT NULL
+        AND e.seq_asc <> b.base_pos
+        AND NOT (e.seq_asc > b.base_pos AND e.is_amendment AND e.amendment_type = 'NEW HOLDINGS')
     `,
-    prisma.$queryRaw<{ gics_sector: string; cur_val: number; prev_val: number }[]>`
-      WITH dedup AS (
-        SELECT DISTINCT ON (h.period_end, h.filer_cik, h.symbol)
-          h.period_end, h.symbol, h.value
-        FROM mds.institutional_holding h
-        INNER JOIN mds.institutional_manager m ON m.cik = h.filer_cik
-        WHERE h.symbol IS NOT NULL
-          AND h.put_call = ''
-          AND h.period_end = ANY(${comparePeriods.map((p) => new Date(`${p}T00:00:00.000Z`))}::date[])
+    prisma.$queryRaw<{ period_end: Date; filer_cik: string }[]>`
+      WITH eligible_filings AS (
+        SELECT
+          f.accession, f.filer_cik, f.period_end, f.is_amendment, f.amendment_type, f.holdings_loaded,
+          ROW_NUMBER() OVER (
+            PARTITION BY f.filer_cik, f.period_end
+            ORDER BY
+              f.filed_at ASC,
+              CASE WHEN NOT f.is_amendment AND UPPER(f.submission_type) = '13F-HR' THEN 0 ELSE 1 END ASC,
+              COALESCE(f.amendment_no, 0) ASC,
+              f.accession ASC
+          ) AS seq_asc
+        FROM mds.institutional_filing f
+        INNER JOIN mds.institutional_manager m ON m.cik = f.filer_cik
+        WHERE UPPER(f.submission_type) IN ('13F-HR', '13F-HR/A')
+          AND f.period_end = ANY(${comparePeriodDates}::date[])
           ${scopeFilter}
-        ORDER BY h.period_end DESC, h.filer_cik, h.symbol, h.filed_at DESC, h.is_amendment DESC, h.accession DESC
+      ),
+      base_seq AS (
+        SELECT filer_cik, period_end,
+               MAX(seq_asc) FILTER (WHERE NOT (is_amendment AND amendment_type = 'NEW HOLDINGS')) AS base_pos
+        FROM eligible_filings
+        GROUP BY filer_cik, period_end
+      ),
+      effective_filings AS (
+        SELECT e.accession, e.filer_cik, e.period_end
+        FROM eligible_filings e
+        INNER JOIN base_seq b ON b.filer_cik = e.filer_cik AND b.period_end = e.period_end
+        WHERE e.holdings_loaded = true
+          AND (b.base_pos IS NULL
+           OR e.seq_asc = b.base_pos
+           OR (e.seq_asc > b.base_pos AND e.is_amendment AND e.amendment_type = 'NEW HOLDINGS'))
       )
-      SELECT
-        es.gics_sector,
-        COALESCE(SUM(d.value) FILTER (WHERE d.period_end = ${new Date(`${targetPeriod}T00:00:00.000Z`)}::date), 0)::double precision AS cur_val,
-        COALESCE(SUM(d.value) FILTER (WHERE ${prevPeriod ? Prisma.sql`d.period_end = ${new Date(`${prevPeriod}T00:00:00.000Z`)}::date` : Prisma.sql`false`}), 0)::double precision AS prev_val
-      FROM dedup d
-      INNER JOIN mds.equity_security es ON es.symbol = d.symbol AND es.gics_sector IS NOT NULL
-      GROUP BY es.gics_sector
-    `,
-    prisma.$queryRaw<{ period_end: Date; n: bigint }[]>`
-      SELECT h.period_end, COUNT(DISTINCT h.filer_cik) AS n
-      FROM mds.institutional_holding h
-      INNER JOIN mds.institutional_manager m ON m.cik = h.filer_cik
-      WHERE h.put_call = ''
-        AND h.period_end = ANY(${comparePeriods.map((p) => new Date(`${p}T00:00:00.000Z`))}::date[])
-        ${scopeFilter}
-      GROUP BY h.period_end
+      SELECT DISTINCT ef.period_end, ef.filer_cik
+      FROM effective_filings ef
+      WHERE EXISTS (
+        SELECT 1 FROM mds.institutional_holding h
+        WHERE h.accession = ef.accession AND (h.shares > 0 OR h.value > 0)
+      )
     `,
   ]);
 
-  const filerCount = Number(
-    filerStats.find((r) => r.period_end.toISOString().slice(0, 10) === targetPeriod)?.n ?? 0,
-  );
-  const prevFilerCount = prevPeriod
-    ? Number(filerStats.find((r) => r.period_end.toISOString().slice(0, 10) === prevPeriod)?.n ?? 0)
-    : 0;
-  // 只有两期机构基数相近（避免全市场 10,000 家对比仅 6 家快轨期造成假暴增）才开放跨季增减榜
+  const supersededAccs = supersededRows.map((r) => r.accession);
+  const validCurCiks: string[] = [];
+  const validPrevCiks: string[] = [];
+  for (const r of validFilerRows) {
+    const p = r.period_end.toISOString().slice(0, 10);
+    if (p === targetPeriod) validCurCiks.push(r.filer_cik);
+    else if (prevPeriod && p === prevPeriod) validPrevCiks.push(r.filer_cik);
+  }
+  const filerCount = validCurCiks.length;
+  const prevFilerCount = validPrevCiks.length;
+
+  // 只有两期机构基数相近（避免全市场 10,000 家对比仅少数快轨期造成假暴增）才开放跨季增减榜
   const hasPrevQuarter =
     prevPeriod != null &&
     prevFilerCount > 0 &&
@@ -1685,7 +2435,118 @@ export async function getQuarterlyConsensus(opts?: {
       ? prevFilerCount >= Math.min(5, filerCount)
       : prevFilerCount >= Math.min(MIN_FILER_COVERAGE, filerCount * 0.5));
 
-  const items: ConsensusStockItem[] = stockAggRows.map((r) => {
+  const excludeSupersededSql = supersededAccs.length
+    ? Prisma.sql`AND NOT (h.accession = ANY(${supersededAccs}::text[]))`
+    : Prisma.empty;
+
+  // 第二步：单遍聚合（!hasPrevQuarter 时直接按 symbol 聚合省掉百万行中间表；hasPrevQuarter 时按 (symbol, filer_cik) 单遍 FILTER 聚合省掉 FULL OUTER JOIN）
+  const stockAggRows = hasPrevQuarter && prevDate
+    ? await prisma.$queryRaw<
+        {
+          symbol: string;
+          name: string;
+          gics_sector: string | null;
+          cur_holders: bigint;
+          prev_holders: bigint;
+          cur_val: number;
+          prev_val: number;
+          new_buyers: bigint;
+          add_buyers: bigint;
+          trim_sellers: bigint;
+          exited_sellers: bigint;
+        }[]
+      >`
+        WITH paired AS (
+          SELECT
+            h.symbol,
+            h.filer_cik,
+            COALESCE(SUM(h.shares) FILTER (WHERE h.period_end = ${targetDate}::date), 0)::double precision AS cur_shares,
+            COALESCE(SUM(h.shares) FILTER (WHERE h.period_end = ${prevDate}::date), 0)::double precision AS prev_shares,
+            COALESCE(SUM(h.value) FILTER (WHERE h.period_end = ${targetDate}::date), 0)::double precision AS cur_val,
+            COALESCE(SUM(h.value) FILTER (WHERE h.period_end = ${prevDate}::date), 0)::double precision AS prev_val
+          FROM mds.institutional_holding h
+          INNER JOIN mds.institutional_manager m ON m.cik = h.filer_cik
+          WHERE h.period_end = ANY(${comparePeriodDates}::date[])
+            AND h.symbol IS NOT NULL
+            AND h.put_call = ''
+            AND h.shares > 0
+            ${excludeSupersededSql}
+            ${scopeFilter}
+          GROUP BY h.symbol, h.filer_cik
+        )
+        SELECT
+          pa.symbol,
+          COALESCE(es.name, pa.symbol) AS name,
+          es.gics_sector,
+          COUNT(*) FILTER (WHERE pa.cur_shares > 0) AS cur_holders,
+          COUNT(*) FILTER (WHERE pa.prev_shares > 0) AS prev_holders,
+          COALESCE(SUM(pa.cur_val), 0)::double precision AS cur_val,
+          COALESCE(SUM(pa.prev_val), 0)::double precision AS prev_val,
+          COUNT(*) FILTER (WHERE pa.prev_shares = 0 AND pa.cur_shares > 0 AND pa.filer_cik = ANY(${validPrevCiks}::text[])) AS new_buyers,
+          COUNT(*) FILTER (WHERE pa.prev_shares > 0 AND pa.cur_shares > pa.prev_shares * 1.001) AS add_buyers,
+          COUNT(*) FILTER (WHERE pa.prev_shares > 0 AND pa.cur_shares > 0 AND pa.cur_shares < pa.prev_shares * 0.999) AS trim_sellers,
+          COUNT(*) FILTER (WHERE pa.prev_shares > 0 AND pa.cur_shares = 0 AND pa.filer_cik = ANY(${validCurCiks}::text[])) AS exited_sellers
+        FROM paired pa
+        LEFT JOIN mds.equity_security es ON es.symbol = pa.symbol
+        GROUP BY pa.symbol, es.name, es.gics_sector
+      `
+    : await prisma.$queryRaw<
+        {
+          symbol: string;
+          name: string;
+          gics_sector: string | null;
+          cur_holders: bigint;
+          prev_holders: bigint;
+          cur_val: number;
+          prev_val: number;
+          new_buyers: bigint;
+          add_buyers: bigint;
+          trim_sellers: bigint;
+          exited_sellers: bigint;
+        }[]
+      >`
+        SELECT
+          h.symbol,
+          COALESCE(es.name, h.symbol) AS name,
+          es.gics_sector,
+          COUNT(DISTINCT h.filer_cik) AS cur_holders,
+          0::bigint AS prev_holders,
+          COALESCE(SUM(h.value), 0)::double precision AS cur_val,
+          0::double precision AS prev_val,
+          0::bigint AS new_buyers,
+          0::bigint AS add_buyers,
+          0::bigint AS trim_sellers,
+          0::bigint AS exited_sellers
+        FROM mds.institutional_holding h
+        INNER JOIN mds.institutional_manager m ON m.cik = h.filer_cik
+        LEFT JOIN mds.equity_security es ON es.symbol = h.symbol
+        WHERE h.period_end = ${targetDate}::date
+          AND h.symbol IS NOT NULL
+          AND h.put_call = ''
+          AND h.shares > 0
+          ${excludeSupersededSql}
+          ${scopeFilter}
+        GROUP BY h.symbol, es.name, es.gics_sector
+      `;
+
+  // 复用 stockAggRows 聚合 GICS 行业资金流向（零二次扫表）
+  const sectorMap = new Map<string, { cur_val: number; prev_val: number }>();
+  for (const r of stockAggRows) {
+    if (!r.gics_sector) continue;
+    const acc = sectorMap.get(r.gics_sector) ?? { cur_val: 0, prev_val: 0 };
+    acc.cur_val += r.cur_val;
+    acc.prev_val += r.prev_val;
+    sectorMap.set(r.gics_sector, acc);
+  }
+  const sectorRows = [...sectorMap.entries()].map(([gics_sector, v]) => ({
+    gics_sector,
+    cur_val: v.cur_val,
+    prev_val: v.prev_val,
+  }));
+
+  const items: ConsensusStockItem[] = stockAggRows
+    .filter((r) => Number(r.cur_holders) >= 2 || Number(r.prev_holders) >= 2)
+    .map((r) => {
     const gicsSector = r.gics_sector;
     const gicsSectorZh =
       gicsSector && isGicsSector(gicsSector) ? (getSectorDef(gicsSector)?.nameZh ?? null) : null;

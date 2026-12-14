@@ -202,15 +202,24 @@ export function StockInstitutionalHoldingsPanel({
         </div>
         <div className="rounded-md border border-fs-border bg-fs-surface p-3.5">
           <div className="text-xs text-fs-muted">{tr("本期机构净变动")}</div>
-          <div className={`mt-1.5 text-2xl font-semibold tabular-nums ${signedColorClass(s.netSharesDeltaPct)}`}>
-            {fmtPct(s.netSharesDeltaPct, true)}
+          <div
+            className={`mt-1.5 text-2xl font-semibold tabular-nums ${signedColorClass(
+              s.netSharesDeltaPct ?? s.matchedNetSharesDeltaPct,
+            )}`}
+          >
+            {fmtPct(s.netSharesDeltaPct ?? s.matchedNetSharesDeltaPct, true)}
           </div>
           <div className="mt-1 text-[11px] text-fs-muted">
             {s.netSharesDelta != null
               ? tr("净变动 {sh} 股", {
                   sh: `${s.netSharesDelta > 0 ? "+" : ""}${fmtSharesCompact(s.netSharesDelta)}`,
                 })
-              : tr("需相邻完整报告期方可计算环比")}
+              : s.matchedNetSharesDelta != null
+                ? tr("同机构匹配 {n} 家（净变动 {sh} 股）", {
+                    n: s.matchedFilerCount,
+                    sh: `${s.matchedNetSharesDelta > 0 ? "+" : ""}${fmtSharesCompact(s.matchedNetSharesDelta)}`,
+                  })
+                : tr("需相邻完整报告期方可计算环比")}
           </div>
         </div>
         <div className="rounded-md border border-fs-border bg-fs-surface p-3.5">
@@ -346,9 +355,11 @@ export function StockInstitutionalHoldingsPanel({
                       {fmtPct(h.portfolioWeight)}
                     </td>
                     <td className={`px-3 py-2 text-right tabular-nums ${signedColorClass(h.sharesDelta)}`}>
-                      {h.sharesDelta === 0
-                        ? "0"
-                        : `${h.sharesDelta > 0 ? "+" : ""}${fmtSharesCompact(h.sharesDelta)}`}
+                      {h.sharesDelta == null
+                        ? "—"
+                        : h.sharesDelta === 0
+                          ? "0"
+                          : `${h.sharesDelta > 0 ? "+" : ""}${fmtSharesCompact(h.sharesDelta)}`}
                       {h.sharesDeltaPct != null ? (
                         <span className="ml-1 text-[11px]">({fmtPct(h.sharesDeltaPct, true)})</span>
                       ) : null}

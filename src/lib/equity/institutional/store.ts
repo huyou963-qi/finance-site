@@ -18,7 +18,12 @@ import {
   type PutCall,
 } from "@/lib/quant/thirteenF";
 import { CURATED_MANAGERS } from "./featuredManagers";
-import { selectEffectiveFilings, type FilingHeaderInput } from "./effectivePortfolio";
+import {
+  selectEffectiveFilings,
+  splitFactorBetweenPeriods,
+  type FilingHeaderInput,
+  type SplitEventInput,
+} from "./effectivePortfolio";
 
 const DEFAULT_CHUNK = Math.max(200, Number(process.env.FUNDING_INSERT_CHUNK) || 1500);
 
@@ -240,6 +245,67 @@ export async function upsertMissingCusipHints(rows: readonly CusipHintRow[]): Pr
   return written;
 }
 
+/**
+ * 批量读取指定报告期末日的全市场收盘价（mds.equity_daily_bar.close，现拆股刻度）
+ * 与对应 periodEnd → 当前的拆股乘数，供 13F 快/慢轨入库与历史修库脚本做 $1 vs $1,000 单位归一。
+ */
+export async function loadPeriodValueScaleRefs(
+  periodEndIsos: readonly string[],
+): Promise<Map<string, { closeBySymbol: Map<string, number>; splitFactorBySymbol: Map<string, number> }>> {
+  const uniq = [...new Set(periodEndIsos.map((p) => p.trim()).filter((p) => /^\d{4}-\d{2}-\d{2}$/.test(p)))].sort();
+  const out = new Map<string, { closeBySymbol: Map<string, number>; splitFactorBySymbol: Map<string, number> }>();
+  if (!uniq.length) return out;
+
+  const minPeriod = uniq[0]!;
+  const periodDates = uniq.map((p) => new Date(`${p}T00:00:00.000Z`));
+
+  const [barRows, splitRows] = await Promise.all([
+    prisma.$queryRaw<{ period_end: Date; symbol: string; close: number }[]>`
+      WITH p_list AS (SELECT unnest(${periodDates}::date[]) AS period_end)
+      SELECT DISTINCT ON (p.period_end, b.symbol)
+        p.period_end, b.symbol, b.close
+      FROM p_list p
+      INNER JOIN mds.equity_daily_bar b
+        ON b.date <= p.period_end
+       AND b.date >= p.period_end - INTERVAL '10 days'
+       AND b.close >= 0.5
+      ORDER BY p.period_end, b.symbol, b.date DESC
+    `,
+    prisma.equitySplit.findMany({
+      where: { exDate: { gt: new Date(`${minPeriod}T00:00:00.000Z`) } },
+      orderBy: [{ symbol: "asc" }, { exDate: "asc" }],
+      select: { symbol: true, exDate: true, ratio: true },
+    }),
+  ]);
+
+  const splitsBySymbol = new Map<string, SplitEventInput[]>();
+  for (const s of splitRows) {
+    const up = s.symbol.toUpperCase();
+    const arr = splitsBySymbol.get(up) ?? [];
+    arr.push({ exIso: s.exDate.toISOString().slice(0, 10), ratio: s.ratio });
+    splitsBySymbol.set(up, arr);
+  }
+
+  for (const p of uniq) {
+    const splitFactorBySymbol = new Map<string, number>();
+    for (const [sym, list] of splitsBySymbol.entries()) {
+      const sf = splitFactorBetweenPeriods(list, p, "9999-12-31");
+      if (sf !== 1) splitFactorBySymbol.set(sym, sf);
+    }
+    out.set(p, { closeBySymbol: new Map(), splitFactorBySymbol });
+  }
+
+  for (const r of barRows) {
+    const p = r.period_end.toISOString().slice(0, 10);
+    const ref = out.get(p);
+    if (ref && Number.isFinite(r.close) && r.close >= 0.5) {
+      ref.closeBySymbol.set(r.symbol.toUpperCase(), r.close);
+    }
+  }
+
+  return out;
+}
+
 /** 读取全库 CUSIP→symbol 映射（主读 sec_cusip_security，辅以 equity_security.cusip 兜底） */
 export async function loadCusipToSymbolMap(): Promise<Map<string, string>> {
   const [dictRows, secRows] = await Promise.all([
@@ -281,17 +347,21 @@ export async function refreshManagerLatestSnapshots(opts?: {
 }): Promise<{ updatedManagers: number; top100Marked: number }> {
   const cikFilter = opts?.ciks?.length ? opts.ciks.map(normalizeCik).filter(Boolean) : null;
 
-  // 1) 为目标机构找到各自最新的报告期（仅 13F-HR / 13F-HR/A）
+  // 1) 为目标机构找到各自最新有效报告期（优先 holdings_loaded=true，若尚无则回退任意 13F-HR / 13F-HR/A）
   const latestPeriods = cikFilter
     ? await prisma.$queryRaw<{ filer_cik: string; max_period: Date }[]>`
-        SELECT filer_cik, MAX(period_end) AS max_period
+        SELECT
+          filer_cik,
+          COALESCE(MAX(period_end) FILTER (WHERE holdings_loaded = true), MAX(period_end)) AS max_period
         FROM mds.institutional_filing
         WHERE submission_type IN ('13F-HR', '13F-HR/A')
           AND filer_cik = ANY(${cikFilter}::text[])
         GROUP BY filer_cik
       `
     : await prisma.$queryRaw<{ filer_cik: string; max_period: Date }[]>`
-        SELECT filer_cik, MAX(period_end) AS max_period
+        SELECT
+          filer_cik,
+          COALESCE(MAX(period_end) FILTER (WHERE holdings_loaded = true), MAX(period_end)) AS max_period
         FROM mds.institutional_filing
         WHERE submission_type IN ('13F-HR', '13F-HR/A')
         GROUP BY filer_cik

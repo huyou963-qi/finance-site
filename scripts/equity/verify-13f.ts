@@ -142,6 +142,71 @@ async function main() {
   `;
   check("institutional_filing.filer_cik 全部符合 10 位补零规范", Number(badCiks[0]!.c) === 0, `异常 ${Number(badCiks[0]!.c)} 行`);
 
+  // 检查空解析/全表保密占位申报是否已隔离（holdings_loaded=true 但无任何正持仓）
+  const emptyLoaded = await prisma.$queryRaw<{ c: bigint }[]>`
+    SELECT COUNT(*) AS c
+    FROM mds.institutional_filing f
+    WHERE UPPER(f.submission_type) IN ('13F-HR', '13F-HR/A')
+      AND f.holdings_loaded = true
+      AND f.table_value_total > 0
+      AND NOT EXISTS (
+        SELECT 1 FROM mds.institutional_holding h
+        WHERE h.accession = f.accession AND (h.shares > 0 OR h.value > 0)
+      )
+  `;
+  check(
+    "无未隔离的空解析/全表保密占位申报（holdings_loaded=true 但无有效持仓）",
+    Number(emptyLoaded[0]!.c) === 0,
+    `异常 ${Number(emptyLoaded[0]!.c)} 份`,
+  );
+
+  // 检查最新完整报告期是否存在未归一的 $1/$1,000 千倍单位偏差申报
+  const latestFullPeriod = await prisma.$queryRaw<{ period_end: Date }[]>`
+    SELECT period_end
+    FROM mds.institutional_filing
+    WHERE UPPER(submission_type) IN ('13F-HR', '13F-HR/A') AND holdings_loaded = true
+    GROUP BY period_end
+    HAVING COUNT(DISTINCT filer_cik) >= 2000
+    ORDER BY period_end DESC
+    LIMIT 1
+  `;
+  if (latestFullPeriod.length > 0) {
+    const pEnd = latestFullPeriod[0]!.period_end;
+    const scaleBad = await prisma.$queryRaw<{ c: bigint }[]>`
+      WITH px AS (
+        SELECT DISTINCT ON (b.symbol) b.symbol, b.close
+        FROM mds.equity_daily_bar b
+        WHERE b.date <= ${pEnd}::date AND b.date >= ${pEnd}::date - INTERVAL '10 days' AND b.close >= 0.5
+        ORDER BY b.symbol, b.date DESC
+      ),
+      sf AS (
+        SELECT symbol, EXP(SUM(LN(ratio)))::double precision AS factor
+        FROM mds.equity_split
+        WHERE ex_date > ${pEnd}::date AND ratio > 0
+        GROUP BY symbol
+      ),
+      agg AS (
+        SELECT
+          h.accession,
+          COUNT(*) AS n,
+          PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (h.value / (h.shares * COALESCE(sf.factor, 1.0))) / px.close) AS med
+        FROM mds.institutional_holding h
+        INNER JOIN px ON px.symbol = h.symbol
+        LEFT JOIN sf ON sf.symbol = h.symbol
+        WHERE h.period_end = ${pEnd}::date AND h.put_call = '' AND h.shares > 0 AND h.value > 0
+        GROUP BY h.accession
+        HAVING COUNT(*) >= 3
+      )
+      SELECT COUNT(*) AS c FROM agg WHERE med BETWEEN 0.0005 AND 0.002 OR med BETWEEN 500 AND 2000
+    `;
+    const nBad = Number(scaleBad[0]!.c);
+    check(
+      `最新完整期（${pEnd.toISOString().slice(0, 10)}）无未归一的千倍市值单位偏差申报`,
+      nBad === 0,
+      nBad === 0 ? "0 份" : `${nBad} 份（可运行 npm run equity:fix-13f-quality -- --apply 修复）`,
+    );
+  }
+
   console.log(`\n结果：PASS ${pass} / FAIL ${fail}`);
   if (fail > 0) process.exitCode = 1;
 }
