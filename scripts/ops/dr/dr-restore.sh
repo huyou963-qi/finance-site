@@ -84,7 +84,7 @@ if [ "$REHEARSAL" = 1 ]; then
     -e 's/^(SMTP_[A-Z_]*|ZPAY_PID|ZPAY_KEY|ARTICLE_OAUTH_CLIENTS|WEEKLY_REPORT_INGEST_TOKEN|DATA_LAG_[A-Z_]*WEBHOOK[A-Z_]*|ERROR_REPORT_[A-Z_]*|[A-Z_]*SLACK[A-Z_]*)=.*/\1=/' \
     -e 's/^ZPAY_ENABLED=.*/ZPAY_ENABLED=false/' \
     -e 's#^APP_BASE_URL=.*#APP_BASE_URL=http://localhost#' \
-    -e 's#^(CHINA_OFFICIAL_PROXY_URL|CENSUS_FILE_PROXY_URL|WORLD_BANK_PROXY_URL)=.*#\1=#' \
+    -e 's#^(CHINA_OFFICIAL_PROXY_URL|CENSUS_FILE_PROXY_URL|WORLD_BANK_PROXY_URL|EIA_PROXY_URL)=.*#\1=#' \
     "$SHARED/.env.local"
   echo "rehearsal: cleared SMTP/ZPAY/OAuth/webhook/proxy variables"
 fi

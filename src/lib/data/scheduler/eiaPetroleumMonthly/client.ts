@@ -4,6 +4,7 @@ import {
   eiaPetroleumMonthlyWorkbookUrl,
   findEiaPetroleumMonthlyBySourceKey,
 } from "./catalog";
+import { fetchEiaPetroleumWorkbookHttp } from "../eiaTransport";
 
 const CACHE_TTL_MS = 60_000;
 const cache = new Map<string, { at: number; workbook: XLSX.WorkBook }>();
@@ -32,13 +33,7 @@ export async function fetchEiaPetroleumMonthlyWorkbook(
   const cached = cache.get(url);
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.workbook;
 
-  const response = await fetch(url, {
-    headers: {
-      "User-Agent": process.env.EIA_USER_AGENT?.trim() || "finance-site-data-scheduler/1.0",
-      Accept: "application/vnd.ms-excel,application/octet-stream;q=0.9,*/*;q=0.1",
-    },
-    signal: AbortSignal.timeout(30_000),
-  });
+  const response = await fetchEiaPetroleumWorkbookHttp(url);
   if (!response.ok) {
     throw new Error(`EIA Monthly ${sourceSeriesKey} 抓取 HTTP ${response.status}: ${url}`);
   }
