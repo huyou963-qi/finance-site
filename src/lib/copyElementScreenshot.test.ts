@@ -99,12 +99,40 @@ test("market screenshot adds a title above the chart and centers a faint waterma
     chartHeader: { title: "AAPL · 苹果公司", layers: [] },
   });
   assert.equal(s.canvas.width, 2000);
-  assert.equal(s.canvas.height, 292);
-  assert.deepEqual(s.translations, [[0, 46]]);
+  assert.equal(s.canvas.height, 276);
+  assert.deepEqual(s.translations, [[0, 38]]);
   assert.deepEqual(s.watermark, [
-    { text: "gekkotech.cn", x: 500, y: 73, color: "rgba(26, 26, 24, 0.09)" },
-    { text: "AAPL · 苹果公司", x: 12, y: 12, color: "#18181b" },
+    { text: "gekkotech.cn", x: 500, y: 69, color: "rgba(26, 26, 24, 0.09)" },
+    { text: "AAPL · 苹果公司", x: 12, y: 19, color: "#18181b" },
   ]);
+});
+
+test("market screenshot lays out title and layer legends horizontally in one compact row when wide enough", async (t) => {
+  const s = setup(t, 1200);
+  await copyElementScreenshotToClipboard(s.el, {
+    chartHeader: {
+      title: "^GSPC · 标普500指数 · 日K",
+      layers: [
+        { label: "BOLL(20,2)", color: "#a78bfa" },
+        { label: "XLK / XLP 1.888", color: "#38bdf8" },
+        { label: "美国高收益债 OAS · % 3.71%", color: "#f472b6" },
+      ],
+    },
+  });
+  assert.equal(s.canvas.height, 138);
+  assert.deepEqual(s.translations, [[0, 38]]);
+  const headerEntries = s.watermark.slice(1);
+  assert.deepEqual(headerEntries.map(({ text }) => text), [
+    "^GSPC · 标普500指数 · 日K",
+    "BOLL(20,2)",
+    "XLK / XLP 1.888",
+    "美国高收益债 OAS · % 3.71%",
+  ]);
+  // All items share the same single row y and advance strictly left-to-right
+  assert.ok(headerEntries.every(({ y }) => y === 19));
+  for (let i = 1; i < headerEntries.length; i++) {
+    assert.ok(headerEntries[i]!.x > headerEntries[i - 1]!.x);
+  }
 });
 
 test("market screenshot grows the legend instead of clipping long layer names", async (t) => {
@@ -119,8 +147,8 @@ test("market screenshot grows the legend instead of clipping long layer names", 
     },
   });
   assert.equal(s.canvas.width, 200);
-  assert.equal(s.canvas.height, 203);
-  assert.deepEqual(s.translations, [[0, 103]]);
+  assert.equal(s.canvas.height, 196);
+  assert.deepEqual(s.translations, [[0, 96]]);
   assert.deepEqual(s.watermark.slice(1).map(({ text }) => text), [
     "AAPL", "SPY · 美国标普500指数", "对比组合", "QQQ",
   ]);

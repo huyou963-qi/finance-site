@@ -205,39 +205,127 @@ function layoutChartHeader(
   width: number,
   header: NonNullable<ScreenshotOptions["chartHeader"]>,
 ) {
-  const padding = 12;
+  const paddingX = 12;
+  const paddingY = 8;
+  const rowHeight = 22;
+  const wrappedLineHeight = 18;
+  const swatchW = 12;
   const legendInset = 18;
-  const titleFont = '600 16px system-ui, "Microsoft YaHei", sans-serif';
+  const titleGap = 18;
+  const itemGap = 16;
+  const contentWidth = Math.max(1, width - paddingX * 2);
+  const titleFont = '600 15px system-ui, "Microsoft YaHei", sans-serif';
   const legendFont = '13px system-ui, "Microsoft YaHei", sans-serif';
+
+  type PlacedTitle = { text: string; x: number; y: number };
+  type PlacedLayer = {
+    x: number;
+    y: number;
+    color: string;
+    lines: string[];
+    lineHeight: number;
+  };
+
+  const placedTitle: PlacedTitle[] = [];
+  const placedLayers: PlacedLayer[] = [];
+
   ctx.font = titleFont;
-  const title = wrapText(ctx, header.title, Math.max(1, width - padding * 2));
+  const titleLines = wrapText(ctx, header.title, contentWidth);
+  let y = paddingY;
+  let cursorX = paddingX;
+  let rowBottom = paddingY;
+
+  if (titleLines.length === 1) {
+    const line = titleLines[0]!;
+    placedTitle.push({ text: line, x: paddingX, y });
+    cursorX = paddingX + ctx.measureText(line).width + titleGap;
+    rowBottom = y + rowHeight;
+  } else {
+    for (const line of titleLines) {
+      placedTitle.push({ text: line, x: paddingX, y });
+      y += rowHeight;
+    }
+    cursorX = paddingX;
+    rowBottom = y;
+  }
+
   ctx.font = legendFont;
-  const layers = header.layers.map(({ label, color }) => ({
-    lines: wrapText(ctx, label, Math.max(1, width - padding * 2 - legendInset)),
-    color,
-  }));
-  const legendTop = padding + title.length * 22 + (layers.length ? 3 : 0);
-  const height = legendTop + layers.reduce((sum, layer) => sum + layer.lines.length * 18, 0) + padding;
+  for (const { label, color } of header.layers) {
+    const normalized = label.trim().replace(/\s+/g, " ");
+    if (!normalized) continue;
+    const singleW = legendInset + ctx.measureText(normalized).width;
+    const remaining = paddingX + contentWidth - cursorX;
+
+    if (singleW <= remaining) {
+      placedLayers.push({
+        x: cursorX,
+        y,
+        color,
+        lines: [normalized],
+        lineHeight: rowHeight,
+      });
+      cursorX += singleW + itemGap;
+      rowBottom = Math.max(rowBottom, y + rowHeight);
+      continue;
+    }
+
+    if (cursorX > paddingX) {
+      y = rowBottom;
+      cursorX = paddingX;
+    }
+
+    if (singleW <= contentWidth) {
+      placedLayers.push({
+        x: paddingX,
+        y,
+        color,
+        lines: [normalized],
+        lineHeight: rowHeight,
+      });
+      cursorX = paddingX + singleW + itemGap;
+      rowBottom = Math.max(rowBottom, y + rowHeight);
+      continue;
+    }
+
+    const wrapped = wrapText(ctx, normalized, Math.max(1, contentWidth - legendInset));
+    placedLayers.push({
+      x: paddingX,
+      y,
+      color,
+      lines: wrapped,
+      lineHeight: wrappedLineHeight,
+    });
+    y += wrapped.length * wrappedLineHeight;
+    cursorX = paddingX;
+    rowBottom = Math.max(rowBottom, y);
+  }
+
+  const height = Math.max(paddingY * 2 + rowHeight, rowBottom + paddingY);
 
   return {
     height,
     draw() {
       ctx.save();
-      ctx.textBaseline = "top";
+      ctx.textBaseline = "middle";
       ctx.textAlign = "left";
       ctx.fillStyle = "#18181b";
       ctx.font = titleFont;
-      title.forEach((line, i) => ctx.fillText(line, padding, padding + i * 22));
+      for (const t of placedTitle) {
+        ctx.fillText(t.text, t.x, t.y + rowHeight / 2);
+      }
       ctx.font = legendFont;
-      let y = legendTop;
-      for (const { lines, color } of layers) {
-        ctx.fillStyle = color;
-        ctx.fillRect(padding, y + 6, 12, 3);
+      for (const layer of placedLayers) {
+        const firstMidY = layer.y + layer.lineHeight / 2;
+        ctx.fillStyle = layer.color;
+        ctx.fillRect(layer.x, firstMidY - 1.5, swatchW, 3);
         ctx.fillStyle = "#3f3f46";
-        for (const line of lines) {
-          ctx.fillText(line, padding + legendInset, y);
-          y += 18;
-        }
+        layer.lines.forEach((line, idx) => {
+          ctx.fillText(
+            line,
+            layer.x + legendInset,
+            layer.y + idx * layer.lineHeight + layer.lineHeight / 2,
+          );
+        });
       }
       ctx.fillStyle = "#e4e4e7";
       ctx.fillRect(0, height - 1, width, 1);
