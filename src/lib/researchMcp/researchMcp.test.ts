@@ -1001,7 +1001,7 @@ test("P1-2: search_securities and screen_stocks support GICS sub-industries, cur
   assert.equal(etfOnly.result.isError, false);
   assert.deepEqual(
     etfOnly.result.structuredContent.securities.map((s: { symbol: string }) => s.symbol).sort(),
-    ["VNQ", "XLRE"],
+    ["IYR", "VNQ", "XLRE"],
   );
 
   // 4. list_screener_factors exposes industriesBySector and subIndustriesBySector
