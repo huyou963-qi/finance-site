@@ -196,3 +196,45 @@ test("PNG generation errors reject without an unhandled promise", async (t) => {
   s.el.getBoundingClientRect = () => ({ width: 0, height: 0 }) as DOMRect;
   await assert.rejects(copyElementScreenshotToClipboard(s.el), /图表区域尚未就绪/);
 });
+
+test("paneBadges draw pill and bar sub-pane labels inside the translated chart area", async (t) => {
+  const s = setup(t, 800);
+  await copyElementScreenshotToClipboard(s.el, {
+    chartHeader: {
+      title: "SPX · 标普500指数 · 日K",
+      layers: [{ label: "XLK / XLP  1.888", color: "#38bdf8" }],
+    },
+    paneBadges: [
+      {
+        x: 16,
+        y: 66,
+        maxWidth: 400,
+        layout: "pill",
+        items: [
+          {
+            label: "滚动相关性 · ^GSPC / XAUUSD",
+            value: "0.5177",
+            color: "#34d399",
+            shape: "dot",
+          },
+        ],
+      },
+      {
+        x: 8,
+        y: 30,
+        maxWidth: 400,
+        layout: "bar",
+        title: "MACD(12, 26, 9)",
+        items: [{ label: "DIF", value: "12.34", color: "#38bdf8", shape: "dot" }],
+      },
+    ],
+  });
+  const drawnTexts = s.watermark.map((entry) => entry.text);
+  assert.ok(drawnTexts.includes("滚动相关性 · ^GSPC / XAUUSD"));
+  assert.ok(drawnTexts.includes("0.5177"));
+  assert.ok(drawnTexts.includes("MACD(12, 26, 9)"));
+  assert.ok(drawnTexts.includes("DIF"));
+  assert.ok(drawnTexts.includes("12.34"));
+  assert.ok(drawnTexts.includes("SPX · 标普500指数 · 日K"));
+  assert.ok(drawnTexts.includes("XLK / XLP 1.888"));
+});

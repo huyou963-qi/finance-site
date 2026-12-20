@@ -143,6 +143,10 @@ import { KLINE, SITE } from "@/lib/siteTheme";
 import { useTr } from "@/i18n/TextProvider";
 import { useLocale } from "next-intl";
 import {
+  buildMarketScreenshotMeta,
+  type ScreenshotClassicSubPane,
+} from "@/lib/chart/marketScreenshotMeta";
+import {
   chartTimeFormatter,
   formatBarTimeLabel,
   fmtPriceCompact,
@@ -177,6 +181,8 @@ const LOGICAL_PREFETCH_EDGE = 240;
 export type StockChartWorkspaceProps = {
   formulaIndicatorsPreview?: boolean;
   symbol: string;
+  /** 可选标的中文/全称，用于截图顶部标题 */
+  symbolName?: string;
   interval: string;
   recessionBands?: readonly NberRecessionBand[];
   /** 数据源固定 Yahoo（保留字段以兼容调用方；仅作 localStorage key 前缀） */
@@ -397,6 +403,7 @@ function IndicatorNumField({
 
 export function StockChartWorkspace({
   symbol,
+  symbolName,
   interval,
   source = "yahoo",
   priceAdjustment = "forward",
@@ -2513,7 +2520,90 @@ export function StockChartWorkspace({
     setScreenshotBusy(true);
     setScreenshotHint(null);
     try {
-      await copyElementScreenshotToClipboard(el, { backgroundColor: "#ffffff" });
+      const cssWidth = Math.max(1, Math.round(el.getBoundingClientRect().width));
+      const placedLayers = resolveDerivedLayerPlacements(
+        layersApi.derived,
+        subPane1.visible,
+        subPane2.visible,
+      );
+      const lastTime = candles.at(-1)?.time;
+      const lastIndex =
+        lastTime == null
+          ? null
+          : chartRef.current?.timeScale().timeToIndex(lastTime);
+      const classicSubPanes: ScreenshotClassicSubPane[] = [];
+      for (const slot of [1, 2] as const) {
+        const pane = slot === 1 ? subPane1 : subPane2;
+        const geom = slot === 1 ? subPaneToolbarGeom.slot1 : subPaneToolbarGeom.slot2;
+        if (!pane.visible || !geom) continue;
+        const classic = CLASSIC_INDICATORS.find((item) => item.id === pane.content);
+        const preset = FORMULA_PRESETS.find((item) => item.id === pane.content);
+        const label = classic
+          ? tx(classic.name)
+          : preset?.name ?? savedFormulas.find((item) => item.id === pane.content)?.name ?? tx("指标");
+        const params = preset
+          ? presetParameters(preset, presetSettings[preset.id])
+          : (pane.content === "kdj" || pane.content === "macd" || pane.content === "rsi") &&
+              classic &&
+              "parameters" in classic
+            ? classic.parameters.map((parameter) => ({
+                ...parameter,
+                value:
+                  (indicators[pane.content as "kdj" | "macd" | "rsi"] as Readonly<Record<string, number>>)[
+                    parameter.key
+                  ] ?? parameter.initial,
+              }))
+            : [];
+        const title = params.length
+          ? `${label}(${params.map((p) => p.value).join(", ")})`
+          : label;
+        const handles = nativeHandlesRef.current.subPaneSeries[slot];
+        const items: { label: string; value?: string; color: string }[] = [];
+        if (handles?.content === pane.content) {
+          for (const series of handles.series) {
+            const options = series.options();
+            if (!options.title) continue;
+            const point = lastIndex == null ? null : series.dataByIndex(lastIndex);
+            const value =
+              point &&
+              "value" in point &&
+              typeof point.value === "number" &&
+              Number.isFinite(point.value)
+                ? series.priceFormatter().format(point.value)
+                : undefined;
+            const color =
+              point && "color" in point && typeof point.color === "string"
+                ? point.color
+                : typeof options.color === "string"
+                  ? options.color
+                  : "#64748b";
+            items.push({ label: tx(options.title), value, color });
+          }
+        }
+        classicSubPanes.push({ top: geom.top, title, items });
+      }
+      const screenshotMeta = buildMarketScreenshotMeta({
+        symbol,
+        symbolName,
+        interval,
+        cssWidth,
+        tx,
+        indicators: {
+          bollOn: indicators.bollOn,
+          boll: indicators.boll,
+          maOn: indicators.maOn,
+          maPeriods: indicators.maPeriods,
+          candleCount: candles.length,
+        },
+        placedLayers,
+        layerPaneGeom,
+        subPaneToolbarPx: SUB_PANE_TOOLBAR_PX,
+        classicSubPanes,
+      });
+      await copyElementScreenshotToClipboard(el, {
+        backgroundColor: "#ffffff",
+        ...screenshotMeta,
+      });
       setScreenshotHint(tx("已复制"));
       screenshotHintTimerRef.current = window.setTimeout(() => {
         setScreenshotHint(null);
@@ -2524,7 +2614,22 @@ export function StockChartWorkspace({
     } finally {
       setScreenshotBusy(false);
     }
-  }, [screenshotBusy, tx]);
+  }, [
+    candles,
+    indicators,
+    interval,
+    layerPaneGeom,
+    layersApi.derived,
+    presetSettings,
+    savedFormulas,
+    screenshotBusy,
+    subPane1,
+    subPane2,
+    subPaneToolbarGeom,
+    symbol,
+    symbolName,
+    tx,
+  ]);
 
   useEffect(() => {
     return () => {

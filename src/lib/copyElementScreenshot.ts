@@ -1,10 +1,29 @@
-type ScreenshotOptions = {
+export type ScreenshotPaneBadgeItem = {
+  label: string;
+  value?: string;
+  color: string;
+  shape?: "dot" | "line";
+};
+
+export type ScreenshotPaneBadge = {
+  x: number;
+  y: number;
+  maxWidth: number;
+  /** 可选副图标题（如 "MACD(12, 26, 9)"），置于各序列图例之前 */
+  title?: string;
+  /** "pill"：每个序列独立胶囊（如叠加副图）；"bar"：单行水平排布（如经典/公式副图顶栏） */
+  layout?: "pill" | "bar";
+  items: readonly ScreenshotPaneBadgeItem[];
+};
+
+export type ScreenshotOptions = {
   backgroundColor?: string;
   pixelRatio?: number;
   chartHeader?: {
     title: string;
     layers: readonly { label: string; color: string }[];
   };
+  paneBadges?: readonly ScreenshotPaneBadge[];
 };
 
 /**
@@ -147,6 +166,12 @@ async function renderElementScreenshot(
     }
   }
 
+  if (opts?.paneBadges?.length) {
+    for (const badge of opts.paneBadges) {
+      drawPaneBadge(ctx, badge);
+    }
+  }
+
   if (header) ctx.restore();
 
   ctx.save();
@@ -239,6 +264,190 @@ function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number)
   }
   if (line) lines.push(line);
   return lines;
+}
+
+function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (maxWidth <= 0) return "";
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  const ellipsis = "…";
+  const ellipsisW = ctx.measureText(ellipsis).width;
+  if (ellipsisW >= maxWidth) return ellipsis;
+  let out = "";
+  for (const ch of text) {
+    if (ctx.measureText(out + ch).width + ellipsisW > maxWidth) break;
+    out += ch;
+  }
+  return out ? `${out}${ellipsis}` : ellipsis;
+}
+
+function drawBadgeBox(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius = 4,
+): void {
+  const hasRoundRect = typeof ctx.roundRect === "function";
+  ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
+  if (hasRoundRect && typeof ctx.fill === "function") {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, radius);
+    ctx.fill();
+    if (typeof ctx.stroke === "function") {
+      ctx.strokeStyle = "rgba(228, 228, 231, 0.95)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    return;
+  }
+  ctx.fillRect(x, y, w, h);
+  if (typeof ctx.strokeRect === "function") {
+    ctx.strokeStyle = "rgba(228, 228, 231, 0.95)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x, y, w, h);
+  }
+}
+
+function drawBadgeSwatch(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  cy: number,
+  color: string,
+  shape: "dot" | "line",
+): number {
+  ctx.fillStyle = color;
+  if (shape === "line") {
+    ctx.fillRect(x, cy - 1.5, 10, 3);
+    return 10;
+  }
+  if (typeof ctx.arc === "function" && typeof ctx.fill === "function") {
+    ctx.beginPath();
+    ctx.arc(x + 3.5, cy, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    return 7;
+  }
+  ctx.fillRect(x, cy - 3, 6, 6);
+  return 6;
+}
+
+function drawPaneBadge(ctx: CanvasRenderingContext2D, badge: ScreenshotPaneBadge): void {
+  const maxWidth = Math.max(40, badge.maxWidth);
+  const layout = badge.layout ?? "pill";
+  const labelFont = '11px system-ui, "Microsoft YaHei", sans-serif';
+  const titleFont = '600 12px system-ui, "Microsoft YaHei", sans-serif';
+  const valueFont = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
+
+  ctx.save();
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+
+  if (layout === "bar") {
+    const padX = 8;
+    const h = 22;
+    const cy = badge.y + h / 2;
+    const segments: { kind: "title"; text: string; width: number }[] = [];
+    let usedW = padX * 2;
+    if (badge.title) {
+      ctx.font = titleFont;
+      const t = truncateText(ctx, badge.title, maxWidth - padX * 2);
+      const tw = ctx.measureText(t).width;
+      segments.push({ kind: "title", text: t, width: tw });
+      usedW += tw;
+    }
+    const fittedItems: {
+      label: string;
+      labelW: number;
+      value?: string;
+      valueW: number;
+      color: string;
+      shape: "dot" | "line";
+    }[] = [];
+    for (const item of badge.items) {
+      const shape = item.shape ?? "dot";
+      const swatchW = shape === "line" ? 10 : 7;
+      ctx.font = labelFont;
+      const labelW = ctx.measureText(item.label).width;
+      let valueW = 0;
+      if (item.value) {
+        ctx.font = valueFont;
+        valueW = ctx.measureText(item.value).width;
+      }
+      const gapBefore = segments.length > 0 || fittedItems.length > 0 ? 10 : 0;
+      const itemW = swatchW + 5 + labelW + (item.value ? 4 + valueW : 0);
+      if (usedW + gapBefore + itemW > maxWidth) break;
+      usedW += gapBefore + itemW;
+      fittedItems.push({ label: item.label, labelW, value: item.value, valueW, color: item.color, shape });
+    }
+    if (segments.length === 0 && fittedItems.length === 0) {
+      ctx.restore();
+      return;
+    }
+    drawBadgeBox(ctx, badge.x, badge.y, Math.min(maxWidth, usedW), h);
+    let cursorX = badge.x + padX;
+    for (const seg of segments) {
+      ctx.font = titleFont;
+      ctx.fillStyle = "#18181b";
+      ctx.fillText(seg.text, cursorX, cy);
+      cursorX += seg.width;
+    }
+    for (let i = 0; i < fittedItems.length; i++) {
+      const item = fittedItems[i]!;
+      if (segments.length > 0 || i > 0) cursorX += 10;
+      const sw = drawBadgeSwatch(ctx, cursorX, cy, item.color, item.shape);
+      cursorX += sw + 5;
+      ctx.font = labelFont;
+      ctx.fillStyle = "#52525b";
+      ctx.fillText(item.label, cursorX, cy);
+      cursorX += item.labelW;
+      if (item.value) {
+        cursorX += 4;
+        ctx.font = valueFont;
+        ctx.fillStyle = "#18181b";
+        ctx.fillText(item.value, cursorX, cy);
+        cursorX += item.valueW;
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  // pill 布局：每个序列一行紧凑胶囊，与页面内叠加副图左上角标签保持一致
+  const padX = 8;
+  const pillH = 20;
+  const gapY = 4;
+  let y = badge.y;
+  for (const item of badge.items) {
+    const shape = item.shape ?? "dot";
+    const swatchW = shape === "line" ? 10 : 7;
+    const swatchGap = 6;
+    const valueGap = item.value ? 6 : 0;
+    ctx.font = valueFont;
+    const valueW = item.value ? ctx.measureText(item.value).width : 0;
+    const labelBudget = Math.max(20, maxWidth - padX * 2 - swatchW - swatchGap - valueGap - valueW);
+    ctx.font = labelFont;
+    const label = truncateText(ctx, item.label, labelBudget);
+    const labelW = ctx.measureText(label).width;
+    const pillW = Math.min(maxWidth, padX * 2 + swatchW + swatchGap + labelW + valueGap + valueW);
+    const cy = y + pillH / 2;
+
+    drawBadgeBox(ctx, badge.x, y, pillW, pillH);
+    let cursorX = badge.x + padX;
+    const sw = drawBadgeSwatch(ctx, cursorX, cy, item.color, shape);
+    cursorX += sw + swatchGap;
+    ctx.font = labelFont;
+    ctx.fillStyle = "#52525b";
+    ctx.fillText(label, cursorX, cy);
+    cursorX += labelW;
+    if (item.value) {
+      cursorX += valueGap;
+      ctx.font = valueFont;
+      ctx.fillStyle = "#18181b";
+      ctx.fillText(item.value, cursorX, cy);
+    }
+    y += pillH + gapY;
+  }
+  ctx.restore();
 }
 
 function intersects(a: DOMRect, b: DOMRect): boolean {

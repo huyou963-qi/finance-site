@@ -803,6 +803,7 @@ export function MarketsClient({ formulaIndicatorsPreview }: { formulaIndicatorsP
         <StockChartWorkspace
           key={`${symbol || "none"}-${interval}-${effectiveAdjustment}`}
           symbol={symbol}
+          symbolName={pickedName}
           source={chartSource}
           interval={interval}
           priceAdjustment={effectiveAdjustment}
