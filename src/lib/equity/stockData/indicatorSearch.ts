@@ -19,6 +19,8 @@ export const INDICATOR_SEARCH_ALIASES: Record<string, string[]> = {
   "fs.revenue": ["营收", "revenue", "sales"],
   "fs.netIncome": ["净利润", "net income", "earnings"],
   "fs.eps": ["每股收益", "eps"],
+  "fs.goodwill": ["商誉", "goodwill", "tbv", "有形净资产"],
+  "fs.intangibleAssets": ["无形资产", "intangible assets", "intangibles", "tbv", "有形净资产"],
   "ratio.ebitdaTtm": ["ebitda", "息税折旧摊销前利润", "推导ebitda", "ebitda ttm"],
   "ratio.currentRatio": ["流动比率", "current ratio"],
   "ratio.interestCoverage": ["利息保障", "interest coverage"],

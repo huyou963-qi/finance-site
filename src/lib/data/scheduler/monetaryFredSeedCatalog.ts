@@ -28,7 +28,8 @@ function monetaryFredSourceMeta(fredId: string): { source: string; sourceUpdateN
     fredId === "WRESBAL" ||
     fredId === "TREAST" ||
     fredId === "WLRRAL" ||
-    fredId === "WTREGEN"
+    fredId === "WTREGEN" ||
+    fredId === "WSHOMCB"
   ) {
     return { source: "Fed H.4.1/FRED", sourceUpdateNote: "每周四" };
   }
@@ -53,7 +54,7 @@ function monetaryFredSourceMeta(fredId: string): { source: string; sourceUpdateN
   if (fredId === "BUSLOANS") {
     return { source: "Fed H.8/FRED", sourceUpdateNote: "月度（H.8 周报聚合）" };
   }
-  if (fredId === "DRTSCILM") {
+  if (fredId === "DRTSCILM" || fredId === "DRTSSP" || fredId === "SUBLPDRCSC") {
     return { source: "Fed SLOOS/FRED", sourceUpdateNote: "季度（SLOOS 调查）" };
   }
   return { source: "Fed/FRED", sourceUpdateNote: "季度" };
@@ -149,6 +150,15 @@ export const MONETARY_FRED_SERIES: readonly (MonetaryFredSeedRow & {
     "百万美元",
     "us.fed.h41",
   ),
+  monetaryFredRow(
+    "WSHOMCB",
+    "美联储持有机构 MBS 余额",
+    "流动性",
+    "周",
+    "WEEKLY",
+    "百万美元",
+    "us.fed.h41",
+  ),
   monetaryFredRow("SOFR", "担保隔夜融资利率（SOFR）", "货币政策", "日", "DAILY", "%", "us.nyfed.sofr"),
   monetaryFredRow("IORB", "准备金利率（IORB）", "货币政策", "日", "DAILY", "%", "us.fed.iorb"),
   monetaryFredRow(
@@ -169,6 +179,8 @@ export const MONETARY_FRED_SERIES: readonly (MonetaryFredSeedRow & {
   monetaryFredRow("NFCI", "Chicago Fed 全国金融条件指数", "金融条件", "周", "WEEKLY", "指数", "us.chicagofed.nfci"),
   monetaryFredRow("BAMLC0A0CM", "投资级公司债 OAS", "金融条件", "日", "DAILY", "%", "us.ice.bofa_indices"),
   monetaryFredRow("DRTSCILM", "SLOOS 工商贷款收紧净比例（大中企业）", "金融条件", "季", "QUARTERLY", "%", "us.frb.sloos"),
+  monetaryFredRow("DRTSSP", "SLOOS 住宅按揭贷款收紧净比例（次级）", "金融条件", "季", "QUARTERLY", "%", "us.frb.sloos"),
+  monetaryFredRow("SUBLPDRCSC", "SLOOS 商业地产建筑与土地开发贷收紧净比例", "金融条件", "季", "QUARTERLY", "%", "us.frb.sloos"),
   monetaryFredRow("BUSLOANS", "工商业贷款存量", "金融条件", "月", "MONTHLY", "十亿美元", "us.frb.h8_bank_assets"),
   monetaryFredRow("DRCCLACBS", "信用卡拖欠率", "金融条件", "季", "QUARTERLY", "%", "us.frb.chargeoff_delinquency"),
   monetaryFredRow("DRBLACBS", "工商业贷款拖欠率", "金融条件", "季", "QUARTERLY", "%", "us.frb.chargeoff_delinquency"),

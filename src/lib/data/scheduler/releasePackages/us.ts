@@ -37,6 +37,14 @@ import {
   NAHB_HMI_PROBE_HOURS,
   NAHB_HMI_SERIES,
 } from "../usHousingOfficial/catalog";
+import {
+  MBA_APPS_PACKAGE_ID,
+  MBA_APPS_TE_SERIES,
+  NAR_PHSI_PACKAGE_ID,
+  NAR_PHSI_TE_SERIES,
+  US_MBA_AGENCY_ID,
+  US_NAR_AGENCY_ID,
+} from "../usHousingTe/catalog";
 import { FISCAL_NATIVE_TREASURY, FISCAL_HOLDER_FRED } from "../usFiscalFoundation/catalog";
 import { ecRule, fredIdsFromLabor, pkg, probePkg, usovCodesForFred } from "./helpers";
 
@@ -282,8 +290,8 @@ export const US_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
       keywords: ["new home sales"],
       excludeKeywords: ["existing", "pending"],
     },
-    // Census 新屋销售报告同时发布可售月数（MSACSR）
-    members: { fredSeriesIds: ["HSN1F", "MSACSR"] },
+    // Census 新屋销售报告同时发布可售月数（MSACSR）与中位价（MSPNHSUS 月度 / MSPUS 季度）
+    members: { fredSeriesIds: ["HSN1F", "MSACSR", "MSPNHSUS", "MSPUS"] },
   }),
   pkg("us.nar.existing_home_sales", "美国成屋销售", {
     labelEn: "Existing Home Sales",
@@ -294,7 +302,31 @@ export const US_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
       keywords: ["existing home sales"],
       excludeKeywords: ["new", "pending"],
     },
-    members: { fredSeriesIds: ["EXHOSLUSM495S"] },
+    members: { fredSeriesIds: ["EXHOSLUSM495S", "HOSMEDUSM052N", "HOSSUPUSM673N", "HOSINVUSM495N"] },
+  }),
+  pkg(NAR_PHSI_PACKAGE_ID, "美国 NAR 待过户成屋销售（PHSI）", {
+    labelEn: "NAR Pending Home Sales Index",
+    agencyId: US_NAR_AGENCY_ID,
+    granularity: "MONTHLY",
+    sortOrder: 244,
+    calendar: {
+      countryCodes: ["US"],
+      keywords: ["pending home sales"],
+      excludeKeywords: ["existing", "new"],
+    },
+    members: { instrumentCodes: NAR_PHSI_TE_SERIES.map((r) => r.code) },
+  }),
+  pkg(MBA_APPS_PACKAGE_ID, "美国 MBA 抵押贷款申请指数", {
+    labelEn: "MBA Weekly Mortgage Applications",
+    agencyId: US_MBA_AGENCY_ID,
+    granularity: "WEEKLY",
+    sortOrder: 245,
+    calendar: {
+      countryCodes: ["US"],
+      keywords: ["mba mortgage applications", "mortgage applications"],
+      excludeKeywords: ["rate"],
+    },
+    members: { instrumentCodes: MBA_APPS_TE_SERIES.map((r) => r.code) },
   }),
   pkg("us.census.international_trade", "美国商品与服务国际贸易", {
     labelEn: "U.S. International Trade in Goods and Services",
@@ -347,7 +379,7 @@ export const US_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
       keywords: ["fed balance sheet", "fed's balance sheet", "fed total assets"],
     },
     members: {
-      fredSeriesIds: ["WALCL", "TREAST", "WRESBAL", "WLRRAL", "WTREGEN"],
+      fredSeriesIds: ["WALCL", "TREAST", "WRESBAL", "WLRRAL", "WTREGEN", "WSHOMCB"],
       instrumentCodes: usovCodesForFred("WALCL", "TREAST"),
     },
   }),
@@ -621,7 +653,7 @@ export const US_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
     granularity: "QUARTERLY",
     intervalHours: 168,
     sortOrder: 207,
-    members: { fredSeriesIds: ["DRTSCILM", "DRSDCILM"] },
+    members: { fredSeriesIds: ["DRTSCILM", "DRSDCILM", "DRTSSP", "SUBLPDRCSC"] },
   }),
   probePkg("us.frb.h8_bank_assets", "美国 H.8 商业银行资产负债", {
     labelEn: "H.8 Assets and Liabilities of Commercial Banks in the United States",
@@ -650,6 +682,7 @@ export const US_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
     intervalHours: 24,
     sortOrder: 214,
     members: {
+      fredSeriesIds: ["MTSDS133FMS"],
       instrumentCodes: [
         ...FISCAL_NATIVE_TREASURY.filter(r => r.packageId === "us.treasury.mts").map(r => r.code),
         "treasury_mts_m01_receipts",
@@ -1015,6 +1048,30 @@ export const US_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
     intervalHours: HUD_EHS_PROBE_HOURS,
     sortOrder: 241,
     members: { instrumentCodes: HUD_EHS_SERIES.map((row) => row.code) },
+  }),
+  // Realtor.com 全美活跃挂牌核心指标（FRED Release 462，月度，无固定经济日历）
+  probePkg("us.realtor.housing_inventory", "美国 Realtor.com 挂牌房源库存", {
+    labelEn: "Realtor.com Housing Inventory Core Metrics",
+    granularity: "MONTHLY",
+    intervalHours: 24,
+    sortOrder: 242,
+    members: { fredSeriesIds: ["ACTLISCOUUS", "MEDDAYONMARUS", "PRIREDCOUUS"] },
+  }),
+  // NAR 住房可负担性指数（FRED Release 236 FIXHAI，月度，每 24h 探测）
+  probePkg("us.nar.housing_affordability", "美国 NAR 住房可负担性指数（HAI）", {
+    labelEn: "NAR Housing Affordability Index",
+    granularity: "MONTHLY",
+    intervalHours: 24,
+    sortOrder: 243,
+    members: { fredSeriesIds: ["FIXHAI"] },
+  }),
+  // 美国人口普查局家庭收入与贫困年报（FRED Release 249，年度，每 168h 探测）
+  probePkg("us.census.income_poverty", "美国家庭收入与贫困年报", {
+    labelEn: "Income and Poverty in the United States",
+    granularity: "ANNUAL",
+    intervalHours: 168,
+    sortOrder: 246,
+    members: { fredSeriesIds: ["MEHOINUSA646N", "MEHOINUSA672N"] },
   }),
   // BTS 运输服务指数：货运 TSI、卡车及两条铁路货运序列（月度、滞后约 2 个月）
   probePkg("us.bts.rail_freight", "美国运输服务指数（BTS）", {

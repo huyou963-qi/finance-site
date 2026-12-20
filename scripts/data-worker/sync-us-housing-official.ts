@@ -9,6 +9,8 @@ import { upsertMacroObservations } from "../../src/lib/data/scheduler/upsertObse
 import {
   EXHOS_FRED_INSTRUMENT_CODE,
   FHFA_NMDB_SERIES,
+  FIXHAI_FRED_INSTRUMENT_CODE,
+  HOSMED_FRED_INSTRUMENT_CODE,
   HUD_EHS_SERIES,
   NAHB_HMI_SERIES,
 } from "../../src/lib/data/scheduler/usHousingOfficial/catalog";
@@ -56,19 +58,35 @@ async function main() {
     await syncCode(row.code, pts, "fhfa_nmdb_official_zip");
   }
 
-  console.log("[sync-us-housing-official] 同步 HUD 成屋销售（年频 + 月频历史回填）…");
+  console.log("[sync-us-housing-official] 同步 HUD 成屋销售/中位价/HAI（年频 + 月频历史回填）…");
   const hud = await fetchHudExistingHomeSales();
   for (const row of HUD_EHS_SERIES) {
-    await syncCode(row.code, hud.annualUnits, "hud_ushmc_housing_demand_xlsx");
+    const pts =
+      row.sourceSeriesKey === "Sales_Annual|ExSold_US"
+        ? hud.annualUnits
+        : row.sourceSeriesKey === "Prices_Annual|ExPrice_US"
+          ? hud.existingPriceAnnual
+          : row.sourceSeriesKey === "HAI_Annual|FIXED_US"
+            ? hud.haiAnnual
+            : [];
+    if (pts.length > 0) {
+      await syncCode(row.code, pts, "hud_ushmc_housing_demand_xlsx");
+    }
   }
 
-  const exhos = await prisma.instrument.findUnique({
-    where: { code: EXHOS_FRED_INSTRUMENT_CODE },
-    select: { id: true },
-  });
-  if (exhos) {
+  async function backfillMonthlyFromHud(
+    fredCode: string,
+    hudMonthly: { obsDate: Date; value: number }[],
+    toleranceRatio = 0.02,
+  ) {
+    if (!hudMonthly.length) return;
+    const inst = await prisma.instrument.findUnique({
+      where: { code: fredCode },
+      select: { id: true },
+    });
+    if (!inst) return;
     const existingObs = await prisma.macroObservation.findMany({
-      where: { instrumentId: exhos.id },
+      where: { instrumentId: inst.id },
       orderBy: { obsDate: "asc" },
       select: { obsDate: true, value: true },
     });
@@ -77,20 +95,24 @@ async function main() {
       .filter((o) => o.value != null)
       .map((o) => ({ obsDate: o.obsDate, value: Number(o.value) }));
     const { pointsToUpsert, overlapChecked, maxOverlapDiffRatio } =
-      selectHudHistoricalBackfillPoints(hud.monthlyUnits, recentFred);
+      selectHudHistoricalBackfillPoints(hudMonthly, recentFred, toleranceRatio);
     if (pointsToUpsert.length > 0) {
-      const res = await upsertMacroObservations(prisma, exhos.id, pointsToUpsert, {
+      const res = await upsertMacroObservations(prisma, inst.id, pointsToUpsert, {
         vintageSource: "hud_ushmc_housing_demand_xlsx",
       });
       console.log(
-        `  ✓ ${EXHOS_FRED_INSTRUMENT_CODE} (HUD historical backfill): candidates=${pointsToUpsert.length} upserted=${res.upserted} overlapChecked=${overlapChecked} maxDiff=${(maxOverlapDiffRatio * 100).toFixed(4)}%`,
+        `  ✓ ${fredCode} (HUD historical backfill): candidates=${pointsToUpsert.length} upserted=${res.upserted} overlapChecked=${overlapChecked} maxDiff=${(maxOverlapDiffRatio * 100).toFixed(4)}%`,
       );
     } else {
       console.log(
-        `  · ${EXHOS_FRED_INSTRUMENT_CODE}: 历史已对齐 (overlapChecked=${overlapChecked})`,
+        `  · ${fredCode}: 历史已对齐 (overlapChecked=${overlapChecked})`,
       );
     }
   }
+
+  await backfillMonthlyFromHud(EXHOS_FRED_INSTRUMENT_CODE, hud.monthlyUnits, 0.01);
+  await backfillMonthlyFromHud(HOSMED_FRED_INSTRUMENT_CODE, hud.existingPriceMonthly, 0.02);
+  await backfillMonthlyFromHud(FIXHAI_FRED_INSTRUMENT_CODE, hud.haiMonthly, 0.02);
 }
 
 main()

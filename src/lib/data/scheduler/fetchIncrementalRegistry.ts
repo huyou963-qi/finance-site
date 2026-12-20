@@ -442,6 +442,10 @@ export const BULK_SCRAPE_PROVIDER_HANDLERS: Readonly<Record<string, FetchIncreme
     const { fetchHudExistingHomeSalesIncremental } = await import("./adapters/usHousingOfficialAdapter");
     return fetchHudExistingHomeSalesIncremental;
   }),
+  us_housing_te_calendar: metaCodeStart(async () => {
+    const { fetchUsHousingTeIncremental } = await import("./adapters/usHousingTeAdapter");
+    return fetchUsHousingTeIncremental;
+  }),
   jp_mof_external_position: metaCodeStart(async () => {
     const { fetchJpMofExternalPositionIncremental } = await import(
       "./adapters/jpMofExternalPositionAdapter"

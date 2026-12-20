@@ -82,7 +82,7 @@ const FRED_CPI = new Set(
 const FRED_PCE_PPI = new Set([
   "PCEPI", "PCEPILFE", "PPIFIS", "WPSFD49116", "PPIDGS", "PPIDFS", "PPIDES", "WPSFD413",
   "PPIDSS", "PPITSS", "PPIAWS", "PPITWS", "PPIFID", "WPUFD49116", "PPIFDG", "PPIFDF",
-  "PPIFDE", "WPUFD413", "PPIFDS", "PPIDTS", "PPITAW", "PPITTW",
+  "PPIFDE", "WPUFD413", "PPIFDS", "PPIDTS", "PPITAW", "PPITTW", "WPUSI012011", "WPU0811",
 ]);
 const FRED_INFLATION_EXPECT_ENERGY = new Set([
   "T5YIE",
@@ -122,6 +122,7 @@ const FRED_INDUSTRIAL = new Set([
 ]);
 const FRED_CONSUMPTION = new Set([
   "RSAFS", "RSXFS", "PCE", "PCEDG", "PCEND", "PCES", "PCEC96", "PCEDGC96", "PCESC96", "PSAVERT", "DSPIC96",
+  "MEHOINUSA646N", "MEHOINUSA672N",
   // Existing Census retail seed. Exact identities avoid the word "trade"
   // incorrectly routing retail sales to the external-trade directory.
   "RSFSXMV", "MARTSSM44Z72USS", "MARTSSM44W72USS", "RSMVPD", "RSFHFS", "RSEAS", "RSBMGESD",
@@ -159,7 +160,7 @@ const FRED_POLICY_RATES = new Set([
   "RRPONTSYAWARD",
   "SRFTSYD",
 ]);
-const FRED_FED_BS = new Set(["WALCL", "WRESBAL", "TREAST", "WLRRAL"]);
+const FRED_FED_BS = new Set(["WALCL", "WRESBAL", "TREAST", "WLRRAL", "WSHOMCB"]);
 const FRED_MONEY_MARKET = new Set(["WTREGEN", "RRPONTSYD"]);
 const FRED_REPO_OPERATIONS = new Set([
   "RPONTTLD",
@@ -176,10 +177,10 @@ const FRED_CREDIT_SPREADS = new Set(["BAMLH0A0HYM2", "BAMLC0A0CM"]);
 const FRED_MARKET_SENTIMENT = new Set(["VIXCLS", "VXVCLS"]);
 
 const FRED_FINANCIAL_CONDITIONS = new Set(["NFCI", "ANFCI"]);
-const FRED_BANK_CREDIT = new Set(["BUSLOANS", "DRTSCILM"]);
+const FRED_BANK_CREDIT = new Set(["BUSLOANS", "DRTSCILM", "DRTSSP", "SUBLPDRCSC"]);
 const FRED_ASSET_QUALITY = new Set(["DRCCLACBS", "DRBLACBS"]);
 
-const FRED_FISCAL_MTS_PROXY = new Set(["FYFSGDA188S"]);
+const FRED_FISCAL_MTS_PROXY = new Set(["FYFSGDA188S", "MTSDS133FMS"]);
 const FRED_DEBT_STOCK = new Set(["GFDEBTN", "FYGFDPUN"]);
 const FRED_FISCAL_RATIOS = new Set([
   "GFDEGDQ188S",
@@ -199,9 +200,23 @@ const FRED_HOUSING_SUPPLY = new Set([
   "HSN1F",
   "MSACSR",
   "EXHOSLUSM495S",
+  "HOSSUPUSM673N",
+  "HOSINVUSM495N",
+  "ACTLISCOUUS",
+  "MEDDAYONMARUS",
+  "PRIREDCOUUS",
 ]);
 const FRED_HOUSING_MORTGAGE = new Set(["MORTGAGE30US", "MORTGAGE15US"]);
-const FRED_HOUSING_PRICE = new Set(["CSUSHPINSA", "HPIPONM226S", "USSTHPI", "RHORUSQ156N"]);
+const FRED_HOUSING_PRICE = new Set([
+  "CSUSHPINSA",
+  "HPIPONM226S",
+  "USSTHPI",
+  "RHORUSQ156N",
+  "MSPUS",
+  "MSPNHSUS",
+  "HOSMEDUSM052N",
+  "FIXHAI",
+]);
 
 const FRED_TRADE = new Set([
   "EXPGSC1",
@@ -412,9 +427,19 @@ function placementFromMdsCode(code: string): UsCatalogPlacement | null {
   if (code.startsWith("fhfa_nmdb_us_")) {
     return p("地产与建筑", "抵押利率");
   }
-  // HUD USHMC / NAR 成屋销售长历史（usHousingOfficial/catalog.ts）
+  // HUD USHMC / NAR 成屋销售、成屋中位价与住房可负担性长历史（usHousingOfficial/catalog.ts）
   if (code.startsWith("hud_us_existing_home_sales_")) {
     return p("地产与建筑", "开工与销售");
+  }
+  if (code.startsWith("hud_us_existing_home_price_") || code.startsWith("hud_us_housing_affordability_")) {
+    return p("地产与建筑", "房价与可负担性");
+  }
+  // NAR 待过户成屋销售（PHSI）与 MBA 抵押贷款申请指数（usHousingTe/catalog.ts）
+  if (code.startsWith("te_us_pending_home_sales_")) {
+    return p("地产与建筑", "开工与销售");
+  }
+  if (code.startsWith("te_us_mba_")) {
+    return p("地产与建筑", "抵押利率");
   }
   if (code.startsWith("tsa_")) {
     return p("国民经济", "物流与出行");

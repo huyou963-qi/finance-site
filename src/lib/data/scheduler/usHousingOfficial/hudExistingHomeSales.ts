@@ -19,6 +19,14 @@ export type HudExistingHomeSalesData = {
   monthlyUnits: ObservationPoint[];
   /** Annual Existing Home Sales in units (ExSold_US * 1000), since 1968 */
   annualUnits: ObservationPoint[];
+  /** Monthly Existing Home Median Sales Price in USD (ExistingPrices_Monthly.Price_US) */
+  existingPriceMonthly: ObservationPoint[];
+  /** Annual Existing Home Median Sales Price in USD (Prices_Annual.ExPrice_US), since 1968 */
+  existingPriceAnnual: ObservationPoint[];
+  /** Monthly NAR Housing Affordability Index Fixed (HAI_Monthly.FIXED_US) */
+  haiMonthly: ObservationPoint[];
+  /** Annual NAR Housing Affordability Index Fixed (HAI_Annual.FIXED_US), since 1970 */
+  haiAnnual: ObservationPoint[];
 };
 
 function parseExcelMonthCell(raw: unknown): Date | null {
@@ -92,7 +100,74 @@ export function parseHudHousingDemandWorkbook(buffer: Buffer): HudExistingHomeSa
     throw new Error(`HUD Sales_Annual ExSold_US unexpectedly short: ${annualUnits.length} years`);
   }
 
-  return { monthlyUnits, annualUnits };
+function parsePositiveNumber(raw: unknown, maxVal = 1e9): number | null {
+  if (raw == null || raw === "") return null;
+  const s = String(raw).trim();
+  if (!s || /^na$/i.test(s)) return null;
+  const n = typeof raw === "number" ? raw : Number(s.replace(/,/g, ""));
+  if (!Number.isFinite(n) || n <= 0 || n > maxVal) return null;
+  return n;
+}
+
+function parseOptionalMonthlyColumn(
+  wb: XLSX.WorkBook,
+  sheetName: string,
+  colName: string,
+  maxVal = 1e9,
+): ObservationPoint[] {
+  const sheet = wb.Sheets[sheetName];
+  if (!sheet) return [];
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: "" });
+  const header = (rows[0] ?? []).map((x) => String(x ?? "").trim());
+  const colIdx = header.indexOf(colName);
+  if (colIdx < 0) return [];
+  const map = new Map<number, ObservationPoint>();
+  for (const row of rows.slice(1)) {
+    const obsDate = parseExcelMonthCell(row[0]);
+    const value = parsePositiveNumber(row[colIdx], maxVal);
+    if (!obsDate || value == null) continue;
+    map.set(obsDate.getTime(), { obsDate, value });
+  }
+  return [...map.values()].sort((a, b) => a.obsDate.getTime() - b.obsDate.getTime());
+}
+
+function parseOptionalAnnualColumn(
+  wb: XLSX.WorkBook,
+  sheetName: string,
+  colName: string,
+  minYear: number,
+  maxVal = 1e9,
+): ObservationPoint[] {
+  const sheet = wb.Sheets[sheetName];
+  if (!sheet) return [];
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: "" });
+  const header = (rows[0] ?? []).map((x) => String(x ?? "").trim());
+  const colIdx = header.indexOf(colName);
+  if (colIdx < 0) return [];
+  const map = new Map<number, ObservationPoint>();
+  for (const row of rows.slice(1)) {
+    const year = Number(String(row[0] ?? "").trim());
+    const value = parsePositiveNumber(row[colIdx], maxVal);
+    if (!Number.isInteger(year) || year < minYear || year > 2100 || value == null) continue;
+    const obsDate = new Date(Date.UTC(year, 0, 1));
+    map.set(obsDate.getTime(), { obsDate, value });
+  }
+  return [...map.values()].sort((a, b) => a.obsDate.getTime() - b.obsDate.getTime());
+}
+
+  const existingPriceMonthly = parseOptionalMonthlyColumn(wb, "ExistingPrices_Monthly", "Price_US", 50_000_000);
+  const existingPriceAnnual = parseOptionalAnnualColumn(wb, "Prices_Annual", "ExPrice_US", 1968, 50_000_000);
+  const haiMonthly = parseOptionalMonthlyColumn(wb, "HAI_Monthly", "FIXED_US", 1_000);
+  const haiAnnual = parseOptionalAnnualColumn(wb, "HAI_Annual", "FIXED_US", 1970, 1_000);
+
+  return {
+    monthlyUnits,
+    annualUnits,
+    existingPriceMonthly,
+    existingPriceAnnual,
+    haiMonthly,
+    haiAnnual,
+  };
 }
 
 /**

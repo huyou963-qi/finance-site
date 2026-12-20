@@ -70,8 +70,14 @@ export async function fetchHudExistingHomeSalesIncremental(
     throw new Error(`Invalid HUD Existing Home Sales routing: ${instrumentCode}`);
   }
   const data = await fetchHudExistingHomeSales();
-  if (def.sourceSeriesKey !== "Sales_Annual|ExSold_US") {
-    throw new Error(`Unsupported HUD Existing Home Sales series key: ${def.sourceSeriesKey}`);
+  if (def.sourceSeriesKey === "Sales_Annual|ExSold_US") {
+    return filterFrom(data.annualUnits, obsStart);
   }
-  return filterFrom(data.annualUnits, obsStart);
+  if (def.sourceSeriesKey === "Prices_Annual|ExPrice_US") {
+    return filterFrom(data.existingPriceAnnual, obsStart);
+  }
+  if (def.sourceSeriesKey === "HAI_Annual|FIXED_US") {
+    return filterFrom(data.haiAnnual, obsStart);
+  }
+  throw new Error(`Unsupported HUD Existing Home Sales series key: ${def.sourceSeriesKey}`);
 }

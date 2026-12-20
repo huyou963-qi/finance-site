@@ -216,7 +216,7 @@ describe("usHousingOfficial", () => {
     }
     assert.equal(NAHB_HMI_SERIES.length, 4);
     assert.equal(FHFA_NMDB_SERIES.length, 7);
-    assert.equal(HUD_EHS_SERIES.length, 1);
+    assert.equal(HUD_EHS_SERIES.length, 3);
     assert.ok(RELEASE_PACKAGE_CATALOG.some((p) => p.id === NAHB_HMI_PACKAGE_ID));
     assert.ok(RELEASE_PACKAGE_CATALOG.some((p) => p.id === FHFA_NMDB_PACKAGE_ID));
     assert.ok(RELEASE_PACKAGE_CATALOG.some((p) => p.id === HUD_EHS_PACKAGE_ID));

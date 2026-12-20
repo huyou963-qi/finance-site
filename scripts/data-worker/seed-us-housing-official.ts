@@ -131,7 +131,14 @@ async function main() {
       points = fhfaSeries.get(row.sourceSeriesKey) ?? null;
       vintageSource = "fhfa_nmdb_official_zip";
     } else if (HUD_EHS_SERIES.some((s) => s.code === row.code) && hudData) {
-      points = hudData.annualUnits;
+      points =
+        row.sourceSeriesKey === "Sales_Annual|ExSold_US"
+          ? hudData.annualUnits
+          : row.sourceSeriesKey === "Prices_Annual|ExPrice_US"
+            ? hudData.existingPriceAnnual
+            : row.sourceSeriesKey === "HAI_Annual|FIXED_US"
+              ? hudData.haiAnnual
+              : null;
       vintageSource = "hud_ushmc_housing_demand_xlsx";
     }
 

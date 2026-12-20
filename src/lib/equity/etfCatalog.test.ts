@@ -47,5 +47,5 @@ test("searchCuratedEtfs supports symbol, Chinese aliases, and GICS sub-industry 
   assert.deepEqual(byAlias.map((e) => e.symbol).sort(), ["ITB", "XHB"]);
 
   const reits = searchCuratedEtfs({ gicsSector: "Real Estate" });
-  assert.deepEqual(reits.map((e) => e.symbol).sort(), ["VNQ", "XLRE"]);
+  assert.deepEqual(reits.map((e) => e.symbol).sort(), ["IYR", "VNQ", "XLRE"]);
 });

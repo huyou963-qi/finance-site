@@ -117,7 +117,11 @@ export const STATEMENT_LINE_TAGS: Record<string, readonly string[]> = {
   separateAccountAssets: ["SeparateAccountAssets"],
   operatingLeaseAssets: ["OperatingLeaseRightOfUseAsset"],
   goodwill: ["Goodwill"],
-  intangibleAssets: ["IntangibleAssetsNetExcludingGoodwill", "FiniteLivedIntangibleAssetsNet"],
+  intangibleAssets: [
+    "IntangibleAssetsNetExcludingGoodwill",
+    "FiniteLivedIntangibleAssetsNet",
+    "IntangibleAssetsOtherThanGoodwill",
+  ],
   deferredTaxAssets: ["DeferredIncomeTaxAssetsNet", "DeferredTaxAssetsNetNoncurrent"],
   otherNoncurrentAssets: ["OtherAssetsNoncurrent"],
   // 负债

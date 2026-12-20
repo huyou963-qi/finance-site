@@ -41,6 +41,8 @@ export const HUD_HOUSING_DEMAND_XLSX_URL =
   "https://www.huduser.gov/portal/sites/default/files/periodicals/ushmc/charts/HousingDemand.xlsx";
 
 export const EXHOS_FRED_INSTRUMENT_CODE = "sched_fred_EXHOSLUSM495S";
+export const HOSMED_FRED_INSTRUMENT_CODE = "sched_fred_HOSMEDUSM052N";
+export const FIXHAI_FRED_INSTRUMENT_CODE = "sched_fred_FIXHAI";
 
 export type UsHousingOfficialProvider =
   | typeof NAHB_HMI_PROVIDER
@@ -63,7 +65,7 @@ export type UsHousingOfficialSeriesDef = {
   unit: string;
   seasonalAdjustment: "SA" | "NSA";
   catalogCategory: "地产与建筑";
-  catalogSubcategory: "建筑商景气" | "抵押利率" | "开工与销售";
+  catalogSubcategory: "建筑商景气" | "抵押利率" | "开工与销售" | "房价与可负担性";
   expectedMaxFirstYear: number;
   probeHours: number;
   revisionLookback: number;
@@ -366,6 +368,54 @@ export const HUD_EHS_SERIES: readonly UsHousingOfficialSeriesDef[] = [
     officialUrl: HUD_USHMC_PAGE_URL,
     sourceName: "HUD USHMC / NAR",
     sourceUpdateNote: "美国住建部 HUD User 官方 HousingDemand.xlsx（NAR 成屋销售年频 1968 起；同期月频 2012-01 起用于补全 fred:EXHOSLUSM495S 长历史）。",
+  },
+  {
+    code: "hud_us_existing_home_price_annual",
+    provider: HUD_EHS_PROVIDER,
+    sourceId: HUD_EHS_SOURCE_ID,
+    agencyId: HUD_EHS_AGENCY_ID,
+    packageId: HUD_EHS_PACKAGE_ID,
+    sourceSeriesKey: "Prices_Annual|ExPrice_US",
+    name: "美国：成屋销售中位价（年度长历史，HUD/NAR）",
+    nameEn: "U.S. Existing Home Median Sales Price, Annual (HUD USHMC / NAR, since 1968)",
+    displayName: "成屋销售中位价（年度长历史）",
+    description: "HUD User USHMC HousingDemand.xlsx Prices_Annual.ExPrice_US (NAR Existing Homes Median Sales Price in US, USD, since 1968)",
+    freqLabel: "年",
+    granularity: "ANNUAL",
+    unit: "美元",
+    seasonalAdjustment: "NSA",
+    catalogCategory: "地产与建筑",
+    catalogSubcategory: "房价与可负担性",
+    expectedMaxFirstYear: 1968,
+    probeHours: HUD_EHS_PROBE_HOURS,
+    revisionLookback: 80,
+    officialUrl: HUD_USHMC_PAGE_URL,
+    sourceName: "HUD USHMC / NAR",
+    sourceUpdateNote: "美国住建部 HUD User 官方 HousingDemand.xlsx（NAR 成屋中位价年频 1968 起；同期 ExistingPrices_Monthly 用于补全 fred:HOSMEDUSM052N 月度历史）。",
+  },
+  {
+    code: "hud_us_housing_affordability_annual",
+    provider: HUD_EHS_PROVIDER,
+    sourceId: HUD_EHS_SOURCE_ID,
+    agencyId: HUD_EHS_AGENCY_ID,
+    packageId: HUD_EHS_PACKAGE_ID,
+    sourceSeriesKey: "HAI_Annual|FIXED_US",
+    name: "美国：NAR 住房可负担性指数（年度长历史，HUD/NAR）",
+    nameEn: "U.S. NAR Housing Affordability Index (Fixed), Annual (HUD USHMC / NAR, since 1970)",
+    displayName: "NAR 住房可负担性指数（年度长历史）",
+    description: "HUD User USHMC HousingDemand.xlsx HAI_Annual.FIXED_US (NAR Housing Affordability Index Fixed Rate, 100=median family qualifies for median home, since 1970)",
+    freqLabel: "年",
+    granularity: "ANNUAL",
+    unit: "指数(100=均衡)",
+    seasonalAdjustment: "NSA",
+    catalogCategory: "地产与建筑",
+    catalogSubcategory: "房价与可负担性",
+    expectedMaxFirstYear: 1970,
+    probeHours: HUD_EHS_PROBE_HOURS,
+    revisionLookback: 80,
+    officialUrl: HUD_USHMC_PAGE_URL,
+    sourceName: "HUD USHMC / NAR",
+    sourceUpdateNote: "美国住建部 HUD User 官方 HousingDemand.xlsx（NAR 住房可负担性指数年频 1970 起；同期 HAI_Monthly 用于补全 fred:FIXHAI 月度历史）。",
   },
 ] as const;
 

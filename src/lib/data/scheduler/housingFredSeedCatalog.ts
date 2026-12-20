@@ -38,11 +38,29 @@ function housingFredSourceMeta(fredId: string): { source: string; sourceUpdateNo
   if (fredId === "PERMIT" || fredId === "HOUST1F" || fredId === "COMPUTSA") {
     return { source: "Census/FRED", sourceUpdateNote: "新建住宅月报（New Residential Construction）" };
   }
-  if (fredId === "HSN1F" || fredId === "MSACSR") {
-    return { source: "Census/FRED", sourceUpdateNote: "新屋销售月报（New Residential Sales）" };
+  if (fredId === "HSN1F" || fredId === "MSACSR" || fredId === "MSPNHSUS" || fredId === "MSPUS") {
+    return { source: "Census/FRED", sourceUpdateNote: "新屋销售月报/季报（New Residential Sales）" };
   }
   if (fredId === "EXHOSLUSM495S") {
     return { source: "NAR/FRED (历史补全: HUD USHMC)", sourceUpdateNote: "成屋销售月报（最新滚动期由 FRED 接续更新；2012-01 起月度长历史由美国住建部 HUD HousingDemand.xlsx 同口径补全；1968 起年度历史见 mds:hud_us_existing_home_sales_annual）" };
+  }
+  if (fredId === "HOSMEDUSM052N") {
+    return { source: "NAR/FRED (历史补全: HUD USHMC)", sourceUpdateNote: "成屋销售月报中位价（最新滚动期由 FRED 接续更新；月度衔接由 HUD HousingDemand.xlsx ExistingPrices_Monthly 补全；年度长历史见 mds:hud_us_existing_home_price_annual）" };
+  }
+  if (fredId === "HOSSUPUSM673N" || fredId === "HOSINVUSM495N") {
+    return { source: "NAR/FRED", sourceUpdateNote: "成屋销售月报库存与可售月数（FRED 保留近 13 个月滚动窗，随每月成屋销售日历自动追加累积）" };
+  }
+  if (fredId === "ACTLISCOUUS" || fredId === "MEDDAYONMARUS" || fredId === "PRIREDCOUUS") {
+    return { source: "Realtor.com/FRED", sourceUpdateNote: "Realtor.com 全美活跃挂牌核心指标月报（Housing Inventory Core Metrics，2016-07 起）" };
+  }
+  if (fredId === "FIXHAI") {
+    return { source: "NAR/FRED (历史补全: HUD USHMC)", sourceUpdateNote: "NAR 住房可负担性指数（固定利率，100=中位家庭刚好负担中位房；最新滚动期由 FRED 接续更新，历史由 HUD HousingDemand.xlsx HAI_Monthly 补全；1970 起年度长历史见 mds:hud_us_housing_affordability_annual）" };
+  }
+  if (fredId === "MEHOINUSA646N" || fredId === "MEHOINUSA672N") {
+    return { source: "Census/FRED", sourceUpdateNote: "美国家庭收入与贫困年报（Income and Poverty in the United States，1984 起，每年 9 月发布）" };
+  }
+  if (fredId === "MTSDS133FMS") {
+    return { source: "Treasury MTS/FRED", sourceUpdateNote: "美国财政部月度收支报告（Monthly Treasury Statement，1980-10 起，每月 8 日前后发布）" };
   }
   if (fredId === "HPIPONM226S") {
     return { source: "FHFA/FRED", sourceUpdateNote: "FHFA 购房房价指数月报（Purchase-Only，季调，1991 起）" };
@@ -119,20 +137,32 @@ export function buildHousingInstrumentMetadata(
   return next;
 }
 
-/** 本维度新 seed 的 12 条 FRED 序列 */
+/** 本维度新 seed 的 21 条 FRED 序列 */
 export const HOUSING_FRED_SERIES: readonly HousingFredSeedRow[] = [
   housingFredRow("PERMIT", "建筑许可", "固定资产与地产", "月", "MONTHLY", "千套(SAAR)", "calendar", "us.bls.housing_starts"),
   housingFredRow("HOUST1F", "单户新屋开工", "固定资产与地产", "月", "MONTHLY", "千套(SAAR)", "calendar", "us.bls.housing_starts"),
   housingFredRow("COMPUTSA", "住房完工", "固定资产与地产", "月", "MONTHLY", "千套(SAAR)", "calendar", "us.bls.housing_starts"),
   housingFredRow("HSN1F", "新屋销售", "固定资产与地产", "月", "MONTHLY", "千套(SAAR)", "calendar", "us.census.new_home_sales"),
   housingFredRow("MSACSR", "新屋可售月数", "固定资产与地产", "月", "MONTHLY", "月", "calendar", "us.census.new_home_sales"),
+  housingFredRow("MSPNHSUS", "新屋销售中位价", "固定资产与地产", "月", "MONTHLY", "美元", "calendar", "us.census.new_home_sales"),
+  housingFredRow("MSPUS", "已售房屋中位价（季度）", "固定资产与地产", "季", "QUARTERLY", "美元", "probe", "us.census.new_home_sales"),
   housingFredRow("EXHOSLUSM495S", "成屋销售", "固定资产与地产", "月", "MONTHLY", "套(SAAR)", "calendar", "us.nar.existing_home_sales"),
+  housingFredRow("HOSMEDUSM052N", "成屋销售中位价", "固定资产与地产", "月", "MONTHLY", "美元", "calendar", "us.nar.existing_home_sales"),
+  housingFredRow("HOSSUPUSM673N", "成屋可售月数", "固定资产与地产", "月", "MONTHLY", "月", "calendar", "us.nar.existing_home_sales"),
+  housingFredRow("HOSINVUSM495N", "成屋待售库存总量", "固定资产与地产", "月", "MONTHLY", "套", "calendar", "us.nar.existing_home_sales"),
+  housingFredRow("ACTLISCOUUS", "全美活跃挂牌房源数", "固定资产与地产", "月", "MONTHLY", "套", "probe", "us.realtor.housing_inventory"),
+  housingFredRow("MEDDAYONMARUS", "全美挂牌中位天数", "固定资产与地产", "月", "MONTHLY", "天", "probe", "us.realtor.housing_inventory"),
+  housingFredRow("PRIREDCOUUS", "全美降价挂牌房源数", "固定资产与地产", "月", "MONTHLY", "套", "probe", "us.realtor.housing_inventory"),
+  housingFredRow("FIXHAI", "NAR 住房可负担性指数（固定利率）", "固定资产与地产", "月", "MONTHLY", "指数(100=均衡)", "probe", "us.nar.housing_affordability"),
   housingFredRow("HPIPONM226S", "FHFA 购房房价指数（季调）", "固定资产与地产", "月", "MONTHLY", "指数(1991-01=100)", "calendar", "us.fhfa.hpi"),
   housingFredRow("USSTHPI", "FHFA 全交易房价指数", "固定资产与地产", "季", "QUARTERLY", "指数(1980Q1=100)", "probe", "us.fhfa.hpi"),
   housingFredRow("MORTGAGE30US", "30Y 抵押利率", "固定资产与地产", "周", "WEEKLY", "%", "probe", "us.freddiemac.pmms"),
   housingFredRow("MORTGAGE15US", "15Y 抵押利率", "固定资产与地产", "周", "WEEKLY", "%", "probe", "us.freddiemac.pmms"),
   housingFredRow("RHORUSQ156N", "自有住房率", "固定资产与地产", "季", "QUARTERLY", "%", "probe", "us.census.homeownership"),
   housingFredRow("DRSFRMACBS", "单户住宅抵押贷款拖欠率", "固定资产与地产", "季", "QUARTERLY", "%", "probe", "us.frb.chargeoff_delinquency"),
+  housingFredRow("MEHOINUSA646N", "美国家庭中位收入（名义）", "国内贸易与消费", "年", "ANNUAL", "美元", "probe", "us.census.income_poverty"),
+  housingFredRow("MEHOINUSA672N", "美国家庭中位收入（实际）", "国内贸易与消费", "年", "ANNUAL", "2025年美元", "probe", "us.census.income_poverty"),
+  housingFredRow("MTSDS133FMS", "联邦财政月度盈余/赤字（MTS）", "财政", "月", "MONTHLY", "百万美元", "probe", "us.treasury.mts"),
 ] as const;
 
 /** 已由其他 seed 入库、本维度直接复用（不重复 seed） */
@@ -166,6 +196,9 @@ export function releaseRuleForHousingFred(row: HousingFredSeedRow) {
   }
   if (row.granularity === "WEEKLY") {
     return { type: "probe_interval" as const, intervalHours: 6 };
+  }
+  if (row.granularity === "MONTHLY") {
+    return { type: "probe_interval" as const, intervalHours: 24 };
   }
   return defaultReleaseRuleForGranularity(row.granularity);
 }

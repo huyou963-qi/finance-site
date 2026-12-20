@@ -20,7 +20,7 @@ export type CuratedEtfDef = {
   symbol: string;
   name: string;
   nameZh: string;
-  exchange: "NYSE Arca" | "Nasdaq";
+  exchange: "NYSE Arca" | "Nasdaq" | "Cboe BZX";
   category: CuratedEtfCategory;
   gicsSector: GicsSector | null;
   gicsIndustry: string | null;
@@ -242,6 +242,28 @@ export const CURATED_ETFS: readonly CuratedEtfDef[] = [
     gicsIndustry: null,
     gicsSubIndustry: null,
     aliases: ["房地产", "REITs", "Vanguard地产"],
+  },
+  {
+    symbol: "IYR",
+    name: "iShares U.S. Real Estate ETF",
+    nameZh: "iShares 美国房地产 ETF",
+    exchange: "NYSE Arca",
+    category: "industry_theme",
+    gicsSector: "Real Estate",
+    gicsIndustry: null,
+    gicsSubIndustry: null,
+    aliases: ["房地产", "REITs", "iShares地产"],
+  },
+  {
+    symbol: "REM",
+    name: "iShares Mortgage Real Estate ETF",
+    nameZh: "iShares 美国按揭 REITs ETF",
+    exchange: "Cboe BZX",
+    category: "industry_theme",
+    gicsSector: "Financials",
+    gicsIndustry: null,
+    gicsSubIndustry: null,
+    aliases: ["按揭REITs", "mREIT", "抵押贷款ETF", "Mortgage REIT"],
   },
   {
     symbol: "SMH",

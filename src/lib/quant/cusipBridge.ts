@@ -155,6 +155,12 @@ export const CUSIP_OVERRIDES: Record<string, string> = {
   SOXX: "464287523",
   SMH: "92189F676",
   KWEB: "500767306",
+  // 房地产、住宅建筑与按揭主题 ETF（发行人统称为 ISHARES TR / SPDR SER TR / VANGUARD INDEX FDS，须按 CUSIP 精确映射）
+  ITB: "464288752",
+  XHB: "78464A888",
+  VNQ: "922908553",
+  IYR: "464287739",
+  REM: "46435G342",
 };
 
 /** 13F 侧一个候选证券（distinct CUSIP） */

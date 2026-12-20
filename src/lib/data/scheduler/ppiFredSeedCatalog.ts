@@ -58,6 +58,8 @@ export const PPI_FRED_SERIES: readonly PpiFredSeedRow[] = [
   row("PPIDTS", "PPI 最终需求贸易服务（非季调，同比）", "NSA", "yoy_pct"),
   row("PPITAW", "PPI 最终需求运输和仓储服务（非季调，同比）", "NSA", "yoy_pct"),
   row("PPITTW", "PPI 最终需求其他服务（非季调，同比）", "NSA", "yoy_pct"),
+  row("WPUSI012011", "PPI 建材投入特殊指数（非季调，1982=100）", "NSA", "yoy_pct"),
+  row("WPU0811", "PPI 软木木材（非季调，1982=100）", "NSA", "yoy_pct"),
 ] as const;
 
 /** PPIFIS 已由美国 CPI catalog 建立订阅，PPI 域只复用，不覆盖其元数据。 */

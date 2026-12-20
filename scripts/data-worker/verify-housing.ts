@@ -27,19 +27,27 @@ function obsCutoffIso(granularity: DataGranularity, now = new Date()): string {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 3, 1)).toISOString().slice(0, 10);
 }
 
-/** 历史深度断言：首观测年份不晚于此（EXHOSLUSM495S 因 NAR 许可短史，不做严格断言） */
+/** 历史深度断言：首观测年份不晚于此（NAR 许可滚动短史系列不做严格断言） */
 const HISTORY_DEPTH_MAX_FIRST_YEAR: Record<string, number> = {
   PERMIT: 1961,
   HOUST1F: 1960,
   HSN1F: 1964,
   MSACSR: 1964,
+  MSPNHSUS: 1964,
+  MSPUS: 1964,
   COMPUTSA: 1969,
+  ACTLISCOUUS: 2017,
+  MEDDAYONMARUS: 2017,
+  PRIREDCOUUS: 2017,
   HPIPONM226S: 1992,
   USSTHPI: 1976,
   MORTGAGE30US: 1972,
   MORTGAGE15US: 1992,
   RHORUSQ156N: 1966,
   DRSFRMACBS: 1992,
+  MEHOINUSA646N: 1985,
+  MEHOINUSA672N: 1985,
+  MTSDS133FMS: 1981,
 };
 
 async function main() {
