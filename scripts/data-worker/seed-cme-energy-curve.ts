@@ -14,7 +14,6 @@ import {
   PrismaClient,
   SourceAdapterKind,
 } from "@prisma/client";
-import { fetchCmeEnergyCurveIncremental } from "../../src/lib/data/scheduler/adapters/cmeEnergyCurveAdapter";
 import {
   CME_ENERGY_CURVE_PROVIDER,
   CME_ENERGY_CURVE_SERIES,
@@ -24,14 +23,12 @@ import {
 } from "../../src/lib/data/scheduler/cmeEnergyCurve/catalog";
 import { mergeFetchAcquisition } from "../../src/lib/data/scheduler/fetchAcquisition";
 import { computeNextRunAt, type ReleaseRule } from "../../src/lib/data/scheduler/releaseRule";
-import { upsertMacroObservations } from "../../src/lib/data/scheduler/upsertObservations";
 
 const prisma = new PrismaClient();
 const RELEASE_RULE: ReleaseRule = { type: "probe_interval", intervalHours: 6 };
 
 async function main() {
   const dryRun = process.argv.includes("--dry-run");
-  const definitionsOnly = process.argv.includes("--definitions-only");
 
   if (!dryRun) {
     await prisma.statisticalAgency.upsert({
@@ -171,19 +168,7 @@ async function main() {
       },
     });
 
-    let lastDate = latestObs?.obsDate ?? null;
-    if (obsCount === 0 && !definitionsOnly) {
-      const fetched = await fetchCmeEnergyCurveIncremental(metadata, row.code, "2020-01-01");
-      if (fetched.points.length > 0) {
-        const res = await upsertMacroObservations(prisma, instrument.id, fetched.points, {
-          vintageSource: "cme_energy_settlements",
-        });
-        lastDate = fetched.sourceLatestObsDate ?? lastDate;
-        console.log(
-          `  ↓ ${row.code}: initial window ${fetched.points.length} pts (inserted=${res.inserted}, latest=${lastDate?.toISOString().slice(0, 10)})`,
-        );
-      }
-    }
+    const lastDate = latestObs?.obsDate ?? null;
 
     await prisma.dataSubscription.upsert({
       where: { instrumentId: instrument.id },

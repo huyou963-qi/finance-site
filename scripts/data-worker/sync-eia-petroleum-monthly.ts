@@ -6,6 +6,7 @@
 import { loadEnvConfig } from "@next/env";
 loadEnvConfig(process.cwd());
 
+import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 import {
   EIA_PETROLEUM_MONTHLY_SERIES,
@@ -17,10 +18,19 @@ import { upsertMacroObservations } from "../../src/lib/data/scheduler/upsertObse
 
 const prisma = new PrismaClient();
 
+function argValue(name: string): string | undefined {
+  return process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
+}
+
 async function main() {
+  const fixtureDir = argValue("fixture-dir");
   for (const row of EIA_PETROLEUM_MONTHLY_SERIES) {
+    const fixturePath = fixtureDir
+      ? path.join(fixtureDir, `${row.sourceSeriesKey}m.xls`)
+      : undefined;
     const workbook = await fetchEiaPetroleumMonthlyWorkbook(row.sourceSeriesKey, {
       url: eiaPetroleumMonthlyWorkbookUrl(row.sourceSeriesKey),
+      fixturePath,
     });
     const parsed = parseEiaMonthlyWorkbook(workbook, row);
     const instrument = await prisma.instrument.findUnique({ where: { code: row.code } });
