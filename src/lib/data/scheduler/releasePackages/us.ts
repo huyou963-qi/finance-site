@@ -7,6 +7,21 @@ import { PPI_FRED_IDS } from "../ppiFredSeedCatalog";
 import { US_BOP_INTERNATIONAL_TRANSACTIONS_FRED_IDS } from "../usBalanceOfPaymentsFredSeedCatalog";
 import { MANHEIM_MUVVI_CODE, MANHEIM_MUVVI_PACKAGE_ID } from "../manheimMuvvi/catalog";
 import { EIA_WPSR_PACKAGE_ID, EIA_WPSR_SERIES } from "../eiaWpsr/catalog";
+import {
+  EIA_PETROLEUM_MONTHLY_PACKAGE_ID,
+  EIA_PETROLEUM_MONTHLY_SERIES,
+} from "../eiaPetroleumMonthly/catalog";
+import {
+  CME_ENERGY_CURVE_PACKAGE_ID,
+  CME_ENERGY_CURVE_SERIES,
+  CME_ENERGY_CURVE_SOURCE,
+} from "../cmeEnergyCurve/catalog";
+import {
+  BRENT_FUTURES_CODE,
+  RBOB_FUTURES_CODE,
+  ULSD_FUTURES_CODE,
+  YAHOO_ENERGY_FUTURES_PACKAGE_ID,
+} from "../oilPrices/catalog";
 import { ZILLOW_ZORI_PROBE_HOURS } from "../zillowZori/catalog";
 import {
   FHFA_NMDB_AGENCY_ID,
@@ -449,6 +464,21 @@ export const US_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
     sortOrder: 205,
     members: { instrumentCodes: ["nymex_wti_futures"] },
   }),
+  probePkg(YAHOO_ENERGY_FUTURES_PACKAGE_ID, "能源期货连续收盘价（Brent / RBOB / ULSD）", {
+    labelEn: "Energy Futures Continuous Close (Yahoo BZ=F / RB=F / HO=F)",
+    granularity: "DAILY",
+    intervalHours: 6,
+    sortOrder: 206,
+    members: { instrumentCodes: [BRENT_FUTURES_CODE, RBOB_FUTURES_CODE, ULSD_FUTURES_CODE] },
+  }),
+  probePkg(CME_ENERGY_CURVE_PACKAGE_ID, "CME 能源期货期限结构结算价（WTI / Brent M1 & M4）", {
+    labelEn: "CME NYMEX Energy Futures Curve Final Settlements (WTI & Brent M1/M4)",
+    agencyId: CME_ENERGY_CURVE_SOURCE.agencyId,
+    granularity: "DAILY",
+    intervalHours: 6,
+    sortOrder: 207,
+    members: { instrumentCodes: CME_ENERGY_CURVE_SERIES.map((row) => row.code) },
+  }),
   probePkg("us.multpl.valuation", "multpl 标普500 估值（CAPE / 市盈率）", {
     labelEn: "multpl S&P 500 Valuation",
     granularity: "MONTHLY",
@@ -474,6 +504,7 @@ export const US_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
         "DCOILWTICO",
         "DCOILBRENTEU",
         "DGASNYH",
+        "DGASUSGULF",
         "DDFUELNYH",
         "DJFUELUSGULF",
         "DHOILNYH",
@@ -492,7 +523,7 @@ export const US_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
     granularity: "WEEKLY",
     intervalHours: 12,
     sortOrder: 202,
-    members: { fredSeriesIds: ["GASREGW", "GASDESLSW"] },
+    members: { fredSeriesIds: ["GASREGW", "GASALLW", "GASDESW", "GASDESLSW"] },
   }),
   probePkg(EIA_WPSR_PACKAGE_ID, "EIA 周度石油状况报告（WPSR）", {
     labelEn: "EIA Weekly Petroleum Status Report",
@@ -501,6 +532,14 @@ export const US_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
     intervalHours: 12,
     sortOrder: 202,
     members: { instrumentCodes: EIA_WPSR_SERIES.map((row) => row.code) },
+  }),
+  probePkg(EIA_PETROLEUM_MONTHLY_PACKAGE_ID, "EIA 美国石油供应月报（PSM）", {
+    labelEn: "EIA Petroleum Supply Monthly (Crude Oil Field Production)",
+    agencyId: "us-eia",
+    granularity: "MONTHLY",
+    intervalHours: 72,
+    sortOrder: 203,
+    members: { instrumentCodes: EIA_PETROLEUM_MONTHLY_SERIES.map((row) => row.code) },
   }),
   probePkg("us.ice.bofa_indices", "ICE BofA 债券利差指数", {
     labelEn: "ICE BofA Indices",

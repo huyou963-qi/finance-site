@@ -287,6 +287,10 @@ export const REST_SCRAPE_PROVIDER_HANDLERS: Readonly<Record<string, FetchIncreme
     );
     return fetchTsaPassengerVolumesIncremental;
   }),
+  cme_energy_settlements: metaCodeStart(async () => {
+    const { fetchCmeEnergyCurveIncremental } = await import("./adapters/cmeEnergyCurveAdapter");
+    return fetchCmeEnergyCurveIncremental;
+  }),
   // 国交省住宅着工时系列表（e-Stat 文件区）：e-Stat DB 表一年才更新一次，见 housingStartsTimeSeries.ts
   mlit_housing_starts_ts: async (sub, fetchStart) => {
     const scrape = readScrapeObject(sub.instrument.metadata);
@@ -385,6 +389,20 @@ export const BULK_SCRAPE_PROVIDER_HANDLERS: Readonly<Record<string, FetchIncreme
   eia_wpsr_xls: metaCodeStart(async () => {
     const { fetchEiaWpsrIncremental } = await import("./adapters/eiaWpsrAdapter");
     return fetchEiaWpsrIncremental;
+  }),
+  eia_petroleum_monthly_xls: metaCodeStart(async () => {
+    const { fetchEiaPetroleumMonthlyIncremental } = await import(
+      "./adapters/eiaPetroleumMonthlyAdapter"
+    );
+    return fetchEiaPetroleumMonthlyIncremental;
+  }),
+  wb_cmo_pink_sheet: metaCodeStart(async () => {
+    const { fetchWbCmoCrudeIncremental } = await import("./adapters/wbCmoCrudeAdapter");
+    return fetchWbCmoCrudeIncremental;
+  }),
+  owid_oil_energy_csv: metaCodeStart(async () => {
+    const { fetchOwidOilEnergyIncremental } = await import("./adapters/owidOilEnergyAdapter");
+    return fetchOwidOilEnergyIncremental;
   }),
   jp_meti_retail: metaCodeStart(async () => {
     const { fetchJpMetiRetailIncremental } = await import("./adapters/jpMetiRetailAdapter");

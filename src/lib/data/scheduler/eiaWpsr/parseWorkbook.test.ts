@@ -98,3 +98,31 @@ test("throws when Contents latest date disagrees with the final observation", ()
   wb.Sheets.Contents = XLSX.utils.aoa_to_sheet(contents);
   assert.throws(() => parseEiaWpsrWorkbook(wb, SERIES), /不一致/);
 });
+
+test("catalog registers all 21 EIA WPSR series with unique codes and source keys", () => {
+  assert.equal(EIA_WPSR_SERIES.length, 21);
+  const codes = new Set(EIA_WPSR_SERIES.map((s) => s.code));
+  const keys = new Set(EIA_WPSR_SERIES.map((s) => s.sourceSeriesKey));
+  assert.equal(codes.size, EIA_WPSR_SERIES.length);
+  assert.equal(keys.size, EIA_WPSR_SERIES.length);
+  for (const required of [
+    "eia_wpsr_wcestus1",
+    "eia_wpsr_wcrstus1",
+    "eia_wpsr_cushing_stocks",
+    "eia_wpsr_wcrfpus2",
+    "eia_wpsr_wcrrius2",
+    "eia_wpsr_wgtstus1",
+    "eia_wpsr_wgfupus2",
+    "eia_wpsr_wocleus2",
+    "eia_wpsr_wcrimus2",
+    "eia_wpsr_wcrexus2",
+    "eia_wpsr_wgfrpus2",
+    "eia_wpsr_wgtimus2",
+    "eia_wpsr_wgfexus2",
+    "eia_wpsr_wdirpus2",
+    "eia_wpsr_wdiimus2",
+    "eia_wpsr_wdiexus2",
+  ]) {
+    assert.ok(codes.has(required), `missing ${required}`);
+  }
+});

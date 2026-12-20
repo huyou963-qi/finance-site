@@ -7,14 +7,65 @@ import { MarketError, searchIndicatorsAdminSchema, searchIndicatorsSchema } from
 export const ENERGY_IDENTITIES: Record<string, { aliases: string[]; instrumentType: string; location: string; unit: string; currency: string; provider: string }> = {
   DCOILWTICO: { aliases: ["WTI", "WTI Cushing", "库欣原油", "WTI现货", "原油", "oil", "energy"], instrumentType: "spot", location: "Cushing, Oklahoma", unit: "USD/bbl", currency: "USD", provider: "U.S. Energy Information Administration (via FRED)" },
   DCOILBRENTEU: { aliases: ["Brent", "Dated Brent", "布伦特", "布伦特现货", "原油", "oil", "energy"], instrumentType: "spot", location: "Europe / Brent", unit: "USD/bbl", currency: "USD", provider: "U.S. Energy Information Administration (via FRED)" },
-  DDFUELNYH: { aliases: ["ULSD", "柴油", "超低硫柴油", "纽约港", "energy"], instrumentType: "spot", location: "New York Harbor", unit: "USD/gal", currency: "USD", provider: "U.S. Energy Information Administration (via FRED)" },
+  DDFUELNYH: { aliases: ["ULSD", "柴油", "超低硫柴油", "纽约港", "纽约港柴油", "energy"], instrumentType: "spot", location: "New York Harbor", unit: "USD/gal", currency: "USD", provider: "U.S. Energy Information Administration (via FRED)" },
+  DGASNYH: { aliases: ["NYH gasoline", "conventional gasoline", "EER_EPMRU_PF4_Y35NY_DPG", "纽约港汽油", "纽约港常规汽油", "汽油现货", "裂解价差", "3-2-1", "gasoline", "energy"], instrumentType: "spot", location: "New York Harbor", unit: "USD/gal", currency: "USD", provider: "U.S. Energy Information Administration (via FRED)" },
+  DGASUSGULF: { aliases: ["USGC gasoline", "Gulf Coast gasoline", "EER_EPMRU_PF4_RGC_DPG", "美湾汽油", "美湾常规汽油", "墨西哥湾汽油现货", "裂解价差", "3-2-1", "gasoline", "energy"], instrumentType: "spot", location: "U.S. Gulf Coast", unit: "USD/gal", currency: "USD", provider: "U.S. Energy Information Administration (via FRED)" },
+  DJFUELUSGULF: { aliases: ["jet fuel", "USGC jet", "EER_EPJK_PF4_RGC_DPG", "航空煤油", "航煤现货", "美湾航煤", "energy"], instrumentType: "spot", location: "U.S. Gulf Coast", unit: "USD/gal", currency: "USD", provider: "U.S. Energy Information Administration (via FRED)" },
+  DHOILNYH: { aliases: ["heating oil", "取暖油", "2号取暖油", "纽约港取暖油", "energy"], instrumentType: "spot", location: "New York Harbor", unit: "USD/gal", currency: "USD", provider: "U.S. Energy Information Administration (via FRED)" },
+  GASREGW: { aliases: ["retail gasoline", "零售汽油", "汽油零售价", "gasoline", "energy"], instrumentType: "retail", location: "United States", unit: "USD/gal", currency: "USD", provider: "U.S. Energy Information Administration (via FRED)" },
+  GASALLW: { aliases: ["all grades retail gasoline", "EMM_EPM0_PTE_NUS_DPG", "全标号零售汽油", "美国零售汽油均价", "汽油零售价", "gasoline", "energy"], instrumentType: "retail", location: "United States", unit: "USD/gal", currency: "USD", provider: "U.S. Energy Information Administration (via FRED)" },
+  GASDESLSW: { aliases: ["retail diesel", "零售柴油", "超低硫柴油零售价", "ULSD", "diesel", "energy"], instrumentType: "retail", location: "United States", unit: "USD/gal", currency: "USD", provider: "U.S. Energy Information Administration (via FRED)" },
+  GASDESW: { aliases: ["No 2 diesel retail", "EMD_EPD2D_PTE_NUS_DPG", "2号柴油零售均价", "零售柴油长历史", "diesel", "energy"], instrumentType: "retail", location: "United States", unit: "USD/gal", currency: "USD", provider: "U.S. Energy Information Administration (via FRED)" },
 };
 const WPSR_ALIASES: Record<string, string[]> = {
-  eia_wpsr_wdistus1: ["馏分油", "馏分油库存", "Distillate stocks", "energy"],
-  eia_wpsr_wd0st_nus_1: ["ULSD", "柴油", "超低硫柴油", "超低硫库存", "energy"],
-  eia_wpsr_wdiupus2: ["Distillate Product Supplied", "馏分油表观需求", "柴油需求", "energy"],
-  eia_wpsr_wpuleus3: ["炼厂利用率", "refinery utilization", "energy"],
-  eia_wpsr_wcsstus1: ["SPR", "战略石油储备", "石油库存", "energy"],
+  eia_wpsr_wdistus1: ["馏分油", "馏分油库存", "Distillate stocks", "WDISTUS1", "energy"],
+  eia_wpsr_wd0st_nus_1: ["ULSD", "柴油", "超低硫柴油", "超低硫库存", "WD0ST_NUS_1", "energy"],
+  eia_wpsr_wdiupus2: ["Distillate Product Supplied", "馏分油表观需求", "柴油需求", "WDIUPUS2", "energy"],
+  eia_wpsr_wpuleus3: ["炼厂利用率", "炼厂产能利用率", "refinery utilization", "WPULEUS3", "energy"],
+  eia_wpsr_wcsstus1: ["SPR", "战略石油储备", "石油库存", "WCSSTUS1", "energy"],
+  eia_wpsr_wcestus1: ["商业原油库存", "纯商业原油库存", "不含SPR", "commercial crude stocks", "WCESTUS1", "原油库存", "energy"],
+  eia_wpsr_wcrstus1: ["总原油库存", "含SPR原油库存", "total crude stocks", "WCRSTUS1", "原油库存", "energy"],
+  eia_wpsr_cushing_stocks: ["库欣", "库欣库存", "库欣原油库存", "Cushing", "Cushing stocks", "W_EPC0_SAX_YCUOK_MBBL", "energy"],
+  eia_wpsr_wcrfpus2: ["原油产量", "美国原油产量", "页岩油产量", "crude oil production", "WCRFPUS2", "energy"],
+  eia_wpsr_wcrrius2: ["炼厂加工量", "炼厂原油投入", "refiner net input", "WCRRIUS2", "energy"],
+  eia_wpsr_wgtstus1: ["汽油库存", "商业汽油库存", "total gasoline stocks", "WGTSTUS1", "gasoline", "energy"],
+  eia_wpsr_wgfupus2: ["汽油需求", "汽油表观需求", "gasoline product supplied", "WGFUPUS2", "gasoline", "energy"],
+  eia_wpsr_wocleus2: ["炼厂蒸馏产能", "有效蒸馏产能", "operable distillation capacity", "WOCLEUS2", "refinery", "energy"],
+  eia_wpsr_wcrimus2: ["原油进口", "美国原油进口量", "crude oil imports", "WCRIMUS2", "energy"],
+  eia_wpsr_wcrexus2: ["原油出口", "美国原油出口量", "crude oil exports", "WCREXUS2", "energy"],
+  eia_wpsr_wgfrpus2: ["汽油产量", "成品汽油产量", "gasoline production", "WGFRPUS2", "gasoline", "energy"],
+  eia_wpsr_wgtimus2: ["汽油进口", "汽油进口量", "gasoline imports", "WGTIMUS2", "gasoline", "energy"],
+  eia_wpsr_wgfexus2: ["汽油出口", "成品汽油出口量", "gasoline exports", "W_EPM0F_EEX_NUS-Z00_MBBLD", "gasoline", "energy"],
+  eia_wpsr_wdirpus2: ["馏分油产量", "柴油产量", "distillate production", "WDIRPUS2", "diesel", "energy"],
+  eia_wpsr_wdiimus2: ["馏分油进口", "柴油进口量", "distillate imports", "WDIIMUS2", "diesel", "energy"],
+  eia_wpsr_wdiexus2: ["馏分油出口", "柴油出口量", "海运柴油出口", "distillate exports", "WDIEXUS2", "diesel", "energy"],
+  ice_brent_futures: ["Brent", "ICE Brent", "布伦特", "布伦特原油期货", "BZ=F", "原油期货", "energy"],
+  nymex_rbob_futures: ["RBOB", "RBOB汽油", "汽油期货", "NYMEX RBOB", "RB=F", "3-2-1", "gasoline", "energy"],
+  nymex_ulsd_futures: ["ULSD", "取暖油期货", "柴油期货", "NYMEX HO", "HO=F", "3-2-1", "diesel", "energy"],
+  nymex_wti_cme_m1: ["WTI M1", "CL1", "WTI近月", "CME WTI", "期限结构", "contango", "backwardation", "energy"],
+  nymex_wti_cme_m4: ["WTI M4", "CL4", "WTI第4月", "CME WTI", "期限结构", "contango", "backwardation", "energy"],
+  nymex_brent_cme_m1: ["Brent M1", "BZ1", "布伦特近月", "CME Brent", "期限结构", "contango", "backwardation", "energy"],
+  nymex_brent_cme_m4: ["Brent M4", "BZ4", "布伦特第4月", "CME Brent", "期限结构", "contango", "backwardation", "energy"],
+  eia_crude_prod_monthly: ["美国月度原油产量", "原油月度产量", "MCRFPUS2", "1920原油产量", "crude oil production monthly", "energy"],
+  wb_cmo_crude_avg: ["Pink Sheet", "世界银行原油均价", "World Bank crude average", "石油危机历史油价", "原油长历史", "energy"],
+  wb_cmo_crude_brent: ["Pink Sheet", "世界银行布伦特原油", "World Bank Brent", "1960布伦特", "energy"],
+  wb_cmo_crude_wti: ["Pink Sheet", "世界银行WTI原油", "World Bank WTI", "energy"],
+  wb_cmo_crude_dubai: ["Pink Sheet", "世界银行迪拜原油", "World Bank Dubai", "energy"],
+  owid_oil_prod_world: ["OWID", "Energy Institute", "全球石油产量", "world oil production", "energy"],
+  owid_oil_prod_us: ["OWID", "美国石油产量", "US oil production", "energy"],
+  owid_oil_prod_saudi: ["OWID", "沙特石油产量", "Saudi oil production", "energy"],
+  owid_oil_prod_russia: ["OWID", "俄罗斯石油产量", "Russia oil production", "energy"],
+  owid_oil_prod_china: ["OWID", "中国石油产量", "China oil production", "energy"],
+  owid_oil_prod_india: ["OWID", "印度石油产量", "India oil production", "energy"],
+  owid_oil_prod_opec: ["OWID", "OPEC石油产量", "OPEC份额", "OPEC oil production", "energy"],
+  owid_oil_prod_non_opec: ["OWID", "非OPEC石油产量", "Non-OPEC oil production", "energy"],
+  owid_oil_cons_world: ["OWID", "全球石油消费", "world oil consumption", "energy"],
+  owid_oil_cons_us: ["OWID", "美国石油消费", "US oil consumption", "energy"],
+  owid_oil_cons_saudi: ["OWID", "沙特石油消费", "Saudi oil consumption", "energy"],
+  owid_oil_cons_russia: ["OWID", "俄罗斯石油消费", "Russia oil consumption", "energy"],
+  owid_oil_cons_china: ["OWID", "中国石油消费", "China oil consumption", "energy"],
+  owid_oil_cons_india: ["OWID", "印度石油消费", "India oil consumption", "energy"],
+  owid_oil_share_energy_world: ["OWID", "石油一次能源占比", "能源转型占比", "oil share primary energy", "energy"],
 };
 const CPI_BASIS: Record<string, { scope: "headline" | "core"; seasonalAdjustment: "adjusted" | "unadjusted" }> = {
   CPIAUCSL: { scope: "headline", seasonalAdjustment: "adjusted" },
@@ -115,7 +166,14 @@ export function describeIndicator(row: Instrument) {
   const m = objectMetadata(row.metadata), known = ENERGY_IDENTITIES[row.fredSeriesId ?? ""];
   const source = objectMetadata(m.source), scrape = objectMetadata(m.scrape);
   const text = `${row.name} ${row.description ?? ""}`;
-  const instrumentType = known?.instrumentType ?? (row.code === "nymex_wti_futures" || /期货|futures/i.test(text) ? "futures" : /库存|stocks/i.test(text) ? "inventory" : /指数|index/i.test(text) ? "index" : "unknown");
+  const isYahooEnergyFutures =
+    row.code === "nymex_wti_futures" ||
+    row.code === "ice_brent_futures" ||
+    row.code === "nymex_rbob_futures" ||
+    row.code === "nymex_ulsd_futures";
+  const isCmeEnergyCurve =
+    row.code.startsWith("nymex_wti_cme_") || row.code.startsWith("nymex_brent_cme_");
+  const instrumentType = known?.instrumentType ?? (isYahooEnergyFutures || isCmeEnergyCurve || /期货|futures/i.test(text) ? "futures" : /库存|stocks/i.test(text) ? "inventory" : /指数|index/i.test(text) ? "index" : "unknown");
   const cpiBasis = CPI_BASIS[row.fredSeriesId ?? ""];
   const housing = HOUSING_ACTIVITY.find(item => item.id === row.fredSeriesId);
   const basis = cpiBasis ? { type: "price_index" as const, ...cpiBasis }
@@ -133,7 +191,15 @@ export function describeIndicator(row: Instrument) {
     aliases: known?.aliases ?? WPSR_ALIASES[row.code] ?? US_HOUSING_OFFICIAL_ALIASES[row.code] ?? housing?.aliases ?? HOUSING_PRICE_ALIASES[row.fredSeriesId ?? ""] ?? [],
     historyNote: INDICATOR_HISTORY_NOTES[row.fredSeriesId ?? ""] ?? null,
     contractMonth: null,
-    continuousContractRule: instrumentType === "futures" ? (row.code === "nymex_wti_futures" ? "Yahoo CL=F 连续合约；供应商未公开可核实的逐日换月表，不视为固定月份合约" : "未知，不自动推断换月或复权规则") : null,
+    continuousContractRule: instrumentType === "futures"
+      ? (row.code === "nymex_wti_futures"
+        ? "Yahoo CL=F 连续合约；供应商未公开可核实的逐日换月表，不视为固定月份合约"
+        : isYahooEnergyFutures
+          ? `Yahoo ${String(scrape.symbol ?? "")} 连续合约；供应商未公开可核实的逐日换月表，不视为固定月份合约`
+          : isCmeEnergyCurve
+            ? `CME 官方结算表第 ${String(scrape.contractRank ?? "")} 顺位活跃交割月合约（Final Settlement），与同产品 M1/M4 共享交易所换月日程`
+            : "未知，不自动推断换月或复权规则")
+      : null,
     metadataUpdatedAt: row.updatedAt.toISOString(), lastUpdatedAt: typeof m.dataLastSyncedAtIso === "string" ? m.dataLastSyncedAtIso : null,
   };
 }
@@ -209,7 +275,7 @@ export async function searchMarketIndicators(raw: unknown, options?: { unrestric
       .filter((value): value is string => !!value).map(normalizeSearch);
     const searchable = [...identifiers, ...names, normalizeSearch(row.description ?? "")].map(value => value.replace(CPI_LABEL_PATTERN, " cpi "));
     if (p.category && (p.category === "energy"
-      ? !/oil|eia|brent|wti|柴油|原油|馏分油|能源/i.test(`${searchable.join(" ")} ${indicator.provider ?? ""}`)
+      ? !/oil|eia|brent|wti|dubai|gasoline|rbob|jet|refinery|cushing|ulsd|opec|owid|pink sheet|柴油|原油|馏分油|汽油|航煤|炼厂|库欣|布伦特|迪拜|燃料|石油|能源/i.test(`${searchable.join(" ")} ${indicator.provider ?? ""}`)
       : !JSON.stringify(objectMetadata(row.metadata).catalogCategory ?? "").includes(p.category))) return [];
     const exactId = identifiers.includes(subject);
     const exactName = names.includes(subject);

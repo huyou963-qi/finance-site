@@ -92,9 +92,12 @@ const FRED_INFLATION_EXPECT_ENERGY = new Set([
   "DCOILBRENTEU",
   "DDFUELNYH",
   "DGASNYH",
+  "DGASUSGULF",
   "GASDESLSW",
+  "GASDESW",
   // EIA 能源价格（eiaEnergyPricesFredSeedCatalog.ts）：CPI 能源分项的高频代理
   "GASREGW",
+  "GASALLW",
   "DHHNGSP",
   "DJFUELUSGULF",
   "DHOILNYH",
@@ -348,11 +351,18 @@ function placementFromMdsCode(code: string): UsCatalogPlacement | null {
   if (code === "wgc_gold_price_usd" || code === "comex_gold_futures") {
     return p("通胀与价格", "黄金与贵金属");
   }
-  // WTI 原油期货标准序列（oilPrices/catalog.ts），与 FRED WTI 现货同组
-  if (code === "nymex_wti_futures") {
+  // WTI/Brent/RBOB/ULSD 能源期货标准序列（oilPrices/catalog.ts）与 CME M1/M4 曲线结算价（cmeEnergyCurve/catalog.ts），与 FRED 能源现货同组
+  if (
+    code === "nymex_wti_futures" ||
+    code === "ice_brent_futures" ||
+    code === "nymex_rbob_futures" ||
+    code === "nymex_ulsd_futures" ||
+    code.startsWith("nymex_wti_cme_") ||
+    code.startsWith("nymex_brent_cme_")
+  ) {
     return p("通胀与价格", "通胀预期与能源");
   }
-  if (code.startsWith("eia_wpsr_")) {
+  if (code.startsWith("eia_wpsr_") || code === "eia_crude_prod_monthly") {
     return p("通胀与价格", "通胀预期与能源");
   }
   if (code.startsWith("goldov_")) {

@@ -66,7 +66,27 @@ export const SEED_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
   "eia-energy-prices": { script: "seed-eia-energy-prices", labelZh: "EIA 零售汽油/天然气/航油/取暖油（FRED）" },
   "eia-wpsr": {
     script: "seed-eia-wpsr",
-    labelZh: "EIA 周度石油状况报告（库存、需求、炼厂与 SPR）",
+    labelZh: "EIA 周度石油状况报告（原油/汽油/馏分油库存、产量、需求、炼厂与 SPR）",
+    verifyNeedsDb: true,
+  },
+  "cme-energy-curve": {
+    script: "seed-cme-energy-curve",
+    labelZh: "CME 能源期货期限结构结算价（WTI / Brent M1 & M4）",
+    verifyNeedsDb: true,
+  },
+  "eia-petroleum-monthly": {
+    script: "seed-eia-petroleum-monthly",
+    labelZh: "EIA 美国石油供应月报（月度原油产量 1920 起）",
+    verifyNeedsDb: true,
+  },
+  "wb-cmo-crude": {
+    script: "seed-wb-cmo-crude",
+    labelZh: "世界银行 Pink Sheet 原油月度均价（1960 起）",
+    verifyNeedsDb: true,
+  },
+  "owid-oil-energy": {
+    script: "seed-owid-oil-energy",
+    labelZh: "OWID / Energy Institute 全球与核心国年度石油产消量",
     verifyNeedsDb: true,
   },
   "damodaran-erp": { script: "seed-damodaran-erp", labelZh: "Damodaran 隐含股权风险溢价（抓取）" },
@@ -234,6 +254,26 @@ export const VERIFY_CATALOG_REGISTRY: Record<string, SeedCatalogEntry> = {
   "eia-wpsr": {
     script: "verify-eia-wpsr",
     labelZh: "EIA 周度石油状况报告自检",
+    verifyNeedsDb: true,
+  },
+  "cme-energy-curve": {
+    script: "verify-cme-energy-curve",
+    labelZh: "CME 能源期货期限结构结算价自检",
+    verifyNeedsDb: true,
+  },
+  "eia-petroleum-monthly": {
+    script: "verify-eia-petroleum-monthly",
+    labelZh: "EIA 美国石油供应月报自检",
+    verifyNeedsDb: true,
+  },
+  "wb-cmo-crude": {
+    script: "verify-wb-cmo-crude",
+    labelZh: "世界银行 Pink Sheet 原油月度均价自检",
+    verifyNeedsDb: true,
+  },
+  "owid-oil-energy": {
+    script: "verify-owid-oil-energy",
+    labelZh: "OWID / Energy Institute 全球与核心国年度石油产消量自检",
     verifyNeedsDb: true,
   },
   "damodaran-erp": { script: "verify-damodaran-erp", labelZh: "Damodaran 隐含股权风险溢价自检", verifyNeedsDb: true },

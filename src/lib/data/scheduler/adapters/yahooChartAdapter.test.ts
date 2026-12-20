@@ -31,3 +31,19 @@ test("finalized WTI fails closed when source omits trading session", async (t) =
   t.mock.method(globalThis, "fetch", async () => chart(false));
   await assert.rejects(fetchYahooChartIncremental(metadata, "wti", "2026-10-01"), /缺少有效交易时段/);
 });
+test("respects optional decimals precision for USD/gal refined product futures", async (t) => {
+  t.mock.method(Date, "now", () => (end + 20 * 60) * 1000);
+  t.mock.method(globalThis, "fetch", async () =>
+    new Response(JSON.stringify({ chart: { result: [{
+      meta: { symbol: "RB=F", dataGranularity: "1d", currentTradingPeriod: { regular: { start, end } } },
+      timestamp: [start - 86400],
+      indicators: { quote: [{ close: [2.4525001] }] },
+    }] } })),
+  );
+  const res = await fetchYahooChartIncremental(
+    { scrape: { symbol: "RB=F", completedSessionsOnly: "true", decimals: "4" } },
+    "nymex_rbob_futures",
+    "2026-10-01",
+  );
+  assert.deepEqual(res.points.map((p) => p.value), [2.4525]);
+});

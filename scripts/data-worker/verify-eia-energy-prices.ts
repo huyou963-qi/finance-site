@@ -17,13 +17,16 @@ loadEnvConfig(process.cwd());
 /** FRED 页面核实的起始日（允许晚几天：首个观测日不一定是月初） */
 const EXPECTED_START_MAX: Record<string, string> = {
   GASREGW: "1990-09-01",
+  GASALLW: "1993-05-01",
   DHHNGSP: "1997-02-01",
   DJFUELUSGULF: "1990-05-01",
   DHOILNYH: "1986-07-01",
   DCOILBRENTEU: "1987-06-01",
   DDFUELNYH: "2006-07-01",
   DGASNYH: "1986-07-01",
+  DGASUSGULF: "1986-07-01",
   GASDESLSW: "2007-03-01",
+  GASDESW: "1994-04-01",
 };
 
 /**
@@ -33,13 +36,16 @@ const EXPECTED_START_MAX: Record<string, string> = {
  */
 const MIN_COUNT: Record<string, number> = {
   GASREGW: 1800, // 实测 1878
+  GASALLW: 1700, // 实测 1759
   DHHNGSP: 5500, // 实测 5692
   DJFUELUSGULF: 7800, // 实测 8041
   DHOILNYH: 8500, // 实测 8790
   DCOILBRENTEU: 8800, // 实测有效值 9097（FRED 日历记录含缺失日）
   DDFUELNYH: 5000, // FRED API 2026-10 约 5297 个日历记录
   DGASNYH: 8800, // 实测有效值 9146（FRED 日历记录含缺失日）
+  DGASUSGULF: 8800, // 实测有效值 9261（FRED 日历记录含缺失日）
   GASDESLSW: 950, // FRED API 2026-10 约 1026 个周度记录
+  GASDESW: 1650, // 实测 1709（1994-03 起）
 };
 
 /** 最新观测允许滞后天数：EIA 现货在 FRED 上每周三批量更新，再留节假日余量 */

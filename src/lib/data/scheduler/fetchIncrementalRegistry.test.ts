@@ -60,7 +60,11 @@ describe("fetchIncrementalRegistry", () => {
     assert.ok(listed.restExact.includes("nbs_cpi"));
     assert.ok(listed.restExact.includes("gacc_commodity"));
     assert.ok(listed.restExact.includes("ism_official"));
+    assert.ok(listed.restExact.includes("cme_energy_settlements"));
     assert.ok(listed.bulkExact.includes("eia_wpsr_xls"));
+    assert.ok(listed.bulkExact.includes("eia_petroleum_monthly_xls"));
+    assert.ok(listed.bulkExact.includes("wb_cmo_pink_sheet"));
+    assert.ok(listed.bulkExact.includes("owid_oil_energy_csv"));
     assert.ok(listed.bulkExact.includes("manheim_muvvi_official_xlsx"));
     assert.ok(listed.bulkExact.includes("us_nahb_hmi"));
     assert.ok(listed.bulkExact.includes("us_fhfa_nmdb_outstanding"));

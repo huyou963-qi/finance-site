@@ -1,5 +1,7 @@
 import type { ReleasePackageDef } from "../releasePackageTypes";
 import { PHASE2_DEBTCAP_BIS_CODES } from "../phase2SeedCatalog";
+import { WB_CMO_CRUDE_SERIES, WB_CMO_PACKAGE_ID, WB_CMO_SOURCE } from "../wbCmoCrude/catalog";
+import { OWID_OIL_PACKAGE_ID, OWID_OIL_SERIES, OWID_OIL_SOURCE } from "../owidOilEnergy/catalog";
 import { probePkg } from "./helpers";
 
 /** debtcap 按 BIS 数据流分组：leverage* → WS_TC，debt_service → WS_DSR */
@@ -57,5 +59,23 @@ export const INTL_RELEASE_PACKAGES: readonly ReleasePackageDef[] = [
     members: {
       instrumentCodes: ["goldov_c24_global_reserve_tons"],
     },
+  }),
+  probePkg(WB_CMO_PACKAGE_ID, "世界银行 Pink Sheet 大宗商品月度价格（原油）", {
+    labelEn: "World Bank Commodity Markets Pink Sheet (Monthly Crude Oil)",
+    countryCode: "IM",
+    agencyId: WB_CMO_SOURCE.agencyId,
+    granularity: "MONTHLY",
+    intervalHours: 72,
+    sortOrder: 244,
+    members: { instrumentCodes: WB_CMO_CRUDE_SERIES.map((row) => row.code) },
+  }),
+  probePkg(OWID_OIL_PACKAGE_ID, "OWID / Energy Institute 全球与核心国年度石油产消量", {
+    labelEn: "OWID / Energy Institute Annual Oil Production & Consumption",
+    countryCode: "IM",
+    agencyId: OWID_OIL_SOURCE.agencyId,
+    granularity: "ANNUAL",
+    intervalHours: 168,
+    sortOrder: 245,
+    members: { instrumentCodes: OWID_OIL_SERIES.map((row) => row.code) },
   }),
 ];

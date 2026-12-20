@@ -42,6 +42,9 @@ export type GoldPriceInstrumentDef = {
   packageId: string;
   /** 数据源首个观测，用于自检下限 */
   expectedStart: string;
+  /** 最新观测合理区间（可选；未填时沿用 [30, 20_000]） */
+  minValue?: number;
+  maxValue?: number;
 };
 
 export const GOLD_PRICE_INSTRUMENTS: readonly GoldPriceInstrumentDef[] = [

@@ -106,9 +106,11 @@ async function main() {
         const first = agg._min.obsDate?.toISOString().slice(0, 10);
         const last = await prisma.macroObservation.findFirst({ where: { instrumentId: inst.id }, orderBy: { obsDate: "desc" } });
         const lagDays = last ? (Date.now() - last.obsDate.getTime()) / 86_400_000 : Infinity;
+        const minVal = row.minValue ?? 30;
+        const maxVal = row.maxValue ?? 20_000;
         if (!first || first > row.expectedStart) fail(`${row.code} 历史起点 ${first ?? "无"}（应 ≤ ${row.expectedStart}，全量回填不完整）`);
         else if (lagDays > 7) fail(`${row.code} 最新观测 ${last?.obsDate.toISOString().slice(0, 10)}（滞后 ${Math.round(lagDays)} 天）`);
-        else if (last!.value < 30 || last!.value > 20_000) fail(`${row.code} 最新值 ${last!.value} 超出合理区间`);
+        else if (last!.value < minVal || last!.value > maxVal) fail(`${row.code} 最新值 ${last!.value} 超出合理区间 [${minVal}, ${maxVal}]`);
         else ok(`${row.code} · ${agg._count} 条 · ${first} → ${last!.obsDate.toISOString().slice(0, 10)}=${last!.value}`);
         const hidden = await prisma.macroCatalogExcludedKey.findUnique({ where: { catalogKey: `mds:${row.code}` } });
         if (hidden) fail(`${row.code} 被目录 tombstone 隐藏`);

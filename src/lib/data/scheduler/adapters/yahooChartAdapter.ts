@@ -8,7 +8,12 @@ import type { FetchIncrementalResult } from "../types";
  * 取日线 close；fetchYahooChart 已丢弃期货/外汇节假日的全 0 占位行。
  * 当日 bar 盘中会变，后续轮次按 revisionLookback 覆盖为收盘值。
  */
-function readScrape(metadata: unknown): { symbol: string; continueAfter: string | null; completedSessionsOnly: boolean } {
+function readScrape(metadata: unknown): {
+  symbol: string;
+  continueAfter: string | null;
+  completedSessionsOnly: boolean;
+  decimals: number;
+} {
   const scrape =
     metadata && typeof metadata === "object"
       ? ((metadata as Record<string, unknown>).scrape as Record<string, unknown> | undefined)
@@ -19,7 +24,14 @@ function readScrape(metadata: unknown): { symbol: string; continueAfter: string 
     typeof scrape?.continueAfter === "string" && /^\d{4}-\d{2}-\d{2}$/.test(scrape.continueAfter)
       ? scrape.continueAfter
       : null;
-  return { symbol, continueAfter, completedSessionsOnly: scrape?.completedSessionsOnly === true || scrape?.completedSessionsOnly === "true" };
+  const rawDecimals = Number(scrape?.decimals);
+  const decimals = Number.isInteger(rawDecimals) && rawDecimals >= 0 && rawDecimals <= 6 ? rawDecimals : 2;
+  return {
+    symbol,
+    continueAfter,
+    completedSessionsOnly: scrape?.completedSessionsOnly === true || scrape?.completedSessionsOnly === "true",
+    decimals,
+  };
 }
 
 export async function fetchYahooChartIncremental(
@@ -27,7 +39,8 @@ export async function fetchYahooChartIncremental(
   _instrumentCode: string,
   obsStart: string,
 ): Promise<FetchIncrementalResult> {
-  const { symbol, continueAfter, completedSessionsOnly } = readScrape(metadata);
+  const { symbol, continueAfter, completedSessionsOnly, decimals } = readScrape(metadata);
+  const scale = 10 ** decimals;
   const startSec = Math.max(0, Date.parse(`${obsStart}T00:00:00.000Z`) / 1000 - 7 * 86_400);
   const { bars, currentSession } = await fetchYahooChart(symbol, {
     period1: startSec,
@@ -51,7 +64,7 @@ export async function fetchYahooChartIncremental(
     .filter(([date]) => date >= obsStart && (!continueAfter || date > continueAfter))
     .map(([date, close]) => ({
       obsDate: new Date(`${date}T00:00:00.000Z`),
-      value: Math.round(close * 100) / 100,
+      value: Math.round(close * scale) / scale,
     }));
   return {
     points,

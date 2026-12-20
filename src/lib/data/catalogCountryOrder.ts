@@ -9,6 +9,7 @@ const INDEPENDENT_SOURCE_PRIORITY = [
   "SRC_IMF",
   "SRC_WTO",
   "SRC_CFTC",
+  "SRC_OWID",
 ] as const;
 
 function isIndependentSourceDirectory(code: string): boolean {

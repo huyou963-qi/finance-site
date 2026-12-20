@@ -210,6 +210,12 @@ export function resolveGlobalCatalogPlacement(item: UnifiedCatalogItem): GlobalC
   if (item.countryCode === "SRC_IMF") {
     return p("国民经济", "国际宏观与经济展望");
   }
+  if (item.countryCode === "SRC_WORLDBANK" && item.key.startsWith("mds:wb_cmo_crude_")) {
+    return p("通胀与价格", "大宗商品与能源价格");
+  }
+  if (item.countryCode === "SRC_OWID") {
+    return p("国民经济", "全球石油产消与能源结构");
+  }
   if (item.countryCode === "CN") {
     const hit = chinaPlacement(item);
     if (hit) return hit;

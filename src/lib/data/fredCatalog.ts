@@ -100,6 +100,7 @@ export const INDEPENDENT_SOURCE_DIRECTORIES = {
   IMF: { code: "SRC_IMF", name: "国际货币基金组织（IMF）" },
   WTO: { code: "SRC_WTO", name: "世界贸易组织（WTO）" },
   CFTC: { code: "SRC_CFTC", name: "美国商品期货交易委员会（CFTC）" },
+  OWID: { code: "SRC_OWID", name: "世界能源统计（OWID / EI）" },
 } as const;
 
 const INDEPENDENT_SOURCE_DIRECTORY_BY_CODE = new Map<string, string>(
@@ -119,6 +120,7 @@ function independentSourceDirectory(
   if (/\b(imf|international monetary fund)\b/.test(text)) return INDEPENDENT_SOURCE_DIRECTORIES.IMF;
   if (/\b(wto|world trade organization)\b/.test(text)) return INDEPENDENT_SOURCE_DIRECTORIES.WTO;
   if (/\b(cftc|commodity futures trading commission)\b/.test(text)) return INDEPENDENT_SOURCE_DIRECTORIES.CFTC;
+  if (/\b(owid|our world in data|energy institute)\b/.test(text)) return INDEPENDENT_SOURCE_DIRECTORIES.OWID;
   return null;
 }
 
@@ -221,8 +223,11 @@ const FRED_US_ITEMS: readonly FredDef[] = [
   { id: "DCOILBRENTEU", label: "Brent 原油现货（欧洲）", category: "通胀驱动因子", frequency: "日" },
   { id: "DDFUELNYH", label: "超低硫 2 号柴油现货（纽约港）", category: "通胀驱动因子", frequency: "日" },
   { id: "DGASNYH", label: "常规汽油现货（纽约港）", category: "通胀驱动因子", frequency: "日" },
+  { id: "DGASUSGULF", label: "常规汽油现货（美国墨西哥湾）", category: "通胀驱动因子", frequency: "日" },
   { id: "GASDESLSW", label: "美国公路超低硫柴油零售均价", category: "通胀驱动因子", frequency: "周" },
+  { id: "GASDESW", label: "美国 2 号柴油零售均价（1994 起）", category: "通胀驱动因子", frequency: "周" },
   { id: "GASREGW", label: "美国普通汽油零售均价（周度）", category: "通胀驱动因子", frequency: "周" },
+  { id: "GASALLW", label: "美国全标号零售汽油均价（周度）", category: "通胀驱动因子", frequency: "周" },
   { id: "DHHNGSP", label: "亨利港天然气现货价格", category: "通胀驱动因子", frequency: "日" },
   { id: "DJFUELUSGULF", label: "航空煤油现货价格（美国墨西哥湾）", category: "通胀驱动因子", frequency: "日" },
   { id: "DHOILNYH", label: "2 号取暖油现货价格（纽约港）", category: "通胀驱动因子", frequency: "日" },
