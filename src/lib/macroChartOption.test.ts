@@ -146,3 +146,79 @@ test("a chart-level latest-value setting overrides every series in that slot", (
   assert.equal(series[1]!.endLabel?.color, series[1]!.lineStyle?.color);
   assert.equal(series[1]!.endLabel?.borderColor, series[1]!.lineStyle?.color);
 });
+
+test("sparse bar series mixed with a daily line compute legible bar widths instead of 1px hairlines", () => {
+  // Simulate 10 quarters of two bar series overlaid on ~630 daily categories (like OAS + quarterly mortgages)
+  const categories = Array.from({ length: 630 }, (_, i) => {
+    const d = new Date(Date.UTC(2024, 0, 1 + i));
+    return d.toISOString().slice(0, 10);
+  });
+  const barA: (number | null)[] = Array(630).fill(null);
+  const barB: (number | null)[] = Array(630).fill(null);
+  const dailyLine: number[] = categories.map((_, i) => 2.5 + (i % 20) * 0.05);
+  for (let q = 0; q < 10; q++) {
+    barA[q * 63] = 300 + q * 20;
+    barB[q * 63] = 100 + q * 15;
+  }
+
+  const slice = {
+    categories,
+    series: [
+      { key: "barA", name: "Residential", data: barA },
+      { key: "barB", name: "Commercial", data: barB },
+      { key: "oas", name: "HY OAS", data: dailyLine },
+    ],
+  };
+
+  const option = macroPayloadToChartOption(slice, {
+    compact: true,
+    seriesVisualMap: {
+      barA: { chartType: "bar", axis: "left" },
+      barB: { chartType: "bar", axis: "left" },
+      oas: { chartType: "line", axis: "right" },
+    },
+    displayConfig: { ...DEFAULT_MACRO_CHART_DISPLAY_CONFIG, barMaxWidth: 14 },
+  });
+
+  assert.equal(option.animation, false);
+  const series = option.series as Array<{
+    type?: string;
+    barWidth?: number;
+    barMaxWidth?: number;
+    barGap?: string;
+    z?: number;
+  }>;
+  assert.equal(series[0]!.type, "bar");
+  assert.equal(series[1]!.type, "bar");
+  assert.equal(series[2]!.type, "line");
+  assert.ok((series[0]!.barWidth ?? 0) >= 8, `expected legible sparse barWidth, got ${series[0]!.barWidth}`);
+  assert.equal(series[0]!.barWidth, 14);
+  assert.equal(series[0]!.barGap, "20%");
+  assert.ok((series[2]!.z ?? 0) > (series[0]!.z ?? 0));
+
+  // Verify explicit per-series barWidth overrides the global default
+  const widened = macroPayloadToChartOption(slice, {
+    compact: true,
+    seriesVisualMap: {
+      barA: { chartType: "bar", axis: "left", barWidth: 24 },
+      barB: { chartType: "bar", axis: "left", barWidth: 18 },
+      oas: { chartType: "line", axis: "right" },
+    },
+    displayConfig: { ...DEFAULT_MACRO_CHART_DISPLAY_CONFIG, barMaxWidth: 14 },
+  });
+  const widenedSeries = widened.series as typeof series;
+  assert.equal(widenedSeries[0]!.barWidth, 24);
+  assert.equal(widenedSeries[0]!.barMaxWidth, 24);
+  assert.equal(widenedSeries[1]!.barWidth, 18);
+  assert.equal(widenedSeries[1]!.barMaxWidth, 18);
+
+  // Render via ECharts SSR to verify no runtime errors with mixed sparse bars + daily line
+  const chart = echarts.init(null, undefined, { renderer: "svg", ssr: true, width: 640, height: 360 });
+  try {
+    chart.setOption(option);
+    const svg = chart.renderToSVGString();
+    assert.ok(svg.includes("<path"));
+  } finally {
+    chart.dispose();
+  }
+});

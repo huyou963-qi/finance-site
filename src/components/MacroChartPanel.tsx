@@ -1,7 +1,7 @@
 "use client";
 
 import type { CSSProperties } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EChartsOption, EChartsType } from "echarts";
 import ReactEChartsCore from "echarts-for-react/lib/core";
 import { macroEcharts } from "@/lib/chart/macroEcharts";
@@ -86,7 +86,7 @@ export type MacroChartPanelProps = {
   };
 };
 
-export function MacroChartPanel({
+export const MacroChartPanel = memo(function MacroChartPanel({
   slice,
   compact,
   emptyHint,
@@ -130,6 +130,8 @@ export function MacroChartPanel({
   } | null>(null);
   const [draft, setDraft] = useState<MacroDrawingDraft | null>(null);
   const [hoverPoint, setHoverPoint] = useState<MacroPointerData | null>(null);
+  const [chartReadyRev, setChartReadyRev] = useState(0);
+  const hasAppliedGraphicsRef = useRef(false);
   const legendSelectionByScopeRef = useRef<Record<string, Record<string, boolean>>>({});
 
   drawToolRef.current = drawTool;
@@ -331,6 +333,10 @@ export function MacroChartPanel({
   const refreshGraphics = useCallback(() => {
     const chart = chartRef.current;
     if (!chart || !categories.length) return;
+    const hasActiveGraphics =
+      drawingsRef.current.length > 0 || draft != null || hoverPoint != null;
+    if (!hasActiveGraphics && !hasAppliedGraphicsRef.current) return;
+    hasAppliedGraphicsRef.current = hasActiveGraphics;
     applyMacroChartGraphics(
       chart,
       categories,
@@ -349,10 +355,12 @@ export function MacroChartPanel({
   const handleChartReady = useCallback(
     (chart: EChartsType) => {
       chartRef.current = chart;
-      if (cursorLink) cursorLink.onRegister(cursorLink.slotIndex, chart);
+      setChartReadyRev((rev) => rev + 1);
+      const cl = cursorLinkRef.current;
+      if (cl) cl.onRegister(cl.slotIndex, chart);
       requestAnimationFrame(refreshGraphics);
     },
-    [cursorLink, refreshGraphics],
+    [refreshGraphics],
   );
 
   useEffect(() => {
@@ -515,7 +523,7 @@ export function MacroChartPanel({
       window.removeEventListener("mousemove", onWindowMove);
       window.removeEventListener("mouseup", endDrag);
     };
-  }, [categories, isAltChart, opt, tr]);
+  }, [categories, isAltChart, chartReadyRev, tr]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -526,7 +534,7 @@ export function MacroChartPanel({
     const el = chart.getDom();
     if (el) ro.observe(el);
     return () => ro.disconnect();
-  }, [refreshGraphics, opt]);
+  }, [refreshGraphics, chartReadyRev]);
 
   if (isCpiMomMatrix || isCnCpiMomMatrix || isCotReport) {
     return (
@@ -618,6 +626,6 @@ export function MacroChartPanel({
       </div>
     </div>
   );
-}
+});
 
 export { patchDrawing };

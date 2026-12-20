@@ -201,6 +201,8 @@ function indexForTimeLabel(cats: string[], label: string | null): number {
   return floorIdx >= 0 ? floorIdx : nearestIdx;
 }
 
+const EMPTY_DRAWINGS: MacroDrawing[] = [];
+
 /**
  * 多图十字线联动：在 ZRender 层监听 mousemove，用 convertFromPixel 得到当前横轴数据下标，
  * 再对其余图 dispatch updateAxisPointer + showTip。不依赖 echarts.connect（与 axisPointer 组合时易失效）。
@@ -407,40 +409,34 @@ export function MacroMultiChartGrid({
     [displayConfig?.slotModes],
   );
 
-  const sliceForSlot = useCallback(
-    (index: number): MacroChartSlice | null => {
-      if (slotModeFor(index) === "usFiscal") {
-        const view = fiscalViewsBySlot?.[index];
-        if (!view) return null;
-        const slice = fiscalChartSlice(view, visibleCategories[0], visibleCategories.at(-1));
-        return { ...slice, title: resolveMacroSlotTitle(index, layoutMode, displayConfig, { seriesLabel: view.title }) };
-      }
-      const series = buckets[index] ?? [];
-      if (series.length === 0) return null;
-      const slotTitle = resolveMacroSlotTitle(index, layoutMode, displayConfig, {
-        seriesLabel: series[0]?.name,
-      });
-      const mode = slotModeFor(index);
-      if (isAltMacroSlotMode(mode)) {
+  const panelSlicesBySlot = useMemo<Array<MacroChartSlice | null>>(
+    () =>
+      Array.from({ length: layoutMode }, (_, index) => {
+        if (slotModeFor(index) === "usFiscal") {
+          const view = fiscalViewsBySlot?.[index];
+          if (!view) return null;
+          const slice = fiscalChartSlice(view, visibleCategories[0], visibleCategories.at(-1));
+          return { categories: slice.categories, series: slice.series };
+        }
+        const series = buckets[index] ?? [];
+        if (series.length === 0) return null;
+        const mode = slotModeFor(index);
+        if (isAltMacroSlotMode(mode)) {
+          return {
+            categories: payload.categories,
+            series: mode === "seasonal" ? series.slice(0, 1) : series,
+          };
+        }
         return {
-          categories: payload.categories,
-          series: mode === "seasonal" ? series.slice(0, 1) : series,
-          title: slotTitle,
+          categories: visibleCategories,
+          series: series.map((s) => ({
+            ...s,
+            data: s.data.slice(i0, i1 + 1),
+          })),
         };
-      }
-      const slicedSeries = series.map((s) => ({
-        ...s,
-        data: s.data.slice(i0, i1 + 1),
-      }));
-      return {
-        categories: visibleCategories,
-        series: slicedSeries,
-        title: slotTitle,
-      };
-    },
+      }),
     [
       buckets,
-      displayConfig,
       fiscalViewsBySlot,
       i0,
       i1,
@@ -449,6 +445,75 @@ export function MacroMultiChartGrid({
       slotModeFor,
       visibleCategories,
     ],
+  );
+
+  const cardTitleForSlot = useCallback(
+    (index: number): string | undefined => {
+      if (slotModeFor(index) === "usFiscal") {
+        const view = fiscalViewsBySlot?.[index];
+        if (!view) return undefined;
+        return resolveMacroSlotTitle(index, layoutMode, displayConfig, { seriesLabel: view.title });
+      }
+      const series = buckets[index] ?? [];
+      if (series.length === 0) return undefined;
+      return (
+        resolveMacroSlotTitle(index, layoutMode, displayConfig, {
+          seriesLabel: series[0]?.name,
+        }) ?? series[0]?.name
+      );
+    },
+    [buckets, displayConfig, fiscalViewsBySlot, layoutMode, slotModeFor],
+  );
+
+  const prevSlotVisualMapsRef = useRef<Record<number, MacroSeriesVisualConfigMap>>({});
+  const slotVisualMapsBySlot = useMemo<Array<MacroSeriesVisualConfigMap | undefined>>(() => {
+    if (!seriesVisualMap) return Array.from({ length: layoutMode }, () => undefined);
+    return Array.from({ length: layoutMode }, (_, slot) => {
+      const slice = panelSlicesBySlot[slot];
+      const next: MacroSeriesVisualConfigMap = {};
+      if (slice) {
+        for (const s of slice.series) {
+          const k = s.key ?? s.name;
+          if (k in seriesVisualMap) next[k] = seriesVisualMap[k]!;
+        }
+      }
+      const prev = prevSlotVisualMapsRef.current[slot];
+      if (prev) {
+        const prevKeys = Object.keys(prev);
+        const nextKeys = Object.keys(next);
+        if (
+          prevKeys.length === nextKeys.length &&
+          nextKeys.every((k) => prev[k] === next[k])
+        ) {
+          return prev;
+        }
+      }
+      prevSlotVisualMapsRef.current[slot] = next;
+      return next;
+    });
+  }, [layoutMode, panelSlicesBySlot, seriesVisualMap]);
+
+  const cursorLinksBySlot = useMemo(
+    () =>
+      Array.from({ length: layoutMode }, (_, slotIndex) => ({
+        slotIndex,
+        onRegister: onRegisterChart,
+      })),
+    [layoutMode, onRegisterChart],
+  );
+
+  const slotDrawHandlers = useMemo(
+    () =>
+      Array.from({ length: layoutMode }, (_, slotIndex) => ({
+        onDrawingsChange: onDrawingsChange
+          ? (drawings: MacroDrawing[]) => onDrawingsChange(slotIndex, drawings)
+          : undefined,
+        onSelectDrawing: onSelectDrawing
+          ? (id: string | null) => onSelectDrawing(slotIndex, id)
+          : undefined,
+        onInteraction: onDrawInteraction ? () => onDrawInteraction(slotIndex) : undefined,
+      })),
+    [layoutMode, onDrawingsChange, onSelectDrawing, onDrawInteraction],
   );
 
   const pieYearForSlot = useCallback(
@@ -749,9 +814,10 @@ export function MacroMultiChartGrid({
   if (gridLayout === 1) {
     const only = visibleSlots[0];
     const mode = slotModeFor(only);
-    const slice = sliceForSlot(only);
-    const cardTitle = slice?.title ?? slice?.series[0]?.name;
-    const panelSlice = slice ? { ...slice, title: undefined } : null;
+    const panelSlice = panelSlicesBySlot[only] ?? null;
+    const cardTitle = cardTitleForSlot(only);
+    const handlers = slotDrawHandlers[only];
+    const isAltOnly = isAltSlotMode(only);
     const hideNavigator = !payload.categories.length || (mode !== "usFiscal" && isSelfFetchingSlotMode(mode));
     // 手机端会传入固定图高，并在外层页面负责滚动。此时不能继续让单图容器
     // flex-grow / h-full，否则它会占满标签页剩余高度，把时间导航条推到屏幕底部。
@@ -771,7 +837,7 @@ export function MacroMultiChartGrid({
           <MacroChartPanel
             slice={panelSlice}
             compact={false}
-            seriesVisualMap={seriesVisualMap}
+            seriesVisualMap={slotVisualMapsBySlot[only]}
             displayConfig={displayConfig}
             recessionBands={recessionBands}
             regimeBands={regimeBands}
@@ -786,35 +852,16 @@ export function MacroMultiChartGrid({
               hideNavigator && mode !== "usFiscal" && singleChartHeight ? undefined : (singleChartHeight ?? "100%")
             }
             className={`${fixedHeightLayout ? "" : "h-full"} min-h-0 w-full`}
-            drawTool={isAltSlotMode(only) ? "cursor" : drawTool}
+            drawTool={isAltOnly ? "cursor" : drawTool}
             drawStyle={drawStyle}
-            drawings={isAltSlotMode(only) ? [] : (drawingsBySlot[only] ?? [])}
+            drawings={isAltOnly ? EMPTY_DRAWINGS : (drawingsBySlot[only] ?? EMPTY_DRAWINGS)}
             selectedDrawingId={
-              isAltSlotMode(only) ? null : (selectedDrawingBySlot[only] ?? null)
+              isAltOnly ? null : (selectedDrawingBySlot[only] ?? null)
             }
-            onDrawingsChange={
-              isAltSlotMode(only) || !onDrawingsChange
-                ? undefined
-                : (drawings) => onDrawingsChange(only, drawings)
-            }
-            onSelectDrawing={
-              isAltSlotMode(only) || !onSelectDrawing
-                ? undefined
-                : (id) => onSelectDrawing(only, id)
-            }
-            onInteraction={
-              isAltSlotMode(only) || !onDrawInteraction
-                ? undefined
-                : () => onDrawInteraction(only)
-            }
-            cursorLink={
-              isAltSlotMode(only)
-                ? undefined
-                : {
-                    slotIndex: only,
-                    onRegister: onRegisterChart,
-                  }
-            }
+            onDrawingsChange={isAltOnly ? undefined : handlers?.onDrawingsChange}
+            onSelectDrawing={isAltOnly ? undefined : handlers?.onSelectDrawing}
+            onInteraction={isAltOnly ? undefined : handlers?.onInteraction}
+            cursorLink={isAltOnly ? undefined : cursorLinksBySlot[only]}
           />
         </ChartCardFrame>
         {hideNavigator ? null : navigator}
@@ -837,11 +884,11 @@ export function MacroMultiChartGrid({
     >
       <div className={stacked ? gridClass : `${gridClass} min-h-0 min-w-0 flex-1 overflow-hidden`}>
         {visibleSlots.map((i) => {
-          const slice = sliceForSlot(i);
-          const cardTitle = slice?.title ?? slice?.series[0]?.name;
-          const panelSlice = slice ? { ...slice, title: undefined } : null;
+          const panelSlice = panelSlicesBySlot[i] ?? null;
+          const cardTitle = cardTitleForSlot(i);
           const mode = slotModeFor(i);
           const isAlt = isAltSlotMode(i);
+          const handlers = slotDrawHandlers[i];
           return (
             <ChartCardFrame
               key={`${gridLayout}-slot-${i}`}
@@ -852,7 +899,7 @@ export function MacroMultiChartGrid({
               <MacroChartPanel
                 slice={panelSlice}
                 compact={compact}
-                seriesVisualMap={seriesVisualMap}
+                seriesVisualMap={slotVisualMapsBySlot[i]}
                 displayConfig={displayConfig}
                 recessionBands={recessionBands}
                 regimeBands={regimeBands}
@@ -865,27 +912,12 @@ export function MacroMultiChartGrid({
                 className="h-full min-h-0"
                 drawTool={isAlt ? "cursor" : drawTool}
                 drawStyle={drawStyle}
-                drawings={isAlt ? [] : (drawingsBySlot[i] ?? [])}
+                drawings={isAlt ? EMPTY_DRAWINGS : (drawingsBySlot[i] ?? EMPTY_DRAWINGS)}
                 selectedDrawingId={isAlt ? null : (selectedDrawingBySlot[i] ?? null)}
-                onDrawingsChange={
-                  isAlt || !onDrawingsChange
-                    ? undefined
-                    : (drawings) => onDrawingsChange(i, drawings)
-                }
-                onSelectDrawing={
-                  isAlt || !onSelectDrawing ? undefined : (id) => onSelectDrawing(i, id)
-                }
-                onInteraction={
-                  isAlt || !onDrawInteraction ? undefined : () => onDrawInteraction(i)
-                }
-                cursorLink={
-                  slice && !isAlt
-                    ? {
-                        slotIndex: i,
-                        onRegister: onRegisterChart,
-                      }
-                    : undefined
-                }
+                onDrawingsChange={isAlt ? undefined : handlers?.onDrawingsChange}
+                onSelectDrawing={isAlt ? undefined : handlers?.onSelectDrawing}
+                onInteraction={isAlt ? undefined : handlers?.onInteraction}
+                cursorLink={panelSlice && !isAlt ? cursorLinksBySlot[i] : undefined}
               />
             </ChartCardFrame>
           );

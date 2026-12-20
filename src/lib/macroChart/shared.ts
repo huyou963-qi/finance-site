@@ -33,6 +33,8 @@ export type MacroSeriesVisualConfig = {
   smooth?: boolean;
   showSymbol?: boolean;
   lineWidth?: number;
+  /** 单条柱状/堆叠柱状序列的显式柱宽（像素，2–40）；未设时按全局柱宽与有效密度自动计算 */
+  barWidth?: number;
   opacity?: number;
   symbolSize?: number;
 };

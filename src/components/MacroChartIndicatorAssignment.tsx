@@ -1,7 +1,7 @@
 "use client";
 import { US_FISCAL_VIEW_IDS, US_FISCAL_VIEW_LABELS, type UsFiscalViewId } from "@/lib/data/usFiscalViewTypes";
 
-import { useState, type DragEvent } from "react";
+import { startTransition, useEffect, useRef, useState, type DragEvent } from "react";
 import { unifiedSeriesDisplayName } from "@/lib/data/macroCatalog";
 import {
   moveMacroKeyRelative,
@@ -63,6 +63,101 @@ const CHART_TYPES: Array<{ value: MacroSeriesChartType; label: string }> = [
   { value: "stackBar", label: "堆叠柱状" },
   { value: "scatter", label: "散点" },
 ];
+
+function BufferedNumberInput({
+  value,
+  min,
+  max,
+  step,
+  onCommit,
+  className,
+  title,
+}: {
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  onCommit: (next: number) => void;
+  className?: string;
+  title?: string;
+}) {
+  const [draft, setDraft] = useState(() => String(value));
+  const focusedRef = useRef(false);
+  const timerRef = useRef<number | null>(null);
+  const pendingRef = useRef<number | null>(null);
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+
+  useEffect(() => {
+    if (!focusedRef.current) {
+      setDraft(String(value));
+    }
+  }, [value]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current != null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  const flush = () => {
+    if (timerRef.current != null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (pendingRef.current != null) {
+      const next = pendingRef.current;
+      pendingRef.current = null;
+      startTransition(() => onCommitRef.current(next));
+    }
+  };
+
+  return (
+    <input
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      value={draft}
+      title={title}
+      className={className}
+      onFocus={() => {
+        focusedRef.current = true;
+      }}
+      onBlur={() => {
+        focusedRef.current = false;
+        flush();
+        setDraft(String(pendingRef.current ?? value));
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          flush();
+        }
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        const parsed = Number.parseFloat(raw);
+        if (!Number.isFinite(parsed)) return;
+        const clamped = Math.max(min, Math.min(max, parsed));
+        pendingRef.current = clamped;
+        if (timerRef.current != null) {
+          window.clearTimeout(timerRef.current);
+        }
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null;
+          if (pendingRef.current != null) {
+            const next = pendingRef.current;
+            pendingRef.current = null;
+            startTransition(() => onCommitRef.current(next));
+          }
+        }, 90);
+      }}
+    />
+  );
+}
 
 /** 图形属性 · 指标选择：按图槽位与「待选集」拖拽分配 */
 export function MacroChartIndicatorAssignment({
@@ -204,11 +299,6 @@ export function MacroChartIndicatorAssignment({
 
   function parseIntSafe(v: string, fallback: number): number {
     const n = Number.parseInt(v, 10);
-    return Number.isFinite(n) ? n : fallback;
-  }
-
-  function parseFloatSafe(v: string, fallback: number): number {
-    const n = Number.parseFloat(v);
     return Number.isFinite(n) ? n : fallback;
   }
 
@@ -522,55 +612,53 @@ export function MacroChartIndicatorAssignment({
               onChange={(e) => onUpdateDisplayConfig({ showSymbols: e.target.checked })}
               className="accent-fs-accent"
             />{tr("显示拐点")}</label>
-          <label className="text-fs-muted">{tr("线宽")}<input
-              type="number"
+          <label className="text-fs-muted">{tr("线宽")}<BufferedNumberInput
               min={1}
               max={5}
               step={0.1}
               value={displayConfig.lineWidth}
-              onChange={(e) =>
+              onCommit={(next) =>
                 onUpdateDisplayConfig({
-                  lineWidth: Math.max(1, Math.min(5, parseFloatSafe(e.target.value, 1.8))),
+                  lineWidth: Math.max(1, Math.min(5, Math.round(next * 10) / 10)),
                 })
               }
               className="ml-1 w-14 rounded border border-fs-border bg-fs-elevated px-1 py-0.5 text-[10px] text-fs-text"
             />
           </label>
-          <label className="text-fs-muted">{tr("面积透明度")}<input
-              type="number"
+          <label className="text-fs-muted">{tr("面积透明度")}<BufferedNumberInput
               min={0.05}
               max={1}
               step={0.05}
               value={displayConfig.areaOpacity}
-              onChange={(e) =>
+              onCommit={(next) =>
                 onUpdateDisplayConfig({
-                  areaOpacity: Math.max(0.05, Math.min(1, parseFloatSafe(e.target.value, 0.22))),
+                  areaOpacity: Math.max(0.05, Math.min(1, Math.round(next * 100) / 100)),
                 })
               }
               className="ml-1 w-14 rounded border border-fs-border bg-fs-elevated px-1 py-0.5 text-[10px] text-fs-text"
             />
           </label>
-          <label className="text-fs-muted">{tr("柱宽")}<input
-              type="number"
-              min={6}
+          <label className="text-fs-muted">{tr("柱宽")}<BufferedNumberInput
+              min={2}
               max={40}
+              step={1}
               value={displayConfig.barMaxWidth}
-              onChange={(e) =>
+              onCommit={(next) =>
                 onUpdateDisplayConfig({
-                  barMaxWidth: Math.max(6, Math.min(40, parseIntSafe(e.target.value, 22))),
+                  barMaxWidth: Math.max(2, Math.min(40, Math.round(next))),
                 })
               }
               className="ml-1 w-12 rounded border border-fs-border bg-fs-elevated px-1 py-0.5 text-[10px] text-fs-text"
             />
           </label>
-          <label className="text-fs-muted">{tr("点大小")}<input
-              type="number"
+          <label className="text-fs-muted">{tr("点大小")}<BufferedNumberInput
               min={2}
               max={16}
+              step={1}
               value={displayConfig.symbolSize}
-              onChange={(e) =>
+              onCommit={(next) =>
                 onUpdateDisplayConfig({
-                  symbolSize: Math.max(2, Math.min(16, parseIntSafe(e.target.value, 7))),
+                  symbolSize: Math.max(2, Math.min(16, Math.round(next))),
                 })
               }
               className="ml-1 w-12 rounded border border-fs-border bg-fs-elevated px-1 py-0.5 text-[10px] text-fs-text"
@@ -839,32 +927,43 @@ export function MacroChartIndicatorAssignment({
                               </option>
                             ))}
                           </select>
-                          <input
-                            type="number"
-                            min={1}
-                            max={5}
-                            step={0.1}
-                            value={cfg.lineWidth ?? displayConfig.lineWidth}
-                            onChange={(e) =>
-                              onUpdateSeriesVisual(key, {
-                                lineWidth: parseFloatSafe(e.target.value, displayConfig.lineWidth),
-                              })
-                            }
-                            className={ctrlNum}
-                            title={tr("线宽")}
-                          />
-                          <input
-                            type="number"
+                          {cfg.chartType === "bar" || cfg.chartType === "stackBar" ? (
+                            <BufferedNumberInput
+                              min={2}
+                              max={40}
+                              step={1}
+                              value={cfg.barWidth ?? displayConfig.barMaxWidth}
+                              onCommit={(next) =>
+                                onUpdateSeriesVisual(key, {
+                                  barWidth: Math.max(2, Math.min(40, Math.round(next))),
+                                })
+                              }
+                              className={ctrlNum}
+                              title={tr("柱宽")}
+                            />
+                          ) : (
+                            <BufferedNumberInput
+                              min={1}
+                              max={5}
+                              step={0.1}
+                              value={cfg.lineWidth ?? displayConfig.lineWidth}
+                              onCommit={(next) =>
+                                onUpdateSeriesVisual(key, {
+                                  lineWidth: Math.max(1, Math.min(5, Math.round(next * 10) / 10)),
+                                })
+                              }
+                              className={ctrlNum}
+                              title={tr("线宽")}
+                            />
+                          )}
+                          <BufferedNumberInput
                             min={0.1}
                             max={1}
                             step={0.1}
                             value={cfg.opacity ?? 1}
-                            onChange={(e) =>
+                            onCommit={(next) =>
                               onUpdateSeriesVisual(key, {
-                                opacity: Math.max(
-                                  0.1,
-                                  Math.min(1, parseFloatSafe(e.target.value, 1)),
-                                ),
+                                opacity: Math.max(0.1, Math.min(1, Math.round(next * 10) / 10)),
                               })
                             }
                             className={ctrlNum}

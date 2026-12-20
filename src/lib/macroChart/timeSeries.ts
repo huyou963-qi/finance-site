@@ -117,11 +117,51 @@ export function macroPayloadToChartOption(
     const k = s.key ?? s.name;
     return visualMap[k]?.axis === "right";
   });
-  const hasBarSeries = slice.series.some((s) => {
+  const barGroups = new Set<string>();
+  const barActiveIndexSet = new Set<number>();
+  slice.series.forEach((s, seriesIndex) => {
     const k = s.key ?? s.name;
-    const t = visualMap[k]?.chartType;
-    return t === "bar" || t === "stackBar";
+    const cfg = visualMap[k] ?? {};
+    const t = cfg.chartType;
+    if (t !== "bar" && t !== "stackBar") return;
+    const yAxisIndex = cfg.axis === "right" ? 1 : 0;
+    barGroups.add(
+      t === "stackBar"
+        ? `stack:${cfg.stackGroup ?? `stack-${yAxisIndex}`}`
+        : `bar:${seriesIndex}`,
+    );
+    for (let i = 0; i < s.data.length; i++) {
+      const v = s.data[i];
+      if (typeof v === "number" && Number.isFinite(v)) {
+        barActiveIndexSet.add(i);
+      }
+    }
   });
+  const hasBarSeries = barGroups.size > 0;
+  const barGroupCount = barGroups.size;
+  const barIndexStep = (() => {
+    if (!hasBarSeries || slice.categories.length === 0) return 1;
+    const active = Array.from(barActiveIndexSet).sort((a, b) => a - b);
+    if (active.length === 0) return 1;
+    if (active.length === 1) return Math.max(1, slice.categories.length);
+    const diffs: number[] = [];
+    for (let i = 1; i < active.length; i++) {
+      const d = active[i]! - active[i - 1]!;
+      if (d > 0) diffs.push(d);
+    }
+    if (diffs.length === 0) return 1;
+    diffs.sort((a, b) => a - b);
+    return diffs[Math.floor((diffs.length - 1) * 0.25)] ?? 1;
+  })();
+  const sparseBarFitWidth = (() => {
+    if (!hasBarSeries || barIndexStep <= 1) return undefined;
+    const estPlotWidth = compact ? 520 : 900;
+    const effectiveSlots = Math.max(1, slice.categories.length / barIndexStep);
+    const slotPx = estPlotWidth / effectiveSlots;
+    const groupFactor = barGroupCount + Math.max(0, barGroupCount - 1) * 0.2;
+    return Math.max(2, Math.floor((slotPx * 0.78) / Math.max(1, groupFactor)));
+  })();
+  const sharedBarGap = barGroupCount > 1 ? "20%" : undefined;
   const axisRanges = opts?.axisRanges;
   const yAxis: NonNullable<EChartsOption["yAxis"]> = [];
   const addValueAxis = (side: MacroSeriesAxis) => {
@@ -156,6 +196,7 @@ export function macroPayloadToChartOption(
   }
 
   return {
+    animation: false,
     title: slice.title
       ? {
           text: slice.title,
@@ -267,14 +308,42 @@ export function macroPayloadToChartOption(
             }
           : undefined;
 
+      const resolveBarWidthProps = () => {
+        const explicitBarWidth =
+          typeof cfg.barWidth === "number" && Number.isFinite(cfg.barWidth)
+            ? Math.max(2, Math.min(40, cfg.barWidth))
+            : undefined;
+        const targetMaxWidth = explicitBarWidth ?? Math.max(2, Math.min(40, display.barMaxWidth));
+        if (explicitBarWidth !== undefined) {
+          return {
+            barWidth: explicitBarWidth,
+            barMaxWidth: explicitBarWidth,
+            ...(sharedBarGap ? { barGap: sharedBarGap } : {}),
+          };
+        }
+        if (sparseBarFitWidth !== undefined) {
+          return {
+            barWidth: Math.max(2, Math.min(targetMaxWidth, sparseBarFitWidth)),
+            barMaxWidth: targetMaxWidth,
+            ...(sharedBarGap ? { barGap: sharedBarGap } : {}),
+          };
+        }
+        return {
+          barMaxWidth: targetMaxWidth,
+          ...(slice.categories.length <= 240 ? { barMinWidth: 2 } : {}),
+          ...(sharedBarGap ? { barGap: sharedBarGap } : {}),
+        };
+      };
+
       if (chartType === "bar") {
         return {
           name: s.name,
           type: "bar",
+          z: 2,
           yAxisIndex,
           data,
           itemStyle: { color: seriesColor, opacity },
-          barMaxWidth: Math.max(6, display.barMaxWidth),
+          ...resolveBarWidthProps(),
           ...(recessionMarkArea ? { markArea: recessionMarkArea } : {}),
         };
       }
@@ -282,11 +351,12 @@ export function macroPayloadToChartOption(
         return {
           name: s.name,
           type: "bar",
+          z: 2,
           yAxisIndex,
           stack: cfg.stackGroup ?? `stack-${yAxisIndex}`,
           data,
           itemStyle: { color: seriesColor, opacity },
-          barMaxWidth: Math.max(6, display.barMaxWidth),
+          ...resolveBarWidthProps(),
           ...(recessionMarkArea ? { markArea: recessionMarkArea } : {}),
         };
       }
@@ -380,6 +450,7 @@ export function macroPayloadToChartOption(
       return {
         name: s.name,
         type: "line",
+        z: 3,
         yAxisIndex,
         smooth,
         connectNulls: cfg.connectNulls ?? true,
