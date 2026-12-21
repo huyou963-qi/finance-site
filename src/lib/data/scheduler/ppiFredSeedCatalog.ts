@@ -94,6 +94,15 @@ export function buildPpiInstrumentMetadata(
       intendedTransform: item.analysisMeasure,
       officialReleaseTable: "BLS PPI Table A",
     },
+    fetchAcquisition:
+      (existing as { fetchAcquisition?: unknown } | null)?.fetchAcquisition ?? {
+        status: "known",
+        method: "subscription_fred",
+        methodLabel: "FRED 定时订阅 API",
+        officialUrl: `https://fred.stlouisfed.org/series/${item.fredId}`,
+        probedAt: new Date().toISOString(),
+        message: "FRED 序列 ID 已人工核实存在（seed 预标 known）",
+      },
   };
 }
 

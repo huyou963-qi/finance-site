@@ -14,9 +14,12 @@ import {
 
 loadEnvConfig(process.cwd());
 
-/** 近期观测阈值：月 3 个自然月 / 周 21 天 / 季 9 个月（含发布滞后） */
+/** 近期观测阈值：月 3 个自然月 / 周 21 天 / 季 9 个月 / 年 2 年（含发布滞后） */
 function obsCutoffIso(granularity: DataGranularity, now = new Date()): string {
   const d = new Date(now);
+  if (granularity === "ANNUAL") {
+    return new Date(Date.UTC(now.getUTCFullYear() - 2, 0, 1)).toISOString().slice(0, 10);
+  }
   if (granularity === "WEEKLY") {
     d.setUTCDate(d.getUTCDate() - 21);
     return d.toISOString().slice(0, 10);

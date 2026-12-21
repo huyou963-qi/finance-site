@@ -131,6 +131,16 @@ export function buildHousingInstrumentMetadata(
     unit: row.unit,
     catalogKey: `fred:${row.fredId}`,
   };
+  if (!next.fetchAcquisition) {
+    next.fetchAcquisition = {
+      status: "known",
+      method: "subscription_fred",
+      methodLabel: "FRED 定时订阅 API",
+      officialUrl: `https://fred.stlouisfed.org/series/${row.fredId}`,
+      probedAt: new Date().toISOString(),
+      message: "FRED 序列 ID 已人工核实存在（seed 预标 known）",
+    };
+  }
   if (opts?.dataLastObsDateIso) {
     next.dataLastObsDateIso = opts.dataLastObsDateIso;
   }
@@ -145,7 +155,7 @@ export const HOUSING_FRED_SERIES: readonly HousingFredSeedRow[] = [
   housingFredRow("HSN1F", "新屋销售", "固定资产与地产", "月", "MONTHLY", "千套(SAAR)", "calendar", "us.census.new_home_sales"),
   housingFredRow("MSACSR", "新屋可售月数", "固定资产与地产", "月", "MONTHLY", "月", "calendar", "us.census.new_home_sales"),
   housingFredRow("MSPNHSUS", "新屋销售中位价", "固定资产与地产", "月", "MONTHLY", "美元", "calendar", "us.census.new_home_sales"),
-  housingFredRow("MSPUS", "已售房屋中位价（季度）", "固定资产与地产", "季", "QUARTERLY", "美元", "probe", "us.census.new_home_sales"),
+  housingFredRow("MSPUS", "已售房屋中位价（季度）", "固定资产与地产", "季", "QUARTERLY", "美元", "calendar", "us.census.new_home_sales"),
   housingFredRow("EXHOSLUSM495S", "成屋销售", "固定资产与地产", "月", "MONTHLY", "套(SAAR)", "calendar", "us.nar.existing_home_sales"),
   housingFredRow("HOSMEDUSM052N", "成屋销售中位价", "固定资产与地产", "月", "MONTHLY", "美元", "calendar", "us.nar.existing_home_sales"),
   housingFredRow("HOSSUPUSM673N", "成屋可售月数", "固定资产与地产", "月", "MONTHLY", "月", "calendar", "us.nar.existing_home_sales"),
