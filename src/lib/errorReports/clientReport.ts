@@ -1,5 +1,6 @@
 import type { ErrorReportSource } from "@/lib/errorReports/types";
 import { collectAssetDiagnostics } from "@/lib/errorReports/assetDiagnostics";
+import { isFastForwardedWebpackChunkTimeout } from "@/lib/errorReports/browserNoise";
 
 export type ClientReportImage = {
   name: string;
@@ -54,10 +55,11 @@ const BOT_UA_RE =
 
 function isLikelyBot(): boolean {
   if (typeof navigator === "undefined") return false;
+  if (navigator.webdriver === true) return true;
   return BOT_UA_RE.test(navigator.userAgent || "");
 }
 
-/** 浏览器上报；自动类同一 digest/指纹本会话只发一次；自动类且 UA 疑似爬虫时直接跳过。 */
+/** 浏览器上报；自动类同一 digest/指纹本会话只发一次；自动类且 UA 疑似爬虫或虚拟时钟快进超时时直接跳过。 */
 export async function reportClientError(
   input: ClientErrorReportInput,
 ): Promise<{ id?: string; skipped?: boolean; error?: string }> {
@@ -67,7 +69,10 @@ export async function reportClientError(
   const message = (input.message || "未知错误").trim().slice(0, 2000);
   if (!pageUrl || !message) return { error: "缺少 pageUrl 或 message" };
 
-  if (AUTO_SOURCES.has(input.source) && isLikelyBot()) {
+  if (
+    AUTO_SOURCES.has(input.source) &&
+    (isLikelyBot() || isFastForwardedWebpackChunkTimeout(message))
+  ) {
     return { skipped: true };
   }
 

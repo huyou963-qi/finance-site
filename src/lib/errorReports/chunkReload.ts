@@ -102,9 +102,8 @@ function navigateHard(): void {
 
 function bustCachedAssetThenReload(input?: unknown, filename?: string): void {
   const asset = extractFailedStaticAssetUrl(input, filename);
-  const go = () => navigateHard();
   if (!asset) {
-    go();
+    navigateHard();
     return;
   }
   let sameOrigin = false;
@@ -114,14 +113,29 @@ function bustCachedAssetThenReload(input?: unknown, filename?: string): void {
     sameOrigin = false;
   }
   if (!sameOrigin) {
-    go();
+    navigateHard();
     return;
   }
-  const timer = window.setTimeout(go, CACHE_BUST_WAIT_MS);
-  void window.fetch(asset, { cache: "reload", credentials: "same-origin" })
+  let navigated = false;
+  let timer: number | undefined;
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
+  const go = () => {
+    if (navigated) return;
+    navigated = true;
+    if (timer !== undefined) window.clearTimeout(timer);
+    navigateHard();
+  };
+  timer = window.setTimeout(() => {
+    controller?.abort();
+    go();
+  }, CACHE_BUST_WAIT_MS);
+  void window.fetch(asset, {
+    cache: "reload",
+    credentials: "same-origin",
+    ...(controller ? { signal: controller.signal } : {}),
+  })
     .catch(() => undefined)
     .finally(() => {
-      window.clearTimeout(timer);
       go();
     });
 }

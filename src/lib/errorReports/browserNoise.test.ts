@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isEmptyAdResponse, isExtensionScriptError, isPageExitAbort } from "./browserNoise";
+import {
+  isEmptyAdResponse,
+  isExtensionScriptError,
+  isFastForwardedWebpackChunkTimeout,
+  isPageExitAbort,
+} from "./browserNoise";
 
 const emptyAd = {
   code: 30005,
@@ -50,4 +55,26 @@ test("仅页面离开期间的 AbortError 是导航取消，其他错误与恢�
   assert.equal(isPageExitAbort({ name: "TimeoutError" }, true), false);
   assert.equal(isPageExitAbort("AbortError", true), false);
   assert.equal(isPageExitAbort(null, true), false);
+});
+
+test("识别无头扫描器快进时钟触发的 webpack chunk timeout，保留真实超时与其他 chunk 错误", () => {
+  const timeoutMsg =
+    "Loading chunk 8039 failed.\n(timeout: https://www.gekkotech.cn/_next/static/chunks/app/error-aa309f479cc2acda.js)";
+  assert.equal(isFastForwardedWebpackChunkTimeout(timeoutMsg, { pageAgeMs: 8203, wallElapsedMs: 8202 }), true);
+  // 真实 120s 超时必须保留
+  assert.equal(isFastForwardedWebpackChunkTimeout(timeoutMsg, { pageAgeMs: 120_500, wallElapsedMs: 120_500 }), false);
+  // 笔记本休眠唤醒：单调时钟虽小但墙钟已超过 60s，必须保留
+  assert.equal(isFastForwardedWebpackChunkTimeout(timeoutMsg, { pageAgeMs: 5_000, wallElapsedMs: 130_000 }), false);
+  // 非 timeout 的 chunk 错误（missing / error）必须保留
+  assert.equal(
+    isFastForwardedWebpackChunkTimeout(
+      "Loading chunk 9930 failed.\n(missing: https://www.gekkotech.cn/_next/static/chunks/9930.js)",
+      { pageAgeMs: 426, wallElapsedMs: 426 },
+    ),
+    false,
+  );
+  assert.equal(
+    isFastForwardedWebpackChunkTimeout("TypeError: undefined is not a function", { pageAgeMs: 100, wallElapsedMs: 100 }),
+    false,
+  );
 });

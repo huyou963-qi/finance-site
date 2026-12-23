@@ -61,3 +61,21 @@ test("手工反馈和不同自动指纹均可并发发送，不被去重误丢",
   assert.equal(fetch.mock.callCount(), 4);
   assert.ok(results.every((result) => result.id === "saved"));
 });
+
+test("webdriver 自动化浏览器跳过自动上报但允许手工反馈", async (t) => {
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { userAgent: "Mozilla/5.0 Chrome/157.0.0.0", webdriver: true },
+  });
+  try {
+    const fetch = t.mock.method(globalThis, "fetch", async () => success());
+    assert.deepEqual(await reportClientError({ ...automatic, source: "auto_crash" }), { skipped: true });
+    assert.equal(fetch.mock.callCount(), 0);
+    assert.equal((await reportClientError({ ...automatic, source: "manual" })).id, "saved");
+    assert.equal(fetch.mock.callCount(), 1);
+  } finally {
+    if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav);
+    else Reflect.deleteProperty(globalThis, "navigator");
+  }
+});

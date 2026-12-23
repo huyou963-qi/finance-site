@@ -42,3 +42,11 @@
 2. 404 指向资源保留/版本问题；502/连接失败与 PM2 停站重合则指向部署窗口。
 3. 200 时比较 upstream_bytes、上游长度、压缩编码、body_bytes 和 complete；压缩后的发送量不能直接与未压缩长度比较。complete 非 OK 是未完成的线索，OK 也不能保证浏览器最终成功执行。
 4. 结合浏览器资源 timing、runtime 哈希和语法错误调查解析、缓存与传输问题。证据仍不足时继续补采，不把所有 ChunkLoadError 一律归因于部署。
+
+## 2026-12-22 反馈调查（`Loading chunk 8039 failed (timeout: app/error-aa309f479cc2acda.js)`）
+
+- 页面地址为 `/equity/data?_fsr=1797896380456`，来源 `auto_crash`（`global-error`），UA 为 `Chrome/157.0.0.0`。
+- 核对 HK `finance-site-assets.jsonl.1`、`access.log.1` 与 PM2：`finance-site-b` 持续在线 2 天无重启；`app/error-aa309f479cc2acda.js` 均返回 HTTP 200、`complete=OK`、`3761` 字节、耗时 `0.005s–0.020s`，无 404/502 或 Nginx error。
+- 核对 `error_report.metadata.assetDiagnostics`：webpack runtime 硬编码 `chunkLoadTimeout = 120000ms`（`12e4`），但该客户端在页面存活仅 `pageAgeMs=8203ms`（墙钟亦约 `8.2s`）且 `resources=[]` 时即触发 `timeout:`；同一客户端同期在 23 秒内以约 1.7 秒间隔连续触发 13 次 `/api/analytics/collect`，确认为使用虚拟时钟快进 `setTimeout` 的自动化扫描器。
+- 同次日志同时暴露出 `chunkReload.ts` 中 `bustCachedAssetThenReload` 的竞态缺陷：当 `fetch(asset, { cache: "reload" })` 耗时超过 500ms 时，先由 `setTimeout` 触发一次 `window.location.replace(...?_fsr=1797896380216)`，240ms 后 `fetch.finally` 再次触发 `window.location.replace(...?_fsr=1797896380456)`，中断首次刷新。
+- 修复：`bustCachedAssetThenReload` 增加一次性导航守卫并在超时时中止 `fetch`；`clientReport` 增加 `navigator.webdriver` 判定，并在自动上报中过滤单调时钟与墙钟同时 `< 60s` 的 webpack `timeout:` 虚拟时钟快进噪音。

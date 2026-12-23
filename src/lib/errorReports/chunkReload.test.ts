@@ -25,8 +25,9 @@ type FakeWindow = {
 const stored = new Map<string, string>();
 const replaces: string[] = [];
 const historyUrls: string[] = [];
-const fetches: { url: string; cache?: RequestCache }[] = [];
-let fetchImpl: () => Promise<Response> = () => Promise.resolve(new Response(null, { status: 200 }));
+const fetches: { url: string; cache?: RequestCache; signal?: AbortSignal | null }[] = [];
+let fetchImpl: (init?: RequestInit) => Promise<Response> = () =>
+  Promise.resolve(new Response(null, { status: 200 }));
 
 const fakeWindow: FakeWindow = {
   location: {
@@ -47,8 +48,8 @@ const fakeWindow: FakeWindow = {
   clearTimeout,
   fetch: (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    fetches.push({ url, cache: init?.cache });
-    return fetchImpl();
+    fetches.push({ url, cache: init?.cache, signal: init?.signal });
+    return fetchImpl(init);
   },
 };
 
@@ -136,6 +137,43 @@ test("刷新前对失败的本站 chunk 做 cache:reload，绕过缓存的失败
   );
   assert.equal(fetches[0]?.cache, "reload");
   assert.equal(replaces.length, 1);
+});
+
+test("cache-bust fetch 超过等待窗口时只触发一次跳转并中止未完成的 fetch", async () => {
+  let resolveFetch!: (res: Response) => void;
+  fetchImpl = () =>
+    new Promise<Response>((resolve) => {
+      resolveFetch = resolve;
+    });
+  const scheduled: Array<() => void> = [];
+  const origSetTimeout = fakeWindow.setTimeout;
+  const origClearTimeout = fakeWindow.clearTimeout;
+  fakeWindow.setTimeout = ((fn: () => void) => {
+    scheduled.push(fn);
+    return 42 as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+  fakeWindow.clearTimeout = (() => undefined) as typeof clearTimeout;
+
+  try {
+    assert.equal(reloadStaleAssetOnce(chunkError()), true);
+    assert.equal(fetches.length, 1);
+    assert.equal(scheduled.length, 1);
+    assert.equal(replaces.length, 0);
+
+    // 500ms 计时器先到：触发第一次跳转并中止 in-flight fetch
+    scheduled[0]!();
+    assert.equal(replaces.length, 1);
+    assert.equal(fetches[0]?.signal?.aborted, true);
+
+    // 随后 fetch settle（或被中止后 reject/resolve）：不得触发第二次跳转
+    resolveFetch(new Response(null, { status: 200 }));
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(replaces.length, 1);
+  } finally {
+    fakeWindow.setTimeout = origSetTimeout;
+    fakeWindow.clearTimeout = origClearTimeout;
+  }
 });
 
 test("手动刷新忽略短窗口守卫", async () => {
