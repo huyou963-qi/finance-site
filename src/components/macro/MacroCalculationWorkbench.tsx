@@ -13,6 +13,7 @@ import type {
 } from "@/lib/data/macroPresetTemplates";
 import {
   applyMacroSeriesSteps,
+  compactMacroSeries,
   evaluateAdvancedMacroCalculation,
   inspectMacroFormula,
   MACRO_FORMULA_FUNCTIONS,
@@ -88,7 +89,10 @@ function numberInput(value: number, onChange: (value: number) => void, min?: num
       value={value}
       min={min}
       max={max}
-      onChange={(event) => onChange(Number(event.target.value))}
+      onChange={(event) => {
+        const next = Number(event.target.value);
+        if (Number.isFinite(next)) onChange(next);
+      }}
       className={`${inputClass} w-full`}
     />
   );
@@ -391,7 +395,9 @@ function rawSeriesForKey(payload: MacroPayload | null, key: string): MacroCalcul
   if (!payload) return null;
   const baseKey = key.split("::")[0] ?? key;
   const source = payload.series.find((series) => series.key === key) ?? payload.series.find((series) => series.key === baseKey);
-  return source ? { key, name: source.name, categories: payload.categories, data: source.data } : null;
+  if (!source) return null;
+  const compacted = compactMacroSeries(payload.categories, source.data);
+  return { key, name: source.name, categories: compacted.categories, data: compacted.data };
 }
 
 type PortableCalculationPackage = {
@@ -643,7 +649,9 @@ export function MacroCalculationWorkbench(props: MacroCalculationWorkbenchProps)
     const map = new Map<string, MacroCalculationSeries>();
     for (const payload of [props.rawPayload, props.displayPayload]) {
       payload?.series.forEach((series) => {
-        if (series.key) map.set(series.key, { key: series.key, name: series.name, categories: payload.categories, data: series.data, unit: props.options.find((option) => option.key === series.key)?.unit });
+        if (!series.key) return;
+        const compacted = compactMacroSeries(payload.categories, series.data);
+        map.set(series.key, { key: series.key, name: series.name, categories: compacted.categories, data: compacted.data, unit: props.options.find((option) => option.key === series.key)?.unit });
       });
     }
     try {
@@ -799,7 +807,7 @@ export function MacroCalculationWorkbench(props: MacroCalculationWorkbenchProps)
       ? forcedUnitStep.unitLabel.trim()
       : steps.some((step) => step.type === "zScore")
         ? tr("标准差")
-        : steps.some((step) => step.type === "volatility" || (step.type === "transform" && (step.op === "yoy" || step.op === "pctChange" || step.op === "logReturn")))
+        : steps.some((step) => (step.type === "volatility" && step.input !== "diff") || (step.type === "transform" && (step.op === "yoy" || step.op === "pctChange" || step.op === "logReturn")))
           ? "%"
           : undefined;
     const next: MacroDerivedCalc = {
@@ -856,10 +864,10 @@ export function MacroCalculationWorkbench(props: MacroCalculationWorkbenchProps)
     setStatMetric(rolling?.metric ?? "correlation");
     setStatSample(rolling?.sample !== false);
     setCorrMethod(rolling?.method ?? "pearson");
-    setCorrInput(rolling?.input ?? "pctChange");
+    setCorrInput(rolling?.input ?? advanced.regression?.input ?? "pctChange");
     setCorrWindow(rolling?.window ?? 24);
     setCorrMinPeriods(rolling?.minPeriods ?? 18);
-    setCorrLag(rolling?.lag ?? 0);
+    setCorrLag(rolling?.lag ?? advanced.regression?.lag ?? 0);
     const regression = advanced.regression;
     setRegressionOutput(regression?.output ?? "residual");
     setRegressionWindow(regression?.window ?? 36);

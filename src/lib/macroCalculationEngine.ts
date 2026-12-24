@@ -69,6 +69,27 @@ function finite(value: number | null | undefined): value is number {
   return value != null && Number.isFinite(value);
 }
 
+/**
+ * Strip null-padded periods (e.g. dates belonging only to higher-frequency series
+ * on a shared unified timeline) so single-series and alignment operations run on
+ * the series's own observed timeline.
+ */
+export function compactMacroSeries(
+  categories: readonly string[],
+  data: readonly (number | null)[],
+): { categories: string[]; data: (number | null)[] } {
+  const outCategories: string[] = [];
+  const outData: (number | null)[] = [];
+  const length = Math.min(categories.length, data.length);
+  for (let i = 0; i < length; i++) {
+    const value = data[i];
+    if (!finite(value)) continue;
+    outCategories.push(categories[i]!);
+    outData.push(value);
+  }
+  return { categories: outCategories, data: outData };
+}
+
 export function resampleMacroSeries(
   categories: string[],
   data: (number | null)[],
@@ -76,23 +97,31 @@ export function resampleMacroSeries(
   method: MacroResampleMethod,
 ): { categories: string[]; data: (number | null)[] } {
   if (target === "keep") return { categories: [...categories], data: [...data] };
-  const buckets = new Map<string, number[]>();
+  const buckets = new Map<string, Array<{ label: string; value: number }>>();
   for (let i = 0; i < categories.length; i++) {
     const value = data[i];
     if (!finite(value)) continue;
-    const bucket = macroPeriodKeyFromDateLabel(categories[i]!, target);
-    const values = buckets.get(bucket) ?? [];
-    values.push(value);
-    buckets.set(bucket, values);
+    const label = categories[i]!;
+    const bucket = macroPeriodKeyFromDateLabel(label, target);
+    const items = buckets.get(bucket) ?? [];
+    items.push({ label, value });
+    buckets.set(bucket, items);
   }
   const outCategories = sortMacroPeriodLabels([...buckets.keys()]);
   return {
     categories: outCategories,
     data: outCategories.map((category) => {
-      const values = buckets.get(category) ?? [];
-      if (values.length === 0) return null;
-      if (method === "start") return values[0] ?? null;
-      if (method === "end") return values.at(-1) ?? null;
+      const items = buckets.get(category) ?? [];
+      if (items.length === 0) return null;
+      if (method === "start" || method === "end") {
+        const sortedLabels = sortMacroPeriodLabels(items.map((item) => item.label));
+        const targetLabel = method === "start" ? sortedLabels[0] : sortedLabels.at(-1);
+        const matched = method === "start"
+          ? items.find((item) => item.label === targetLabel)
+          : [...items].reverse().find((item) => item.label === targetLabel);
+        return matched?.value ?? null;
+      }
+      const values = items.map((item) => item.value);
       if (method === "sum") return values.reduce((sum, value) => sum + value, 0);
       if (method === "min") return Math.min(...values);
       if (method === "max") return Math.max(...values);
@@ -157,10 +186,17 @@ export function fillMacroSeries(
   return { values: out, filled };
 }
 
+function sanitizePositiveInt(value: number, fallback: number, min = 1) {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.trunc(value));
+}
+
 function rollingMean(values: (number | null)[], window: number, minPeriods: number) {
+  const safeWindow = sanitizePositiveInt(window, 1);
+  const safeMin = Math.min(safeWindow, sanitizePositiveInt(minPeriods, 1));
   return values.map((_, index) => {
-    const sample = values.slice(Math.max(0, index - window + 1), index + 1).filter(finite);
-    if (sample.length < minPeriods) return null;
+    const sample = values.slice(Math.max(0, index - safeWindow + 1), index + 1).filter(finite);
+    if (sample.length < safeMin) return null;
     return sample.reduce((sum, value) => sum + value, 0) / sample.length;
   });
 }
@@ -182,11 +218,14 @@ function rollingQuantile(
   minPeriods: number,
   probability: number,
 ) {
+  const safeWindow = sanitizePositiveInt(window, 1);
+  const safeMin = Math.min(safeWindow, sanitizePositiveInt(minPeriods, 1));
+  const safeProb = Number.isFinite(probability) ? Math.min(1, Math.max(0, probability)) : 0.5;
   return values.map((_, index) => {
     const observations = values
-      .slice(Math.max(0, index - window + 1), index + 1)
+      .slice(Math.max(0, index - safeWindow + 1), index + 1)
       .filter(finite);
-    return observations.length < minPeriods ? null : quantile(observations, probability);
+    return observations.length < safeMin ? null : quantile(observations, safeProb);
   });
 }
 
@@ -212,12 +251,14 @@ function rollingZScore(
   minPeriods: number,
   sample: boolean,
 ) {
+  const safeWindow = sanitizePositiveInt(window, 2, 2);
+  const safeMin = Math.min(safeWindow, sanitizePositiveInt(minPeriods, 2, 1));
   return values.map((value, index) => {
     if (!finite(value)) return null;
     const observations = values
-      .slice(Math.max(0, index - window + 1), index + 1)
+      .slice(Math.max(0, index - safeWindow + 1), index + 1)
       .filter(finite);
-    if (observations.length < minPeriods || observations.length < (sample ? 2 : 1)) return null;
+    if (observations.length < safeMin || observations.length < (sample ? 2 : 1)) return null;
     const mean = observations.reduce((sum, item) => sum + item, 0) / observations.length;
     const divisor = sample ? observations.length - 1 : observations.length;
     const variance = observations.reduce((sum, item) => sum + (item - mean) ** 2, 0) / divisor;
@@ -231,15 +272,18 @@ function rollingVolatility(
   values: (number | null)[],
   step: Extract<MacroSeriesCalcStep, { type: "volatility" }>,
 ) {
+  const safeWindow = sanitizePositiveInt(step.window, 2, 2);
+  const safeMin = Math.min(safeWindow, sanitizePositiveInt(step.minPeriods, 2, 1));
+  const safePeriods = sanitizePositiveInt(step.periodsPerYear, 12, 1);
   const changed = applyMacroSeriesOp(categories, values, step.input as MacroSeriesCalcOp);
   return changed.map((_, index) => {
-    const sample = changed.slice(Math.max(0, index - step.window + 1), index + 1).filter(finite);
-    if (sample.length < step.minPeriods || sample.length < (step.sample ? 2 : 1)) return null;
+    const sample = changed.slice(Math.max(0, index - safeWindow + 1), index + 1).filter(finite);
+    if (sample.length < safeMin || sample.length < (step.sample ? 2 : 1)) return null;
     const mean = sample.reduce((sum, value) => sum + value, 0) / sample.length;
     const divisor = step.sample ? sample.length - 1 : sample.length;
     const variance = sample.reduce((sum, value) => sum + (value - mean) ** 2, 0) / divisor;
     const value = Math.sqrt(variance);
-    return step.annualize ? value * Math.sqrt(step.periodsPerYear) : value;
+    return step.annualize ? value * Math.sqrt(safePeriods) : value;
   });
 }
 
@@ -410,28 +454,32 @@ class FormulaParser {
   }
 }
 
+function finiteOrNull(value: number | null): number | null {
+  return finite(value) ? value : null;
+}
+
 function evaluateExpr(expression: Expr, values: Record<string, number | null>): number | null {
-  if (expression.type === "number") return expression.value;
-  if (expression.type === "variable") return values[expression.name] ?? null;
+  if (expression.type === "number") return finiteOrNull(expression.value);
+  if (expression.type === "variable") return finiteOrNull(values[expression.name] ?? null);
   if (expression.type === "unary") {
     const value = evaluateExpr(expression.value, values);
-    return value == null ? null : expression.op === "-" ? -value : value;
+    return !finite(value) ? null : expression.op === "-" ? -value : value;
   }
   if (expression.type === "binary") {
     const left = evaluateExpr(expression.left, values);
     const right = evaluateExpr(expression.right, values);
     if (!finite(left) || !finite(right)) return null;
-    if (expression.op === "+") return left + right;
-    if (expression.op === "-") return left - right;
-    if (expression.op === "*") return left * right;
-    if (expression.op === "/") return right === 0 ? null : left / right;
+    if (expression.op === "+") return finiteOrNull(left + right);
+    if (expression.op === "-") return finiteOrNull(left - right);
+    if (expression.op === "*") return finiteOrNull(left * right);
+    if (expression.op === "/") return right === 0 ? null : finiteOrNull(left / right);
     if (expression.op === "<") return left < right ? 1 : 0;
     if (expression.op === "<=") return left <= right ? 1 : 0;
     if (expression.op === ">") return left > right ? 1 : 0;
     if (expression.op === ">=") return left >= right ? 1 : 0;
     if (expression.op === "==") return left === right ? 1 : 0;
     if (expression.op === "!=") return left !== right ? 1 : 0;
-    return left ** right;
+    return finiteOrNull(left ** right);
   }
   if (expression.name === "NA" && expression.args.length === 0) return null;
   if (expression.name === "IF" && expression.args.length === 3) {
@@ -445,20 +493,26 @@ function evaluateExpr(expression: Expr, values: Record<string, number | null>): 
   }
   const args = expression.args.map((arg) => evaluateExpr(arg, values));
   if (expression.name === "COALESCE") return args.find(finite) ?? null;
-  if (expression.name === "AND" && args.length > 0) return args.every((value) => finite(value) && value !== 0) ? 1 : 0;
-  if (expression.name === "OR" && args.length > 0) return args.some((value) => finite(value) && value !== 0) ? 1 : 0;
+  if (expression.name === "AND" && args.length > 0) {
+    if (args.some((value) => finite(value) && value === 0)) return 0;
+    return args.every(finite) ? 1 : null;
+  }
+  if (expression.name === "OR" && args.length > 0) {
+    if (args.some((value) => finite(value) && value !== 0)) return 1;
+    return args.every(finite) ? 0 : null;
+  }
   if (expression.name === "NOT" && args.length === 1) return finite(args[0]) ? (args[0] === 0 ? 1 : 0) : null;
   if (!args.every(finite)) return null;
   const numbers = args as number[];
   if (expression.name === "ABS" && numbers.length === 1) return Math.abs(numbers[0]!);
   if (expression.name === "SQRT" && numbers.length === 1) return numbers[0]! >= 0 ? Math.sqrt(numbers[0]!) : null;
   if ((expression.name === "LOG" || expression.name === "LN") && numbers.length === 1) return numbers[0]! > 0 ? Math.log(numbers[0]!) : null;
-  if (expression.name === "EXP" && numbers.length === 1) return Math.exp(numbers[0]!);
-  if (expression.name === "POW" && numbers.length === 2) return numbers[0]! ** numbers[1]!;
+  if (expression.name === "EXP" && numbers.length === 1) return finiteOrNull(Math.exp(numbers[0]!));
+  if (expression.name === "POW" && numbers.length === 2) return finiteOrNull(numbers[0]! ** numbers[1]!);
   if (expression.name === "ROUND" && numbers.length === 2) {
     const digits = Math.min(12, Math.max(-12, Math.trunc(numbers[1]!)));
     const factor = 10 ** digits;
-    return Math.round(numbers[0]! * factor) / factor;
+    return finiteOrNull(Math.round(numbers[0]! * factor) / factor);
   }
   if (expression.name === "CLAMP" && numbers.length === 3) {
     return Math.min(numbers[2]!, Math.max(numbers[1]!, numbers[0]!));
@@ -466,7 +520,7 @@ function evaluateExpr(expression: Expr, values: Record<string, number | null>): 
   if (expression.name === "MIN" && numbers.length > 0) return Math.min(...numbers);
   if (expression.name === "MAX" && numbers.length > 0) return Math.max(...numbers);
   if ((expression.name === "AVG" || expression.name === "AVERAGE") && numbers.length > 0) {
-    return numbers.reduce((sum, value) => sum + value, 0) / numbers.length;
+    return finiteOrNull(numbers.reduce((sum, value) => sum + value, 0) / numbers.length);
   }
   throw new Error(`不支持的函数 ${expression.name} 或参数数量不正确`);
 }
@@ -771,11 +825,25 @@ export function evaluateAdvancedMacroCalculation(
   if (prepared.length === 0) {
     return { categories: [], data: [], diagnostics: { ...emptyDiagnostics(), error: "至少需要一个输入指标" } };
   }
-  const categories = alignedCalendar(
-    prepared.map((item) => item.map),
-    prepared[0]!.sampled.categories,
-    config.alignment.join,
-  );
+  const hasAnyFill = prepared.some((item) => item.input.fillMethod !== "none" && item.input.maxGap >= 1);
+  let categories: string[];
+  if (config.alignment.join === "inner" && hasAnyFill) {
+    // Include only periods where at least one input has a real observation before filling,
+    // so unrelated null-padded dates from a unified timeline do not inflate gap counts.
+    const observedUnion = new Set<string>();
+    prepared.forEach((item) => {
+      item.map.forEach((value, key) => {
+        if (finite(value)) observedUnion.add(key);
+      });
+    });
+    categories = sortMacroPeriodLabels([...observedUnion]);
+  } else {
+    categories = alignedCalendar(
+      prepared.map((item) => item.map),
+      prepared[0]!.sampled.categories,
+      config.alignment.join,
+    );
+  }
   const valuesByAlias: Record<string, (number | null)[]> = {};
   for (const item of prepared) {
     const values = categories.map((category) => item.map.get(category) ?? null);
@@ -784,6 +852,18 @@ export function evaluateAdvancedMacroCalculation(
     filledPoints[item.input.alias] = filled.filled;
     if (item.input.fillMethod === "backward" || item.input.fillMethod === "linear") {
       warnings.push(`${item.input.alias} 使用了可能包含前视信息的${item.input.fillMethod === "linear" ? "线性插值" : "后向填充"}`);
+    }
+  }
+  if (config.alignment.join === "inner" && hasAnyFill) {
+    const aliasesUpper = prepared.map((item) => item.input.alias.toUpperCase());
+    const keepIndices: number[] = [];
+    for (let i = 0; i < categories.length; i++) {
+      if (aliasesUpper.every((alias) => finite(valuesByAlias[alias]?.[i]))) keepIndices.push(i);
+    }
+    categories = keepIndices.map((i) => categories[i]!);
+    for (const alias of aliasesUpper) {
+      const seriesValues = valuesByAlias[alias] ?? [];
+      valuesByAlias[alias] = keepIndices.map((i) => seriesValues[i] ?? null);
     }
   }
   let data: (number | null)[] = [];

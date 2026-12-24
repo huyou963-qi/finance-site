@@ -20,6 +20,7 @@ import {
 } from "@/lib/macroSeriesDisplayName";
 import {
   applyMacroSeriesSteps,
+  compactMacroSeries,
   evaluateAdvancedMacroCalculation,
   sortMacroDerivedCalculations,
   type MacroCalculationSeries,
@@ -86,17 +87,18 @@ export function buildMacroDisplayPayload({
         return adjusted == null ? null : adjusted * (cfg.scale ?? 1);
       });
       // v2 运算链按用户排列顺序执行；没有 steps 的历史模板继续走原有固定管线。
-      // 历史管线保持“滚动均值 → 重采样 → 变换”的语义，避免旧模板结果漂移。
-      let outCategories = rawPayload.categories;
+      // 先压缩掉由其他更高频序列引入的空档，再执行单序列计算，避免差分/环比/滚动窗口被跨频 null 破坏。
+      const compacted = compactMacroSeries(rawPayload.categories, scaled);
+      let outCategories = compacted.categories;
       let transformed: (number | null)[];
       if (cfg.steps?.length) {
-        const stepped = applyMacroSeriesSteps(outCategories, scaled, cfg.steps);
+        const stepped = applyMacroSeriesSteps(outCategories, compacted.data, cfg.steps);
         outCategories = stepped.categories;
         transformed = stepped.data;
       } else {
         let outValues = cfg.rollingWindow
-          ? trailingMean(scaled, cfg.rollingWindow)
-          : scaled;
+          ? trailingMean(compacted.data, cfg.rollingWindow)
+          : compacted.data;
         if (cfg.frequency !== "keep") {
           const sampled = resampleSeries(
             outCategories,
@@ -133,15 +135,15 @@ export function buildMacroDisplayPayload({
     rawSeriesInputs
       .map((series) => {
         const key = series.key?.trim();
-        return key
-          ? [key, {
-              key,
-              name: series.name,
-              categories: rawPayload.categories,
-              data: series.data,
-              unit: effectiveMacroSeriesUnit(key, DEFAULT_SERIES_CALC_CONFIG, mdsUnitByKey),
-            }] as const
-          : null;
+        if (!key) return null;
+        const compacted = compactMacroSeries(rawPayload.categories, series.data);
+        return [key, {
+          key,
+          name: series.name,
+          categories: compacted.categories,
+          data: compacted.data,
+          unit: effectiveMacroSeriesUnit(key, DEFAULT_SERIES_CALC_CONFIG, mdsUnitByKey),
+        }] as const;
       })
       .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry)),
   );

@@ -183,4 +183,78 @@ describe("buildMacroDisplayPayload", () => {
     assert.ok(spread);
     assert.equal(spread.data.length, out.categories.length);
   });
+
+  it("computes weekly diff/pctChange/rolling single-series derived calcs accurately alongside daily series", () => {
+    const rawPayload: MacroPayload = {
+      title: "energy",
+      source: "unified",
+      categories: [
+        "2026-12-04", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11",
+        "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18",
+      ],
+      series: [
+        {
+          key: "fred:DCOILWTICO",
+          name: "WTI",
+          data: [70, 71, 72, 71.5, 73, 74, 73.5, 74.2, 75, 74.8, 76],
+        },
+        {
+          key: "mds:us_spr",
+          name: "SPR",
+          data: [390_000, null, null, null, null, 390_500, null, null, null, null, 391_200],
+        },
+      ],
+    };
+
+    const out = buildMacroDisplayPayload({
+      rawPayload,
+      selectedKeys: ["fred:DCOILWTICO", "mds:us_spr"],
+      seriesCalcConfigMap: {},
+      derivedCalcs: [
+        {
+          id: "spr-diff",
+          name: "SPR 差分",
+          leftKey: "mds:us_spr",
+          rightKey: "mds:us_spr",
+          op: "add",
+          single: {
+            inputKey: "mds:us_spr",
+            steps: [{ id: "s1", type: "transform", op: "diff" }],
+          },
+        },
+        {
+          id: "spr-vol-diff",
+          name: "SPR 差分波动率",
+          leftKey: "mds:us_spr",
+          rightKey: "mds:us_spr",
+          op: "add",
+          single: {
+            inputKey: "mds:us_spr",
+            steps: [{ id: "s2", type: "volatility", input: "diff", window: 2, minPeriods: 2, sample: true, annualize: false, periodsPerYear: 52 }],
+          },
+        },
+      ],
+      catalogLabelByKey: new Map(),
+      mdsUnitByKey: new Map([["mds:us_spr", "千桶"]]),
+      orderedDisplayKeys: ["fred:DCOILWTICO", "mds:us_spr", "calc:spr-diff", "calc:spr-vol-diff"],
+      resolveSeriesLabel: (key) => key,
+      effectiveSeriesVisualMap: {},
+    });
+
+    assert.ok(out);
+    const sprDiff = out.series.find((s) => s.key === "calc:spr-diff");
+    assert.ok(sprDiff);
+    const idx11 = out.categories.indexOf("2026-12-11");
+    const idx18 = out.categories.indexOf("2026-12-18");
+    assert.equal(sprDiff.data[0], null);
+    assert.equal(sprDiff.data[idx11], 500);
+    assert.equal(sprDiff.data[idx18], 700);
+
+    // Volatility on level diff should keep original unit ("千桶"), not force "%"
+    const sprVol = out.series.find((s) => s.key === "calc:spr-vol-diff");
+    assert.ok(sprVol);
+    assert.ok(sprVol.name.includes("千桶"));
+    assert.ok(!sprVol.name.includes("%"));
+    assert.ok(Math.abs((sprVol.data[idx18] ?? 0) - Math.sqrt(20_000)) < 1e-9);
+  });
 });

@@ -63,7 +63,7 @@ export function effectiveMacroSeriesUnit(
     const lastUnitStep = [...cfg.steps].reverse().find((step) => step.type === "scale" && step.unitLabel?.trim());
     if (lastUnitStep?.type === "scale" && lastUnitStep.unitLabel?.trim()) return lastUnitStep.unitLabel.trim();
     if (cfg.steps.some((step) => step.type === "zScore")) return "标准差";
-    if (cfg.steps.some((step) => step.type === "volatility" || (step.type === "transform" && (step.op === "yoy" || step.op === "pctChange" || step.op === "logReturn")))) return "%";
+    if (cfg.steps.some((step) => (step.type === "volatility" && step.input !== "diff") || (step.type === "transform" && (step.op === "yoy" || step.op === "pctChange" || step.op === "logReturn")))) return "%";
   }
   if (cfg.op === "yoy" || cfg.op === "pctChange" || cfg.op === "logReturn") return "%";
   if (cfg.unitLabel?.trim()) return cfg.unitLabel.trim();
