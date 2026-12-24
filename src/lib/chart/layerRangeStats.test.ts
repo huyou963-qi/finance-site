@@ -64,4 +64,30 @@ describe("layerRangeStats", () => {
     assert.equal(all[0]!.label, "ok");
     assert.equal(all[0]!.changePct, 100);
   });
+
+  it("handles invalid bounds, negative bases, zero bases, and single-point ranges", () => {
+    assert.equal(computeLayerRangeStats(bars, -1, 2, { label: "x", color: "#fff", points: [{ time: 100, value: 1 }] }), null);
+    assert.equal(computeLayerRangeStats(bars, 3, 1, { label: "x", color: "#fff", points: [{ time: 100, value: 1 }] }), null);
+    assert.equal(computeLayerRangeStats(bars, 0, 10, { label: "x", color: "#fff", points: [{ time: 100, value: 1 }] }), null);
+
+    // Negative base: -10 -> -5 => +50%
+    const neg = computeLayerRangeStats(bars, 0, 1, {
+      label: "spread",
+      color: "#fff",
+      points: [{ time: 100, value: -10 }, { time: 200, value: -5 }],
+    });
+    assert.ok(neg);
+    assert.equal(neg!.changePct, 50);
+    assert.equal(neg!.amplitudePct, 50);
+
+    // Zero base: changePct = 0, amplitudePct = 0
+    const zero = computeLayerRangeStats(bars, 0, 1, {
+      label: "z",
+      color: "#fff",
+      points: [{ time: 100, value: 0 }, { time: 200, value: 5 }],
+    });
+    assert.ok(zero);
+    assert.equal(zero!.changePct, 0);
+    assert.equal(zero!.amplitudePct, 0);
+  });
 });

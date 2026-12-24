@@ -35,13 +35,52 @@ describe("alignSeries", () => {
     assert.equal(pts[1]!.value, 150);
   });
 
-  it("pctChange from first point", () => {
+  it("pctChange handles positive, negative, zero leading base, and fromSec anchor", () => {
     const pts = applyPctChange([
       { time: 1, value: 100 },
       { time: 2, value: 110 },
     ]);
     assert.equal(pts[0]!.value, 0);
     assert.equal(pts[1]!.value, 10);
+
+    // Negative base preserves direction: -10 -> -5 is +50%
+    const neg = applyPctChange([
+      { time: 1, value: -10 },
+      { time: 2, value: -5 },
+    ]);
+    assert.deepEqual(neg.map((p) => p.value), [0, 50]);
+
+    // Leading zero skipped to next non-zero base; fromSec anchors base
+    const anchored = applyPctChange(
+      [
+        { time: 1, value: 50 },
+        { time: 2, value: 0 },
+        { time: 3, value: 20 },
+        { time: 4, value: 30 },
+      ],
+      2,
+    );
+    assert.deepEqual(anchored, [
+      { time: 2, value: -100 },
+      { time: 3, value: 0 },
+      { time: 4, value: 50 },
+    ]);
+  });
+
+  it("index100 honors fromSec and returns empty when all points are zero", () => {
+    const anchored = applyIndex100(
+      [
+        { time: 1, value: 10 },
+        { time: 2, value: 20 },
+        { time: 3, value: 30 },
+      ],
+      2,
+    );
+    assert.deepEqual(anchored, [
+      { time: 2, value: 100 },
+      { time: 3, value: 150 },
+    ]);
+    assert.deepEqual(applyIndex100([{ time: 1, value: 0 }, { time: 2, value: 0 }]), []);
   });
 
   it("step-fills quarterly to daily with lag", () => {

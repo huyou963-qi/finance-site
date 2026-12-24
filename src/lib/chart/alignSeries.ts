@@ -77,16 +77,30 @@ export function applyIndex100(
     .map((p) => ({ time: p.time, value: (p.value / base!) * 100 }));
 }
 
-/** 相对序列首点的涨跌幅 % */
-export function applyPctChange(points: TimedValue[]): TimedValue[] {
+/** 相对序列首个非零点的涨跌幅 %（支持负基数，使用 |base| 保持方向一致） */
+export function applyPctChange(
+  points: TimedValue[],
+  fromSec?: number | null,
+): TimedValue[] {
   if (!points.length) return [];
   const sorted = [...points].sort((a, b) => a.time - b.time);
-  const base = sorted[0]!.value;
-  if (!base) return [];
-  return sorted.map((p) => ({
-    time: p.time,
-    value: ((p.value - base) / base) * 100,
-  }));
+  let base: number | null = null;
+  for (const p of sorted) {
+    if (fromSec != null && p.time < fromSec) continue;
+    if (Number.isFinite(p.value) && p.value !== 0) {
+      base = p.value;
+      break;
+    }
+  }
+  if (base == null || base === 0) return [];
+  const start = fromSec ?? sorted[0]!.time;
+  const denom = Math.abs(base);
+  return sorted
+    .filter((p) => p.time >= start)
+    .map((p) => ({
+      time: p.time,
+      value: ((p.value - base!) / denom) * 100,
+    }));
 }
 
 export function applyTransform(
@@ -95,7 +109,7 @@ export function applyTransform(
   indexFromSec?: number | null,
 ): TimedValue[] {
   if (transform === "index100") return applyIndex100(points, indexFromSec);
-  if (transform === "pctChange") return applyPctChange(points);
+  if (transform === "pctChange") return applyPctChange(points, indexFromSec);
   return [...points].sort((a, b) => a.time - b.time);
 }
 

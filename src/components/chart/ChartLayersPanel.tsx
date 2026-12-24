@@ -14,7 +14,7 @@ import {
 import { AdvancedChartLayerEditor } from "./AdvancedChartLayerEditor";
 import { LayerSymbolInput } from "./LayerSymbolInput";
 import { requireExactLayerSymbols } from "@/lib/chart/layerSymbolSearch";
-import { parseLayerExpression } from "@/lib/chart/layerExpression";
+import { parseLayerExpression, stripExprTransformSuffix } from "@/lib/chart/layerExpression";
 import type { UseChartLayersReturn } from "@/hooks/useChartLayers";
 import { useTr } from "@/i18n/TextProvider";
 
@@ -31,6 +31,7 @@ function axisToSelect(axis: AxisBinding): string {
 function selectToAxis(v: string, layer: ChartLayer): AxisBinding {
   if (v === "right") return { mode: "right" };
   if (v === "left") return { mode: "left" };
+  if (v === "subpane") return { mode: "subpane" };
   if (v.startsWith("scale:")) {
     return { mode: "scale", scaleId: v.slice(6) || `scale_${layer.id.slice(0, 6)}` };
   }
@@ -123,9 +124,10 @@ export function ChartLayersPanel({ primarySymbol, layersApi, className, inlinePa
         return;
       }
       if (addMode === "expr") {
-        const expr = useAdvanced
+        const rawExpr = useAdvanced
           ? exprAdvanced.trim()
           : `${exprLeft.trim().toUpperCase()} ${exprOp} ${exprRight.trim().toUpperCase()}`;
+        const { expr, transformHint } = stripExprTransformSuffix(rawExpr);
         const parsed = parseLayerExpression(expr);
         if (!parsed.ok) {
           setFormError(parsed.error);
@@ -134,9 +136,7 @@ export function ChartLayersPanel({ primarySymbol, layersApi, className, inlinePa
         await requireExactLayerSymbols(parsed.symbols);
         addLayer(
           { kind: "expr", expr },
-          parsed.symbols.length === 1
-            ? undefined
-            : undefined,
+          transformHint ? { transform: transformHint } : undefined,
         );
         return;
       }
@@ -263,7 +263,7 @@ export function ChartLayersPanel({ primarySymbol, layersApi, className, inlinePa
                         >
                           <option value="right">{tr("右轴")}</option>
                           <option value="left">{tr("左轴")}</option>
-                          <option value={`scale:${layer.id.slice(0, 8)}`}>{tr("独立轴")}</option>
+                          <option value={layer.axis.mode === "scale" ? `scale:${layer.axis.scaleId}` : `scale:${layer.id.slice(0, 8)}`}>{tr("独立轴")}</option>
                           <option value="pane:sub1">{tr("副图1")}</option>
                           <option value="pane:sub2">{tr("副图2")}</option>
                           <option value="pane:overlayPane">{tr("主图独立")}</option>

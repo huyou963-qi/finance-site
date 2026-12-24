@@ -261,8 +261,8 @@ export function AdvancedChartLayerEditor({ primarySymbol, primaryUnit, layers, m
       const autoLabel = old && (old.kind === "series" || old.kind === "calculation") ? describeSource(old).slice(0, 64) : undefined;
       const label = editing?.label && editing.label !== autoLabel ? editing.label : describeSource(source).slice(0, 64);
       onSave(source, { axis: { mode: placement }, label, transform });
-    } catch {
-      setError(tr("资产校验失败"));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tr("资产校验失败"));
     } finally { setSaving(false); }
   };
   return (

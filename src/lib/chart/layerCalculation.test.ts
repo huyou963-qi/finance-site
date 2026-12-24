@@ -2,7 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createChartLayer, sanitizeChartLayersPrefs, type ChartLayer } from "./chartLayers";
 import { deriveLayerSeries } from "./deriveLayerSeries";
-import { evaluateLayerCalculation, layerCalculationFrequency, layerSeriesKey, type LayerCalculation, type LayerData, type LayerSeriesRef } from "./layerCalculation";
+import {
+  evaluateLayerCalculation,
+  layerCalculationFrequency,
+  layerCalculationUnit,
+  layerSeriesKey,
+  sanitizeLayerCalculation,
+  validateLayerCalculation,
+  type LayerCalculation,
+  type LayerData,
+  type LayerSeriesRef,
+} from "./layerCalculation";
 
 const spy = { kind: "market", symbol: "SPY", field: "close" } as const;
 const qqq = { kind: "market", symbol: "QQQ", field: "close" } as const;
@@ -81,4 +91,91 @@ test("keeps legacy storage while routing conflicting units to an independent pan
   const derived = deriveLayerSeries(restored, { primaryCloses: [], priceBySymbol: {}, fundamentalsBySymbol: {}, primaryUnit: "USD", primarySymbol: "SPY" });
   assert.deepEqual(derived.map(layer => layer.axis.mode), ["right", "right", "subpane", "left", "subpane"]);
   assert.deepEqual(derived[2]?.fixedRange, { minValue: -1, maxValue: 1 });
+});
+
+test("evaluates rolling beta, covariance, regression R², and spearman correlation with unit inference", () => {
+  const data = new Map<string, LayerData>([
+    [layerSeriesKey(spy), { points: points([["2025-01-02", 2], ["2025-01-03", 4], ["2025-01-06", 6], ["2025-01-07", 8]]) }],
+    [layerSeriesKey(qqq), { points: points([["2025-01-02", 1], ["2025-01-03", 2], ["2025-01-06", 3], ["2025-01-07", 4]]) }],
+  ]);
+  const baseInputs: LayerCalculation["inputs"] = [
+    { series: spy, transform: "none" },
+    { series: qqq, transform: "none" },
+  ];
+
+  const betaCalc: LayerCalculation = { operation: "beta", inputs: baseInputs, frequency: "keep", window: 4, minPeriods: 4, formula: "", method: "pearson" };
+  const betaRes = evaluateLayerCalculation(betaCalc, data, day("2025-01-07"));
+  assert.ok(Math.abs((betaRes.points[0]?.value ?? 0) - 2) < 1e-12);
+  assert.equal(layerCalculationUnit(betaCalc), "Beta");
+
+  const covCalc: LayerCalculation = { ...betaCalc, operation: "covariance" };
+  const covRes = evaluateLayerCalculation(covCalc, data, day("2025-01-07"));
+  assert.ok(Math.abs((covRes.points[0]?.value ?? 0) - 10 / 3) < 1e-12);
+
+  const regCalc: LayerCalculation = { ...betaCalc, operation: "regression" };
+  const regRes = evaluateLayerCalculation(regCalc, data, day("2025-01-07"));
+  assert.ok(Math.abs((regRes.points[0]?.value ?? 0) - 1) < 1e-12);
+  assert.equal(layerCalculationUnit(regCalc), "R²");
+
+  const ratioFormula: LayerCalculation = { ...betaCalc, operation: "formula", formula: "A / B" };
+  assert.equal(layerCalculationUnit(ratioFormula), "比值");
+});
+
+test("sanitizes and validates layer calculations, rejecting invalid inputs and short regression windows", () => {
+  assert.equal(sanitizeLayerCalculation({ operation: "correlation", inputs: [{ series: spy, transform: "none" }] }), null);
+  const clamped = sanitizeLayerCalculation({
+    operation: "correlation",
+    inputs: [{ series: spy, transform: "none" }, { series: qqq, transform: "none" }],
+    frequency: "auto",
+    window: 999,
+    minPeriods: 999,
+    formula: "",
+    method: "spearman",
+  });
+  assert.equal(clamped?.window, 250);
+  assert.equal(clamped?.minPeriods, 250);
+  assert.equal(clamped?.method, "spearman");
+
+  assert.match(
+    validateLayerCalculation({
+      operation: "regression",
+      inputs: [{ series: spy, transform: "none" }, { series: qqq, transform: "none" }],
+      frequency: "keep",
+      window: 2,
+      minPeriods: 2,
+      formula: "",
+      method: "pearson",
+    }) ?? "",
+    /回归窗口/,
+  );
+  assert.ok(
+    validateLayerCalculation({
+      operation: "formula",
+      inputs: [{ series: spy, transform: "none" }],
+      frequency: "keep",
+      window: 10,
+      minPeriods: 10,
+      formula: "A + C",
+      method: "pearson",
+    }),
+  );
+});
+
+test("resamples volume with sum when pairing against monthly macro series", () => {
+  const spyVol: LayerSeriesRef = { kind: "market", symbol: "SPY", field: "volume" };
+  const calc: LayerCalculation = {
+    operation: "formula",
+    inputs: [{ series: spyVol, transform: "none" }, { series: cpi, transform: "none" }],
+    frequency: "auto",
+    window: 12,
+    minPeriods: 12,
+    formula: "A",
+    method: "pearson",
+  };
+  const data = new Map<string, LayerData>([
+    [layerSeriesKey(spyVol), { points: points([["2025-01-10", 100], ["2025-01-20", 250]]) }],
+    [layerSeriesKey(cpi), { points: [], available: points([["2025-01-15", 300]]) }],
+  ]);
+  const res = evaluateLayerCalculation(calc, data, day("2025-02-15"));
+  assert.deepEqual(res.points, points([["2025-01-31", 350]]));
 });
