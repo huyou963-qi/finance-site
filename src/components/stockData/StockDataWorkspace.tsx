@@ -638,6 +638,32 @@ export function StockDataWorkspace() {
     }
   };
 
+  const createNewTemplateDraft = () => {
+    const hasContent =
+      draft.stocks.length > 0 ||
+      draft.columns.length > 0 ||
+      (canUseCharts && (draft.charts?.charts.length ?? 0) > 0);
+    if (hasContent && !window.confirm(tr("新建模板会清空当前模板配置，继续？"))) return;
+    applySeq.current += 1;
+    applyAbort.current?.abort();
+    setApplyingTemplate(false);
+    setDraft({ stocks: [], columns: [], charts: undefined, chartName: undefined });
+    setResult(null);
+    setFetchedKey("");
+    setError(null);
+    setNotice("");
+    setSort(null);
+    setSelectedCols(new Set());
+    setSelectedRows(new Set());
+    setActiveFilters([]);
+    setFilterDraft({ columnKey: "$symbol", op: "contains", value: "" });
+    setGroupValueKey("");
+    setSeriesTarget(null);
+    setChartEditing(null);
+    setTemplateMenuOpen(false);
+    showToast(tr("已新建空白模板草稿"));
+  };
+
   const canFetch = draft.stocks.length > 0 && draft.columns.length > 0 && !loading;
   const canExport = !!result && !stale && rows.length > 0;
 
@@ -678,6 +704,7 @@ export function StockDataWorkspace() {
   // 手机「⋯」菜单：统一模板入口（表格与图表共用同一份模板面板）
   const mobileActions = [
     { label: tr("加载模板"), run: () => setMobileTemplateOpen(true), disabled: false },
+    { label: tr("新建模板"), run: createNewTemplateDraft, disabled: false },
     saveAction,
     ...(showCharts ? [] : actions),
   ];
@@ -895,6 +922,14 @@ export function StockDataWorkspace() {
               </div>
             ) : null}
           </div>
+          <button
+            type="button"
+            onClick={createNewTemplateDraft}
+            className={toolBtn}
+            title={tr("清空当前配置并新建模板草稿")}
+          >
+            {tr("新建模板")}
+          </button>
           <button type="button" onClick={saveAction.run} disabled={saveAction.disabled} className={toolBtn} title={tr("命名后保存到我的模板")}>
             {saveAction.label}
           </button>

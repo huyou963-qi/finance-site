@@ -2050,5 +2050,6 @@
   "未能载入该机构持仓池": "Failed to load this institutional portfolio pool",
   "该机构暂无可映射的美股持仓": "No mapped US equity holdings available for this manager",
   "已载入「{label}」前 {count} 大重仓股": "Loaded top {count} holdings from \"{label}\"",
-  "网络异常，机构持仓池未加载": "Network error; institutional portfolio pool was not loaded"
+  "网络异常，机构持仓池未加载": "Network error; institutional portfolio pool was not loaded",
+  "已新建空白模板草稿": "Started a new blank template draft"
 }
