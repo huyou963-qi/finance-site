@@ -309,3 +309,110 @@ export async function fetchSecReleaseEvidenceByIndex(cik: string, accession: str
   const unique = new Set(publications.map(publication => publication.at ?? publication.date));
   return { attachments, publication: unique.size === 1 ? publications[0] : null };
 }
+
+export type SecFormerName = {
+  name: string;
+  from: string | null;
+  to: string | null;
+};
+
+export type SecBusinessAddress = {
+  street1: string | null;
+  street2: string | null;
+  city: string | null;
+  stateOrCountry: string | null;
+  zipCode: string | null;
+};
+
+export type SecCompanySubmissionsMeta = {
+  cik: string;
+  name: string | null;
+  entityType: string | null;
+  sic: string | null;
+  sicDescription: string | null;
+  fiscalYearEnd: string | null;
+  stateOfIncorporation: string | null;
+  category: string | null;
+  ein: string | null;
+  tickers: string[];
+  exchanges: string[];
+  website: string | null;
+  investorWebsite: string | null;
+  phone: string | null;
+  businessAddress: SecBusinessAddress | null;
+  formerNames: SecFormerName[];
+};
+
+function cleanSecString(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const s = v.trim();
+  return s ? s : null;
+}
+
+/** 读取 SEC EDGAR submissions 元数据（不含 filings 大数组），供公司基本信息页与同步脚本复用。 */
+export async function fetchSecCompanySubmissionsMeta(
+  cik: string,
+  timeoutMs = 15_000,
+): Promise<SecCompanySubmissionsMeta | null> {
+  const digits = cik.replace(/\D/g, "");
+  if (!digits) return null;
+  const padded = digits.padStart(10, "0");
+  const raw = await fetchSecJson<Record<string, unknown>>(
+    `https://data.sec.gov/submissions/CIK${padded}.json`,
+    timeoutMs,
+  );
+  if (!raw || typeof raw !== "object") return null;
+
+  const addresses = raw.addresses as Record<string, Record<string, unknown> | undefined> | undefined;
+  const biz = addresses?.business ?? addresses?.mailing;
+  const businessAddress: SecBusinessAddress | null =
+    biz && typeof biz === "object"
+      ? {
+          street1: cleanSecString(biz.street1),
+          street2: cleanSecString(biz.street2),
+          city: cleanSecString(biz.city),
+          stateOrCountry:
+            cleanSecString(biz.stateOrCountryDescription) ?? cleanSecString(biz.stateOrCountry),
+          zipCode: cleanSecString(biz.zipCode),
+        }
+      : null;
+
+  const rawFormer = Array.isArray(raw.formerNames) ? raw.formerNames : [];
+  const formerNames: SecFormerName[] = [];
+  for (const item of rawFormer) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const name = cleanSecString(row.name);
+    if (!name) continue;
+    formerNames.push({
+      name,
+      from: cleanSecString(row.from)?.slice(0, 10) ?? null,
+      to: cleanSecString(row.to)?.slice(0, 10) ?? null,
+    });
+  }
+
+  return {
+    cik: padded,
+    name: cleanSecString(raw.name),
+    entityType: cleanSecString(raw.entityType),
+    sic: cleanSecString(raw.sic),
+    sicDescription: cleanSecString(raw.sicDescription),
+    fiscalYearEnd: cleanSecString(raw.fiscalYearEnd),
+    stateOfIncorporation:
+      cleanSecString(raw.stateOfIncorporationDescription) ??
+      cleanSecString(raw.stateOfIncorporation),
+    category: cleanSecString(raw.category),
+    ein: cleanSecString(raw.ein),
+    tickers: Array.isArray(raw.tickers)
+      ? raw.tickers.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+      : [],
+    exchanges: Array.isArray(raw.exchanges)
+      ? raw.exchanges.filter((e): e is string => typeof e === "string" && e.trim().length > 0)
+      : [],
+    website: cleanSecString(raw.website),
+    investorWebsite: cleanSecString(raw.investorWebsite),
+    phone: cleanSecString(raw.phone),
+    businessAddress,
+    formerNames,
+  };
+}

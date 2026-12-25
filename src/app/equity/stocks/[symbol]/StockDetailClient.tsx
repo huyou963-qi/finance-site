@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { SectorNavChart } from "@/components/equity/SectorCharts";
@@ -9,6 +9,7 @@ import type { StockEvent } from "@/lib/equity/stockEvents";
 import { StockFundamentalsPanel } from "@/components/equity/StockFundamentalsPanel";
 import { StockInsiderTransactionsPanel } from "@/components/equity/StockInsiderTransactionsPanel";
 import { StockInstitutionalHoldingsPanel } from "@/components/equity/StockInstitutionalHoldingsPanel";
+import { StockOverviewPanel } from "@/components/equity/StockOverviewPanel";
 import { StockSymbolSwitcher } from "@/components/equity/StockSymbolSwitcher";
 import { useVisibleFeatures } from "@/hooks/useVisibleFeatures";
 import {
@@ -37,11 +38,12 @@ const RANGE_PRESETS = [
 ] as const;
 
 const RESEARCH_TABS = [
-  { id: "prices", label: "行情走势" },
-  { id: "fundamentals", label: "财务基本面" },
-  { id: "events", label: "事件与叙事" },
-  { id: "insiders", label: "内部交易" },
-  { id: "institutions", label: "机构持仓", featureId: "equity-institutions" },
+  { id: "overview", label: "基本信息", mobileLabel: "基本" },
+  { id: "prices", label: "行情走势", mobileLabel: "行情" },
+  { id: "fundamentals", label: "财务基本面", mobileLabel: "财务" },
+  { id: "events", label: "事件与叙事", mobileLabel: "事件" },
+  { id: "insiders", label: "内部交易", mobileLabel: "内部" },
+  { id: "institutions", label: "机构持仓", mobileLabel: "机构", featureId: "equity-institutions" },
 ] as const;
 type ResearchTab = (typeof RESEARCH_TABS)[number]["id"];
 
@@ -98,9 +100,9 @@ export function StockDetailClient({
   );
   const searchParams = useSearchParams();
   const requestedTab = searchParams.get("tab");
-  const [activeTab, setActiveTab] = useState<ResearchTab>(() => visibleTabs.find(tab => tab.id === requestedTab)?.id ?? "prices");
+  const [activeTab, setActiveTab] = useState<ResearchTab>(() => visibleTabs.find(tab => tab.id === requestedTab)?.id ?? "overview");
   useEffect(() => {
-    setActiveTab(visibleTabs.find(tab => tab.id === requestedTab)?.id ?? "prices");
+    setActiveTab(visibleTabs.find(tab => tab.id === requestedTab)?.id ?? "overview");
   }, [requestedTab, visibleTabs]);
   const [rangeId, setRangeId] = useState<RangeId>("1Y");
   const [windows, setWindows] = useState<WindowRow[]>([]);
@@ -113,11 +115,28 @@ export function StockDetailClient({
     excessVsIndustry: number | null;
   } | null>(null);
   const [earningsMarks, setEarningsMarks] = useState<ChartEarningsMark[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pricesActivated, setPricesActivated] = useState(() => requestedTab === "prices");
 
-  // K 线业绩打点：季报/年报事件（低频，与行情并行加载，失败静默）
+  // 切换标的时重置行情状态
   useEffect(() => {
+    setWindows([]);
+    setBars([]);
+    setSeries([]);
+    setRangeReturns(null);
+    setEarningsMarks([]);
+    setError(null);
+    setPricesActivated(false);
+  }, [symbol]);
+
+  useEffect(() => {
+    if (activeTab === "prices") setPricesActivated(true);
+  }, [activeTab, symbol]);
+
+  // K 线业绩打点：季报/年报事件（进入行情分页后才按需加载，失败静默）
+  useEffect(() => {
+    if (!pricesActivated) return;
     let cancelled = false;
     fetch(
       `/api/equity/stocks/${encodeURIComponent(symbol)}/events?types=earnings,annual,8k&limit=120`,
@@ -147,7 +166,7 @@ export function StockDetailClient({
     return () => {
       cancelled = true;
     };
-  }, [symbol, tr]);
+  }, [pricesActivated, symbol, tr]);
 
   const loadProfile = useCallback(async () => {
     const r = await fetch(`/api/equity/stocks/${encodeURIComponent(symbol)}/profile`, {
@@ -197,6 +216,7 @@ export function StockDetailClient({
   }, [symbol, rangeId, tr]);
 
   useEffect(() => {
+    if (!pricesActivated) return;
     let cancelled = false;
     (async () => {
       setLoading(true);
@@ -212,7 +232,7 @@ export function StockDetailClient({
     return () => {
       cancelled = true;
     };
-  }, [loadProfile, loadRange, tr]);
+  }, [pricesActivated, loadProfile, loadRange, tr]);
 
 
   return (
@@ -266,6 +286,12 @@ export function StockDetailClient({
       </header>
 
         <div id={`stock-research-panel-${activeTab}`} role="tabpanel" aria-labelledby={`stock-research-tab-${activeTab}`} tabIndex={0} className="min-w-0">
+      {activeTab === "overview" ? (
+        <StockOverviewPanel
+          symbol={symbol}
+          onSwitchToFundamentals={() => setActiveTab("fundamentals")}
+        />
+      ) : null}
       {activeTab === "prices" ? <div className="flex min-w-0 flex-col gap-4">
       {error ? (
         <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
@@ -443,7 +469,15 @@ function ResearchTabList({
       role="tablist"
       aria-label={tr("个股研究分页")}
       aria-orientation={rail ? "vertical" : "horizontal"}
-      className={rail ? "sticky top-0 flex flex-col gap-1 p-2" : tabs.length === 5 ? "grid grid-cols-5" : "grid grid-cols-4"}
+      className={
+        rail
+          ? "sticky top-0 flex flex-col gap-1 p-2"
+          : tabs.length >= 6
+            ? "grid grid-cols-6"
+            : tabs.length === 5
+              ? "grid grid-cols-5"
+              : "grid grid-cols-4"
+      }
     >
       {tabs.map((tab, index) => {
         const selected = activeTab === tab.id;
@@ -454,6 +488,7 @@ function ResearchTabList({
             type="button"
             role="tab"
             aria-selected={selected}
+            aria-label={rail ? undefined : tr(tab.label)}
             aria-controls={`stock-research-panel-${tab.id}`}
             tabIndex={selected ? 0 : -1}
             onClick={() => onSelect(tab.id)}
@@ -473,10 +508,10 @@ function ResearchTabList({
             className={
               rail
                 ? `min-h-11 rounded px-3 py-2 text-left text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-fs-accent ${selected ? "bg-fs-accent-soft font-medium text-fs-accent-text" : "text-fs-muted hover:bg-fs-elevated hover:text-fs-text"}`
-                : `flex min-h-14 items-center justify-center border-t-2 px-1 text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-fs-accent ${selected ? "border-fs-accent font-medium text-fs-accent-text" : "border-transparent text-fs-muted"}`
+                : `flex min-h-14 items-center justify-center border-t-2 px-1 text-[11px] leading-tight transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-fs-accent ${selected ? "border-fs-accent font-medium text-fs-accent-text" : "border-transparent text-fs-muted"}`
             }
           >
-            {tr(tab.label)}
+            {rail ? tr(tab.label) : tr(tab.mobileLabel)}
           </button>
         );
       })}

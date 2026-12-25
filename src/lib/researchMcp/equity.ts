@@ -33,6 +33,8 @@ import {
   searchManagers,
 } from "@/lib/equity/institutional/query";
 import { normalizeCik } from "@/lib/quant/thirteenF";
+import { loadStockContext } from "@/lib/equity/stockDetail";
+import { loadStockOverview } from "@/lib/equity/stockOverview";
 
 const symbolInput = z.string().trim().max(24).refine(value => normalizeUsTicker(value) !== null, "美股代码无效");
 export const stockEvidence = z.object({ symbol: symbolInput }).strict();
@@ -1081,5 +1083,16 @@ export function prepareGetStock13fHolders(input: z.output<typeof getStock13fHold
         websiteUrl: absoluteUrl(`/equity/stocks/${encodeURIComponent(data.symbol)}`),
       };
     },
+  };
+}
+
+export async function getStockOverviewForMcp(rawSymbol: string) {
+  const row = await security(rawSymbol);
+  const stock = await loadStockContext(row.symbol);
+  if (!stock) throw new MarketError("NOT_FOUND", "未在站内证券目录找到该标的，请先搜索证券");
+  const overview = await loadStockOverview(stock);
+  return {
+    ...overview,
+    websiteUrl: absoluteUrl(`/equity/stocks/${encodeURIComponent(stock.symbol)}?tab=overview`),
   };
 }

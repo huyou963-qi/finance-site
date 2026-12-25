@@ -37,15 +37,49 @@ function num(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function cleanStr(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  const s = v.trim();
+  return s ? s : undefined;
+}
+
+function intNum(v: unknown): number | undefined {
+  const n = num(v);
+  if (n == null || n < 0) return undefined;
+  return Math.round(n);
+}
+
 export type FmpProfile = {
   symbol: string;
   companyName?: string;
   cik?: string;
+  isin?: string;
+  cusip?: string;
   sector?: string;
   industry?: string;
   marketCap?: number;
   website?: string;
   irUrl?: string;
+  description?: string;
+  ceo?: string;
+  fullTimeEmployees?: number;
+  ipoDate?: string;
+  exchange?: string;
+  exchangeFullName?: string;
+  currency?: string;
+  country?: string;
+  city?: string;
+  state?: string;
+  address?: string;
+  zip?: string;
+  phone?: string;
+  beta?: number;
+  lastDividend?: number;
+  range?: string;
+  isAdr?: boolean;
+  isEtf?: boolean;
+  isFund?: boolean;
+  isActivelyTrading?: boolean;
 };
 
 export async function fetchFmpProfile(symbol: string): Promise<FmpProfile | null> {
@@ -56,15 +90,35 @@ export async function fetchFmpProfile(symbol: string): Promise<FmpProfile | null
   const sym = typeof r.symbol === "string" ? r.symbol.trim().toUpperCase() : symbol;
   return {
     symbol: sym,
-    companyName: typeof r.companyName === "string" ? r.companyName : undefined,
+    companyName: cleanStr(r.companyName),
     cik: typeof r.cik === "string" ? r.cik.replace(/^0+/, "") || r.cik : undefined,
-    sector: typeof r.sector === "string" ? r.sector : undefined,
-    industry: typeof r.industry === "string" ? r.industry : undefined,
+    isin: cleanStr(r.isin),
+    cusip: cleanStr(r.cusip),
+    sector: cleanStr(r.sector),
+    industry: cleanStr(r.industry),
     marketCap: num(r.marketCap) ?? undefined,
-    website: typeof r.website === "string" ? r.website : undefined,
-    irUrl:
-      (typeof r.investorRelationsPage === "string" ? r.investorRelationsPage : undefined) ??
-      (typeof r.website === "string" ? r.website : undefined),
+    website: cleanStr(r.website),
+    irUrl: cleanStr(r.investorRelationsPage) ?? cleanStr(r.website),
+    description: cleanStr(r.description),
+    ceo: cleanStr(r.ceo),
+    fullTimeEmployees: intNum(r.fullTimeEmployees),
+    ipoDate: cleanStr(r.ipoDate),
+    exchange: cleanStr(r.exchange),
+    exchangeFullName: cleanStr(r.exchangeFullName),
+    currency: cleanStr(r.currency),
+    country: cleanStr(r.country),
+    city: cleanStr(r.city),
+    state: cleanStr(r.state),
+    address: cleanStr(r.address),
+    zip: cleanStr(r.zip),
+    phone: cleanStr(r.phone),
+    beta: num(r.beta) ?? undefined,
+    lastDividend: num(r.lastDividend) ?? undefined,
+    range: cleanStr(r.range),
+    isAdr: typeof r.isAdr === "boolean" ? r.isAdr : undefined,
+    isEtf: typeof r.isEtf === "boolean" ? r.isEtf : undefined,
+    isFund: typeof r.isFund === "boolean" ? r.isFund : undefined,
+    isActivelyTrading: typeof r.isActivelyTrading === "boolean" ? r.isActivelyTrading : undefined,
   };
 }
 

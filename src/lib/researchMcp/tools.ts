@@ -50,11 +50,11 @@ import {
 } from "./stockMarket";
 import {
   get13fManagerPortfolioInput, getStock13fHoldersInput, getStockDisclosures, getStockGuidance, getStockInsiderFilings,
-  industryComparison, industryComparisonAdmin, disclosureArchiveInput, getStockDisclosureArchive, insiderFilingInput,
-  listScreenerFactors, prepareCompareIndustries, prepareGet13fManagerPortfolio, prepareGetStock13fHolders,
-  prepareQuarterlyFinancials, ownershipMonitorInput, prepareOwnershipMonitor, prepareScreener, prepareSearch13fManagers,
-  prepareSearchSecurities, quarterlyFinancialsInput, screenStocks, screenStocksAdmin, search13fManagersInput,
-  searchSecuritiesAdminInput, searchSecuritiesInput, stockEvidence,
+  getStockOverviewForMcp, industryComparison, industryComparisonAdmin, disclosureArchiveInput, getStockDisclosureArchive,
+  insiderFilingInput, listScreenerFactors, prepareCompareIndustries, prepareGet13fManagerPortfolio,
+  prepareGetStock13fHolders, prepareQuarterlyFinancials, ownershipMonitorInput, prepareOwnershipMonitor,
+  prepareScreener, prepareSearch13fManagers, prepareSearchSecurities, quarterlyFinancialsInput, screenStocks,
+  screenStocksAdmin, search13fManagersInput, searchSecuritiesAdminInput, searchSecuritiesInput, stockEvidence,
 } from "./equity";
 import { contentFeatures, getResearchContent, releasePackagesForMacroKey, searchResearchContent, type ResearchContent } from "./content";
 import { forecastFeatures, getForecastSummary } from "./forecasts";
@@ -485,6 +485,8 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
       isAdminPrincipal ? fiscalAlignmentAdminInput : fiscalAlignmentInput, "equity-stock-data",
       prepareFiscalAlignment);
   }
+  register("get_stock_overview", "读取一只美股的公司基本信息：中英文全称、主营业务介绍（含中文与英文）、GICS 四级分类与 SEC SIC 分类、CEO/总部/员工数/上市日期/CIK/CUSIP/ISIN、市值/52周区间及同子行业代表公司。", stockEvidence, "markets",
+    ({ symbol }) => ({ cost: 1, run: () => getStockOverviewForMcp(symbol) }));
   register("get_stock_disclosures", "查看一只美股近期公告及最新财报申报。返回可用于查询归档的公告编号和附件名称。", stockEvidence, "markets",
     ({ symbol }) => ({ cost: 2, run: () => getStockDisclosures(symbol) }));
   register("get_stock_disclosure_archive", "按证券、公告编号和附件名称读取站内归档的公告文字。使用 nextOffset 翻页；缺少归档时明确返回状态。", disclosureArchiveInput, "markets",
