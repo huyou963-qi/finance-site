@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { SP500_INDEX_CODE } from "@/lib/equity/equitySecurities";
 import { TOP_UNIVERSE_INDEX_CODE } from "@/lib/equity/fundamentalsUniverse";
 import { GICS_SECTOR_DEFS, isGicsSector } from "@/lib/equity/gicsCatalog";
+import { GICS_SUB_INDUSTRIES, getIndustryByCode, lookupSubIndustry } from "@/lib/equity/gicsIndustryCatalog";
+import { getIndustryNameZh, getSubIndustryNameZh } from "@/lib/equity/industryValuationCatalog";
 import { getManagerPortfolio } from "@/lib/equity/institutional/query";
 import { normalizeCik } from "@/lib/quant/thirteenF";
 
@@ -12,10 +14,16 @@ export type PoolMember = { symbol: string; name: string };
 export type PoolResult = { label?: string; members: PoolMember[] };
 
 const SECTOR_PREFIX = "sector:";
+const INDUSTRY_PREFIX = "industry:";
+const SUB_INDUSTRY_PREFIX = "subindustry:";
 const INSTITUTIONAL_13F_PREFIX = "13f:";
 
 export function isInstitutionalPoolId(id: string): boolean {
   return id.startsWith(INSTITUTIONAL_13F_PREFIX);
+}
+
+export function isIndustryValuationPoolId(id: string): boolean {
+  return id.startsWith(INDUSTRY_PREFIX) || id.startsWith(SUB_INDUSTRY_PREFIX);
 }
 
 async function latestIndexAsOf(indexCode: string) {
@@ -82,6 +90,35 @@ export async function loadPoolWithMeta(id: string): Promise<PoolResult | null> {
     return {
       label: def ? `GICS · ${def.nameZh}` : sector,
       members: rows.map((r) => ({ symbol: r.symbol.replace(".", "-"), name: r.name })),
+    };
+  }
+  if (id.startsWith(INDUSTRY_PREFIX)) {
+    const code = id.slice(INDUSTRY_PREFIX.length).trim();
+    const ind = /^\d{6}$/.test(code) ? getIndustryByCode(code) : null;
+    if (!ind) return null;
+    const rows = await prisma.equitySecurity.findMany({
+      where: { gicsIndustryCode: ind.code },
+      orderBy: [{ marketCap: { sort: "desc", nulls: "last" } }, { symbol: "asc" }],
+      select: { symbol: true, name: true },
+    });
+    return {
+      label: `GICS · ${getIndustryNameZh(ind.code, ind.nameEn)}`,
+      members: rows.map((r) => ({ symbol: r.symbol.replace(".", "-"), name: r.name })),
+    };
+  }
+  if (id.startsWith(SUB_INDUSTRY_PREFIX)) {
+    const code = id.slice(SUB_INDUSTRY_PREFIX.length).trim();
+    const sub = /^\d{8}$/.test(code) ? GICS_SUB_INDUSTRIES.find((s) => s.subIndustryCode === code) : null;
+    if (!sub) return null;
+    const rows = await prisma.equitySecurity.findMany({
+      where: { gicsIndustryCode: sub.industryCode },
+      orderBy: [{ marketCap: { sort: "desc", nulls: "last" } }, { symbol: "asc" }],
+      select: { symbol: true, name: true, gicsSubIndustry: true },
+    });
+    const filtered = rows.filter((r) => r.gicsSubIndustry && lookupSubIndustry(r.gicsSubIndustry) === sub.subIndustryCode);
+    return {
+      label: `GICS · ${getSubIndustryNameZh(sub.subIndustryCode, sub.subIndustry)}`,
+      members: filtered.map((r) => ({ symbol: r.symbol.replace(".", "-"), name: r.name })),
     };
   }
   if (id.startsWith(INSTITUTIONAL_13F_PREFIX)) {

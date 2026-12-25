@@ -7,7 +7,7 @@ import { useVisibleFeatures } from "@/hooks/useVisibleFeatures";
 import { useMacroPageSync } from "@/hooks/useMacroPageSync";
 import { MacroChartDateRangeControl } from "@/components/macro/MacroChartDateRangeControl";
 import { copyElementScreenshotToClipboard } from "@/lib/copyElementScreenshot";
-import { STOCK_DATA_CHARTS_FEATURE_ID } from "@/lib/access/featureCatalog";
+import { INDUSTRY_VALUATION_FEATURE_ID, STOCK_DATA_CHARTS_FEATURE_ID } from "@/lib/access/featureCatalog";
 import { randomUUID } from "@/lib/randomId";
 import { applyBatchPeriods, BATCH_PERIOD_MODES, type BatchTarget } from "@/lib/equity/stockData/batchPeriods";
 import { buildColumns, columnCountAfterEdit, editColumns, expandToGroups, multiPeriodCount } from "@/lib/equity/stockData/columns";
@@ -216,66 +216,178 @@ export function StockDataWorkspace() {
     }
   }, [tr]);
 
-  // 恢复上次的草稿与布局（刷新不丢），有股票和列时自动取一次数（若 URL 携带 ?pool=13f:... 则交由下方深度链接接管）
+  // 恢复上次的草稿与布局（刷新不丢），有股票和列时自动取一次数（若 URL 携带 ?pool=... 或 ?template=... 则交由下方深度链接接管）
   useEffect(() => {
     const saved = readDraft();
     const d = saved && (saved.stocks.length || saved.columns.length) ? saved : { stocks: [], columns: defaultColumns() };
     setDraft(d);
     setLayout(readLayoutPrefs());
     setRestored(true);
-    const pending13fPool = new URLSearchParams(window.location.search).get("pool")?.startsWith("13f:");
-    if (!pending13fPool && d.stocks.length && d.columns.length) void fetchData(d);
+    const search = new URLSearchParams(window.location.search);
+    const hasDeepLink = Boolean(search.get("pool")?.trim() || search.get("template")?.trim());
+    if (!hasDeepLink && d.stocks.length && d.columns.length) void fetchData(d);
   }, [fetchData]);
   useEffect(() => { if (restored) writeDraft(draft); }, [draft, restored]);
   useEffect(() => { if (restored) writeLayoutPrefs(layout); }, [layout, restored]);
 
-  // 深度链接 ?pool=13f:{cik}：从 13F 机构详情页一键载入前 30 大重仓股并自动取数
   const canUseInstitutions = features.can("equity-institutions");
+  const canUseIndustryValuation = features.can(INDUSTRY_VALUATION_FEATURE_ID);
+  const visibleSystemTemplates = useMemo(
+    () => SYSTEM_TEMPLATES.filter((t) => !t.featureId || features.can(t.featureId)),
+    [features],
+  );
+
+  // 深度链接 ?pool=...&template=...：支持从 13F 机构详情页或美股行业子行业估值页一键载入股票池与估值模板并自动取数
   useEffect(() => {
     if (!restored || !features.loaded || poolHandled.current) return;
     const url = new URL(window.location.href);
     const poolParam = url.searchParams.get("pool")?.trim() ?? "";
-    if (!poolParam.startsWith("13f:")) return;
+    const templateParam = url.searchParams.get("template")?.trim() ?? "";
+    if (!poolParam && !templateParam) return;
     poolHandled.current = true;
-    if (!canUseInstitutions) {
+
+    const cleanUrl = () => {
+      url.searchParams.delete("pool");
+      url.searchParams.delete("template");
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    };
+
+    const is13f = poolParam.startsWith("13f:");
+    const isIndPool = poolParam.startsWith("industry:") || poolParam.startsWith("subindustry:");
+    const allowedPool =
+      !poolParam ||
+      (is13f ? canUseInstitutions : isIndPool ? canUseIndustryValuation : true);
+    const matchedTemplate = templateParam
+      ? visibleSystemTemplates.find((t) => t.id === templateParam) ?? null
+      : null;
+
+    if ((!poolParam || !allowedPool) && !matchedTemplate) {
+      cleanUrl();
       if (draft.stocks.length && draft.columns.length) void fetchData(draft);
       return;
     }
+
+    let nextColumns = draft.columns.length ? draft.columns : defaultColumns();
+    if (matchedTemplate) {
+      const regroup = new Map<string, string>();
+      nextColumns = matchedTemplate.columns.slice(0, MAX_COLUMNS).map((c) => {
+        let groupId: string | undefined;
+        if (c.groupId) {
+          groupId = regroup.get(c.groupId) ?? newKey();
+          regroup.set(c.groupId, groupId);
+        }
+        return { ...c, key: newKey(), ...(groupId ? { groupId } : {}) };
+      });
+    }
+
+    const effectivePoolId =
+      allowedPool && poolParam
+        ? poolParam
+        : !poolParam && matchedTemplate?.defaultPool
+          ? matchedTemplate.defaultPool.id
+          : "";
+
+    if (!effectivePoolId) {
+      cleanUrl();
+      const next: Draft = {
+        ...draft,
+        columns: nextColumns,
+        ...(matchedTemplate?.symbols?.length
+          ? { stocks: matchedTemplate.symbols.slice(0, MAX_SYMBOLS).map((symbol) => ({ symbol, name: symbol })) }
+          : {}),
+        charts: canUseCharts && matchedTemplate?.charts ? { ...matchedTemplate.charts } : draft.charts,
+        chartName: canUseCharts && matchedTemplate?.charts ? tr(matchedTemplate.name) : draft.chartName,
+      };
+      setDraft(next);
+      setSort(null);
+      setSelectedCols(new Set());
+      if (matchedTemplate) {
+        showToast(tr("已应用「{name}」", { name: tr(matchedTemplate.name) }), true);
+      }
+      if (next.stocks.length && next.columns.length) void fetchData(next);
+      return;
+    }
+
     let cancelled = false;
     void (async () => {
       try {
-        const r = await fetch(`/api/equity/stock-data/pools?id=${encodeURIComponent(poolParam)}`);
+        const r = await fetch(`/api/equity/stock-data/pools?id=${encodeURIComponent(effectivePoolId)}`);
         const j = (await r.json()) as { label?: string; members?: PickedStock[]; error?: string };
         if (cancelled) return;
-        url.searchParams.delete("pool");
-        window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+        cleanUrl();
         if (!r.ok || !Array.isArray(j.members)) {
-          showToast(j.error || tr("未能载入该机构持仓池"));
+          showToast(j.error ? tr(j.error) : is13f ? tr("未能载入该机构持仓池") : tr("无法读取股票池"));
           return;
         }
+        const limit = !poolParam && matchedTemplate?.defaultPool
+          ? Math.min(matchedTemplate.defaultPool.limit, MAX_SYMBOLS)
+          : MAX_SYMBOLS;
         const picked = j.members
           .map((m) => ({ symbol: normalizeUsTicker(m.symbol) ?? "", name: m.name }))
           .filter((m) => m.symbol)
-          .slice(0, MAX_SYMBOLS);
+          .slice(0, limit);
+
         if (!picked.length) {
-          showToast(tr("该机构暂无可映射的美股持仓"));
+          if (matchedTemplate) {
+            const emptyPoolDraft: Draft = {
+              stocks: [],
+              columns: nextColumns,
+              charts: canUseCharts && matchedTemplate.charts ? { ...matchedTemplate.charts, symbols: undefined } : undefined,
+              chartName: canUseCharts && matchedTemplate.charts ? tr(matchedTemplate.name) : undefined,
+            };
+            setDraft(emptyPoolDraft);
+            setResult(null);
+            setSort(null);
+            setSelectedCols(new Set());
+            showToast(tr("该子行业当前暂无标普 500 成分股，已套用「{name}」指标模板", { name: tr(matchedTemplate.name) }));
+          } else {
+            showToast(is13f ? tr("该机构暂无可映射的美股持仓") : tr("这个池暂时没有成分"));
+          }
           return;
         }
+
         const next: Draft = {
           ...draft,
           stocks: picked,
-          columns: draft.columns.length ? draft.columns : defaultColumns(),
+          columns: nextColumns,
+          ...(matchedTemplate
+            ? {
+                charts:
+                  canUseCharts && matchedTemplate.charts
+                    ? {
+                        ...matchedTemplate.charts,
+                        symbols: picked.slice(0, MAX_STOCK_CHART_SYMBOLS).map((s) => s.symbol),
+                      }
+                    : undefined,
+                chartName: canUseCharts && matchedTemplate.charts ? tr(matchedTemplate.name) : undefined,
+              }
+            : {}),
         };
         setDraft(next);
         setNotice("");
-        showToast(tr("已载入「{label}」前 {count} 大重仓股", { label: j.label || poolParam, count: picked.length }), true);
+        setSort(null);
+        setSelectedCols(new Set());
+        if (matchedTemplate) {
+          showToast(
+            tr("已载入「{pool}」（{count} 只）并套用「{name}」", {
+              pool: j.label ? tr(j.label) : effectivePoolId,
+              count: picked.length,
+              name: tr(matchedTemplate.name),
+            }),
+            true,
+          );
+        } else if (is13f) {
+          showToast(tr("已载入「{label}」前 {count} 大重仓股", { label: j.label || effectivePoolId, count: picked.length }), true);
+        } else {
+          showToast(tr("已载入「{label}」（{count} 只）", { label: j.label ? tr(j.label) : effectivePoolId, count: picked.length }), true);
+        }
         void fetchData(next);
       } catch {
-        if (!cancelled) showToast(tr("网络异常，机构持仓池未加载"));
+        if (!cancelled) showToast(is13f ? tr("网络异常，机构持仓池未加载") : tr("网络异常，未能加载股票池"));
       }
     })();
     return () => { cancelled = true; };
-  }, [restored, features.loaded, canUseInstitutions, draft, fetchData, showToast, tr]);
+  }, [restored, features.loaded, canUseInstitutions, canUseIndustryValuation, canUseCharts, visibleSystemTemplates, draft, fetchData, showToast, tr]);
 
   const patchLayout = useCallback((patch: Partial<StockDataLayoutPrefs>) => {
     setLayout((prev) => ({ ...prev, ...patch, colWidths: patch.colWidths ?? prev.colWidths }));
@@ -912,7 +1024,7 @@ export function StockDataWorkspace() {
             {templateMenuOpen ? (
               <div role="dialog" aria-label={tr("加载模板")} className="absolute left-0 top-full z-50 mt-1 flex max-h-[60vh] w-80 flex-col overflow-auto rounded-lg border border-fs-border bg-fs-bg shadow-lg">
                 <TemplatePanel
-                  system={SYSTEM_TEMPLATES}
+                  system={visibleSystemTemplates}
                   mine={myTemplates}
                   loadError={templateError}
                   applying={applyingTemplate}
@@ -1225,7 +1337,7 @@ export function StockDataWorkspace() {
               </button>
             </div>
             <TemplatePanel
-              system={SYSTEM_TEMPLATES}
+              system={visibleSystemTemplates}
               mine={myTemplates}
               loadError={templateError}
               applying={applyingTemplate}

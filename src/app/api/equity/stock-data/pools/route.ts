@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { proErrorResponse, requireProUser } from "@/lib/auth/requirePro";
+import { guardIndustryValuationApi } from "@/lib/equity/industryValuationApiGuard";
 import { guardInstitutionsApi } from "@/lib/equity/institutional/apiGuard";
-import { isInstitutionalPoolId, listSystemPools, loadPoolWithMeta } from "@/lib/equity/stockData/pools";
+import {
+  isIndustryValuationPoolId,
+  isInstitutionalPoolId,
+  listSystemPools,
+  loadPoolWithMeta,
+} from "@/lib/equity/stockData/pools";
 import { logApiError } from "@/lib/observability/logger";
 
 const headers = { "Cache-Control": "private, max-age=300" };
@@ -20,6 +26,10 @@ export async function GET(req: NextRequest) {
     if (!id) return NextResponse.json({ pools: await listSystemPools() }, { headers });
     if (isInstitutionalPoolId(id)) {
       const denied = await guardInstitutionsApi(req, "stock-data:pools");
+      if (denied) return denied;
+    }
+    if (isIndustryValuationPoolId(id)) {
+      const denied = await guardIndustryValuationApi(req, "stock-data:pools");
       if (denied) return denied;
     }
     const pool = await loadPoolWithMeta(id);

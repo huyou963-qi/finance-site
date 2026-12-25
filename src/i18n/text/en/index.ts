@@ -11,6 +11,7 @@ export async function loadEnglishText(): Promise<TextDict> {
     import("./markets.json"),
     import("./equity.json"),
     import("./institutions.json"),
+    import("./industryValuation.json"),
     import("./content.json"),
     import("./data.json"),
     import("./research.json"),

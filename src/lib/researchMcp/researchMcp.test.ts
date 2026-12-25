@@ -1332,3 +1332,73 @@ test("13F institutional tools are feature-gated by equity-institutions, read-onl
   assert.equal(badTicker.result.isError, true);
   assert.match(badTicker.result.content[0].text, /美股代码无效/);
 });
+
+test("get_industry_valuation_guide is gated by equity-industry-valuation and returns GICS valuation guides and templates", async (t) => {
+  const [{ researchScope }] = await modules;
+  const budget = {
+    $executeRaw: async () => 0,
+    $queryRaw: async (strings: TemplateStringsArray) =>
+      strings[0]?.includes("pg_try_advisory") ? [{ locked: true }] : [{ now: new Date("2026-12-24") }],
+    researchMcpCall: { deleteMany: async () => ({}), count: async () => 0, groupBy: async () => [], create: async () => ({}) },
+    user: { findUnique: async () => ({ researchMcpMonthlyPoints: null }) },
+    researchMcpUsage: { findUnique: async () => null, upsert: async () => ({}) },
+  };
+  t.mock.method(prisma, "$transaction", async (work: (tx: typeof budget) => unknown) => work(budget));
+  t.mock.method(prisma.researchMcpCall, "updateMany", async () => ({ count: 1 }));
+  t.mock.method(prisma.equitySecurity, "findFirst", async () => ({
+    symbol: "MMC",
+    name: "Marsh & McLennan",
+    marketCap: 110_000_000_000,
+    gicsSector: "Financials",
+    gicsIndustryGroup: "Insurance",
+    gicsIndustry: "Insurance",
+    gicsIndustryCode: "403010",
+    gicsSubIndustry: "Insurance Brokers",
+  } as never));
+  t.mock.method(prisma.equitySecurity, "findMany", async () => ([
+    { symbol: "MMC", name: "Marsh & McLennan", marketCap: 110_000_000_000, gicsSubIndustry: "Insurance Brokers" },
+    { symbol: "AJG", name: "Arthur J. Gallagher", marketCap: 78_000_000_000, gicsSubIndustry: "Insurance Brokers" },
+  ] as never));
+
+  const defaultTools = (await send("tools/list")).result.tools.map((tool: { name: string }) => tool.name);
+  assert.equal(defaultTools.includes("get_industry_valuation_guide"), false);
+
+  const valuationUser: ResearchPrincipal = { ...paid, enabledFeatures: ["equity-industry-valuation"] };
+  const listed = (await send("tools/list", undefined, valuationUser)).result.tools;
+  assert.deepEqual(listed.map((tool: { name: string }) => tool.name), ["get_usage", "get_industry_valuation_guide"]);
+  const guideTool = listed.find((tool: { name: string }) => tool.name === "get_industry_valuation_guide");
+  assert.equal(guideTool.annotations.readOnlyHint, true);
+  assert.deepEqual(guideTool.securitySchemes, [{ type: "oauth2", scopes: [researchScope] }]);
+
+  const financials = await send("tools/call", {
+    name: "get_industry_valuation_guide",
+    arguments: { sector: "Financials" },
+  }, valuationUser);
+  assert.ok(!financials.result.isError);
+  const data = financials.result.structuredContent;
+  assert.equal(data.found, true);
+  assert.equal(data.scope, "Financials");
+  const insurance = data.industries.find((i: { industryCode: string }) => i.industryCode === "403010");
+  assert.equal(insurance.archetypeId, "insurer-pb");
+  assert.equal(insurance.templateId, "sys:val-insurer-pb");
+  assert.ok(insurance.subIndustryOverrides.some((s: { subIndustryCode: string; archetypeId: string }) =>
+    s.subIndustryCode === "40301010" && s.archetypeId === "cap-markets"));
+
+  const mmc = await send("tools/call", {
+    name: "get_industry_valuation_guide",
+    arguments: { symbol: "MMC" },
+  }, valuationUser);
+  assert.ok(!mmc.result.isError);
+  assert.equal(mmc.result.structuredContent.valuation.archetypeId, "cap-markets");
+  assert.equal(mmc.result.structuredContent.valuation.isSubIndustryOverride, true);
+  assert.equal(mmc.result.structuredContent.stockDataTemplate.templateId, "sys:val-cap-markets");
+  assert.ok(mmc.result.structuredContent.stockDataTemplate.recommendedQueryColumns.length >= 8);
+
+  const badSymbol = await send("tools/call", {
+    name: "get_industry_valuation_guide",
+    arguments: { symbol: "600519.SH" },
+  }, valuationUser);
+  assert.equal(badSymbol.result.isError, true);
+  assert.equal(badSymbol.result.structuredContent.error.code, "INVALID_INPUT");
+});
+

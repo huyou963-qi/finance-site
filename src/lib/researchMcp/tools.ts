@@ -1,7 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { STOCK_DATA_CHARTS_FEATURE_ID } from "@/lib/access/featureCatalog";
+import { INDUSTRY_VALUATION_FEATURE_ID, STOCK_DATA_CHARTS_FEATURE_ID } from "@/lib/access/featureCatalog";
+import { GICS_SECTORS } from "@/lib/equity/gicsCatalog";
+import { queryIndustryValuationGuideForMcp } from "@/lib/equity/industryValuationStore";
 import { MAX_STOCK_CHART_SYMBOLS, stockChartBoardSchema, stockChartSchema } from "@/lib/equity/stockData/chartConfig";
 import { readStockChartQuery } from "@/lib/equity/stockData/chartSeries";
 import { queryStockChart } from "@/lib/equity/stockData/chartQuery";
@@ -513,6 +515,40 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
   register("compare_industries", "比较美股板块 ETF 或自定义同业篮子（传入 symbols 或 baskets，如 [\"DHI\",\"LEN\",\"PHM\",\"NVR\",\"TOL\"]）的聚合财务：输出营收增速、毛利率中位数、净利率、经营现金流、自由现金流与总净债务。",
     isAdminPrincipal ? industryComparisonAdmin : industryComparison, "equity-industries",
     prepareCompareIndustries);
+
+  const industryValuationGuideInput = z.object({
+    symbol: z.string().trim().min(1).max(16).optional(),
+    industryCode: z.string().trim().regex(/^\d{6}$/, "industryCode 须为 6 位 GICS 三级行业代码").optional(),
+    subIndustryCode: z.string().trim().regex(/^\d{8}$/, "subIndustryCode 须为 8 位 GICS 四级子行业代码").optional(),
+    sector: z.enum(GICS_SECTORS).optional(),
+  }).strict();
+
+  register(
+    "get_industry_valuation_guide",
+    "查询 GICS 11 大行业 / 74 三级行业 / 163 四级子行业或指定标普 500 个股的适用估值方法（如 PE+FCF、EV/EBITDA、EV/Sales、PB-ROE、P/FFO、股息率等）、商业与会计逻辑、常见估值陷阱、同业成分股，以及可直接传入 query_stock_data 的推荐指标列（recommendedQueryColumns）与站内跟踪模板链接。",
+    industryValuationGuideInput,
+    INDUSTRY_VALUATION_FEATURE_ID,
+    (input) => {
+      if (input.symbol) {
+        const { symbols, ignored } = parseSymbols([input.symbol]);
+        if (!symbols.length || ignored.length) throw new MarketError("INVALID_INPUT", "美股代码无效");
+      }
+      return {
+        cost: 1,
+        run: async () => {
+          const res = await queryIndustryValuationGuideForMcp(input);
+          const stockDataPath = "stockDataTemplate" in res && res.stockDataTemplate
+            ? res.stockDataTemplate.stockDataPath
+            : null;
+          return {
+            ...res,
+            websiteUrl: absoluteUrl("/equity/industries?view=valuation"),
+            ...(stockDataPath ? { stockDataTemplateUrl: absoluteUrl(stockDataPath) } : {}),
+          };
+        },
+      };
+    },
+  );
 
   register("list_screener_factors", "列出选股可用因子、GICS 一级板块、二级行业、四级子行业目录与默认排序方向。", z.object({}).strict(), "quant-screener",
     () => ({ cost: 1, run: async () => listScreenerFactors() }));

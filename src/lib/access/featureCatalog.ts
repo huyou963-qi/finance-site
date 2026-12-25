@@ -62,6 +62,7 @@ const IN_DEVELOPMENT: FeatureRule = { status: "development", proOnly: false, pre
 
 export const MARKET_ADVANCED_OVERLAYS_FEATURE_ID = "market-advanced-overlays";
 export const STOCK_DATA_CHARTS_FEATURE_ID = "equity-stock-data-charts";
+export const INDUSTRY_VALUATION_FEATURE_ID = "equity-industry-valuation";
 
 export const FEATURE_CATALOG: readonly FeatureDefinition[] = [
   {
@@ -103,6 +104,15 @@ export const FEATURE_CATALOG: readonly FeatureDefinition[] = [
     paths: ["/equity/industries"],
     description: "行业 ETF 历史营收、盈利能力、现金流与公司基本面",
     defaults: RELEASED,
+  },
+  {
+    id: INDUSTRY_VALUATION_FEATURE_ID,
+    label: "美股行业 · 子行业估值与模板",
+    kind: "setting",
+    group: "美股",
+    paths: [],
+    description: "GICS 11/74/163 子行业估值方法、标普 500 成分快照及一键跳转股票数据估值模板",
+    defaults: IN_DEVELOPMENT,
   },
   {
     id: "equity-sectors",

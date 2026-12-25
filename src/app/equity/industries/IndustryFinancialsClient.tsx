@@ -1,17 +1,21 @@
 "use client";
 
-import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { Link } from "@/i18n/navigation";
 import { useVisibleFeatures } from "@/hooks/useVisibleFeatures";
+import { INDUSTRY_VALUATION_FEATURE_ID } from "@/lib/access/featureCatalog";
 import { GICS_SECTOR_DEFS } from "@/lib/equity/gicsCatalog";
 import { SITE } from "@/lib/siteTheme";
 import type { FinancialBasis, FinancialMember, FinancialMetric, MembershipBasis } from "@/lib/equity/industryFinancials";
 import type { IndustryFinancialResponse } from "@/lib/equity/industryFinancialsStore";
 import { readIndustryFinancialResponse } from "@/lib/equity/industryFinancialResponse";
+import { SubIndustryValuationView } from "@/components/equity/SubIndustryValuationView";
 import { useTr } from "@/i18n/TextProvider";
 import { identityTr, type Tr } from "@/i18n/text";
+
+type IndustryPageView = "etf-financials" | "valuation";
 
 const Chart = dynamic(() => import("@/components/equity/IndustryFinancialChart").then(module => module.IndustryFinancialChart), {
   ssr: false, loading: () => <div className="flex h-56 items-center justify-center text-xs text-fs-muted">加载图表…</div>,
@@ -36,6 +40,11 @@ export function IndustryFinancialsClient() {
   const tr = useTr();
   const params = useSearchParams();
   const features = useVisibleFeatures();
+  const canUseValuationMap = features.can(INDUSTRY_VALUATION_FEATURE_ID);
+  const [pageView, setPageView] = useState<IndustryPageView>(() =>
+    params.get("view") === "valuation" ? "valuation" : "etf-financials",
+  );
+  const activeView: IndustryPageView = canUseValuationMap ? pageView : "etf-financials";
   const [etf, setEtf] = useState(() => GICS_SECTOR_DEFS.find(row => row.etf === params.get("etf"))?.etf ?? "XLK");
   const [quarters, setQuarters] = useState(20);
   const [basis, setBasis] = useState<FinancialBasis>("TTM");
@@ -47,6 +56,7 @@ export function IndustryFinancialsClient() {
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
+    if (activeView !== "etf-financials") return;
     const controller = new AbortController();
     setLoading(true);
     setError(null);
@@ -58,7 +68,7 @@ export function IndustryFinancialsClient() {
       .catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : tr("行业财务加载失败")); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [etf, quarters, membership, period, retry, tr]);
+  }, [activeView, etf, quarters, membership, period, retry, tr]);
 
   const selectPeriod = useCallback((value: string) => setPeriod(value), []);
   const selectedPeriod = period ?? data?.latestPeriod ?? "";
@@ -82,12 +92,59 @@ export function IndustryFinancialsClient() {
   ], [views, tr]);
   function resetSelection() { setData(null); setPeriod(null); }
 
+  const switchView = (next: IndustryPageView) => {
+    setPageView(next);
+    const url = new URL(window.location.href);
+    if (next === "valuation") url.searchParams.set("view", "valuation");
+    else url.searchParams.delete("view");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  };
+
   return <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-3 py-5 sm:px-6">
     <header className="flex flex-wrap items-start justify-between gap-3">
-      <div><p className="text-xs text-fs-muted">{tr("美股 / 行业 ETF 财务观察")}</p><h1 className="mt-1 text-2xl font-semibold tracking-tight text-fs-text">{tr("美股行业")}</h1><p className="mt-1 text-sm text-fs-muted">{tr("追踪行业营收、盈利能力与现金流的历史变化")}</p></div>
+      <div>
+        <p className="text-xs text-fs-muted">{activeView === "valuation" ? tr("美股 / GICS 子行业估值方法与模板跟踪") : tr("美股 / 行业 ETF 财务观察")}</p>
+        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-fs-text">{tr("美股行业")}</h1>
+        <p className="mt-1 text-sm text-fs-muted">{activeView === "valuation" ? tr("梳理 11 大行业下各子行业适用估值方法、标普 500 成分及股票数据跟踪模板") : tr("追踪行业营收、盈利能力与现金流的历史变化")}</p>
+      </div>
       <div className="flex min-h-11 items-center gap-3 text-xs text-fs-muted"><span className="rounded bg-fs-accent-soft px-2 py-1 text-fs-accent-text">{tr("日批更新")}</span>{features.can("equity-sectors") ? <Link href="/equity/sectors" className="py-2 text-fs-accent-text hover:underline">{tr("美股历史 →")}</Link> : null}</div>
     </header>
 
+    {canUseValuationMap ? (
+      <div role="tablist" aria-label={tr("美股行业观察视角")} className="grid grid-cols-2 gap-1 rounded-lg border border-fs-border bg-fs-elevated/50 p-1 sm:inline-flex sm:w-fit">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeView === "etf-financials"}
+          onClick={() => switchView("etf-financials")}
+          className={`min-h-10 rounded-md px-4 text-xs font-medium transition sm:min-h-9 sm:text-sm ${
+            activeView === "etf-financials"
+              ? "bg-fs-bg font-semibold text-fs-accent-text shadow-xs ring-1 ring-fs-border"
+              : "text-fs-muted hover:text-fs-text"
+          }`}
+        >
+          {tr("行业 ETF 财务观察")}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeView === "valuation"}
+          onClick={() => switchView("valuation")}
+          className={`min-h-10 rounded-md px-4 text-xs font-medium transition sm:min-h-9 sm:text-sm ${
+            activeView === "valuation"
+              ? "bg-fs-bg font-semibold text-fs-accent-text shadow-xs ring-1 ring-fs-border"
+              : "text-fs-muted hover:text-fs-text"
+          }`}
+        >
+          {tr("子行业估值与模板")}
+        </button>
+      </div>
+    ) : null}
+
+    {activeView === "valuation" ? (
+      <SubIndustryValuationView />
+    ) : (
+      <>
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <label className="flex min-w-0 flex-col gap-1 text-xs text-fs-muted">{tr("观察行业 / 可交易 ETF")}<select className={control} value={etf} onChange={event => { resetSelection(); setEtf(event.target.value); }}>{GICS_SECTOR_DEFS.map(row => <option key={row.etf} value={row.etf}>{tr(row.nameZh)} · {row.etf}</option>)}</select></label>
       <label className="flex min-w-0 flex-col gap-1 text-xs text-fs-muted">{tr("财务口径")}<select className={control} value={basis} onChange={event => setBasis(event.target.value as FinancialBasis)}><option value="TTM">{tr("TTM · 最近四季")}</option><option value="Q">{tr("单季")}</option></select></label>
@@ -137,5 +194,7 @@ export function IndustryFinancialsClient() {
       </section>
       <details className="border-t border-fs-border pt-3 text-xs leading-6 text-fs-muted"><summary className="min-h-11 cursor-pointer py-2 text-fs-accent-text">{tr("统计口径与数据说明")}</summary><p>{tr("分类对应11只 Select Sector SPDR ETF。成分来自官方持仓归档，不以证券主档的行业标签替代。公司按 CIK 去重，权重合并；未识别持仓仍计入覆盖分母。")}</p><p>{tr("营收同比采用本期与上年同期都有值的同一批公司；净利率使用营收和净利润同时有效的公司。经营现金流与资本开支分别统计，自由现金流使用两项齐全的公司。TTM 在财年末优先使用已核实的完整年报；其他季度须有连续四季，缺季留空。年报不补单季，也不延用到其他季度。覆盖不足时，数值仅代表已覆盖样本，不能视为完整行业。")}</p><p>{tr("金额为已有 SEC 标准化美元数据，展示单位为十亿美元。自然季度按公司实际财季末归组，不代表所有公司起止日期完全一致。当前重述值不等于当时已知值；历史持仓口径也不是 PIT 财务回测。")}</p><p>{tr("金融及房地产行业的现金流指标可比性有限，未补齐行业专属科目前不据此评价经营优劣。页面只读取数据库，不触发全行业外部抓取；入库后最多约5分钟缓存更新。")}</p></details>
     </> : null}
+    </>
+    )}
   </div>;
 }

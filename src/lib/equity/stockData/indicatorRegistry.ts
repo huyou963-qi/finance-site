@@ -42,7 +42,7 @@ export type GrowthField = "revenueYoY" | "epsYoY" | "revenueAccel";
 
 /** 估值：全部由 factorCompute.computeFundamentalFactors 的收益率口径换算，市值取截止日 */
 export type ValuationField =
-  | "marketCap" | "pe" | "pb" | "ps" | "evToOcf" | "evToEbitda"
+  | "marketCap" | "pe" | "pb" | "ps" | "evToSales" | "evToOcf" | "evToEbitda" | "pToFfo"
   | "earningsYield" | "fcfYield" | "dividendYield" | "buybackYield";
 
 export type PriceField = "close" | "rangeReturn" | "rangeAmount" | "rangeTurnover";
@@ -189,8 +189,10 @@ export const INDICATORS: readonly RegisteredIndicator[] = [
   valuation("pe", "市盈率 PE（TTM）", "multiple", "截止日市值 / 截止日前已披露的滚动 4 季净利润；亏损为负"),
   valuation("pb", "市净率 PB", "multiple", "截止日市值 / 截止日前已披露的最新股东权益"),
   valuation("ps", "市销率 PS（TTM）", "multiple", "截止日市值 / 截止日前已披露的滚动 4 季营收"),
+  valuation("evToSales", "EV / 营收（TTM）", "multiple", "（市值 + 长期债务 − 现金）/ 滚动 4 季营收；EV 或营收 ≤ 0 时留空"),
   valuation("evToOcf", "EV / 经营现金流（TTM）", "multiple", "（市值 + 长期债务 − 现金）/ 滚动 4 季经营现金流"),
   valuation("evToEbitda", "EV / EBITDA（TTM）", "multiple", "（市值 + 长期债务 − 现金）/ 滚动 4 季推导 EBITDA（EBIT + 折旧摊销）；EBITDA ≤ 0 时留空"),
+  valuation("pToFfo", "市价 / FFO（TTM）", "multiple", "REIT 常用：截止日市值 / 滚动 4 季 FFO（净利润 + 折旧摊销 − 投资损益）；FFO ≤ 0 时留空"),
   valuation("earningsYield", "盈利收益率（E/P）", "pct", "滚动 4 季净利润 / 截止日市值，即 PE 的倒数"),
   valuation("fcfYield", "自由现金流收益率", "pct", "滚动 4 季（经营现金流 − 资本开支）/ 截止日市值"),
   valuation("dividendYield", "股息率（TTM）", "pct", "滚动 4 季分红 / 截止日市值"),

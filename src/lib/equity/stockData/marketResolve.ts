@@ -7,8 +7,10 @@
  */
 
 import { computeDerivedEbitdaTtm } from "@/lib/equity/fundamentalRatios";
+import { ffoOf, type OverviewQuarter } from "@/lib/equity/overviewDimensions";
 import { adjustDailyBars, sanitizeRawDailyBars, type RawDailyBar, type SplitEvent } from "@/lib/equity/priceAdjustment";
 import { formatSharesAnomalySummary } from "@/lib/equity/sharesValidation";
+import { computeTtm } from "@/lib/equity/ttm";
 import {
   MAX_QUARTER_STALE_DAYS,
   buildBenchmarkReturns,
@@ -287,6 +289,19 @@ export function createMarketResolver(input: MarketInput, ctx: MarketContext) {
       case "pb": return inverse("bookYield");
       case "ps": return inverse("salesYield");
       case "evToOcf": return inverse("ocfToEv");
+      case "evToSales": {
+        const latest = pit.latestQuarter;
+        if (!latest || pit.marketCap == null || pit.marketCap <= 0) {
+          return { v: null, s: "noValue", p: label };
+        }
+        const staleDays = (Date.parse(`${calcAsOf}T00:00:00Z`) - Date.parse(`${latest.fiscalDate}T00:00:00Z`)) / DAY_MS;
+        if (staleDays > MAX_QUARTER_STALE_DAYS) return { v: null, s: "noValue", p: label };
+        const ev = pit.marketCap + (latest.longTermDebt ?? 0) - (latest.cash ?? 0);
+        const ttm = computeTtm(pit.quarters);
+        return ev > 0 && ttm?.revenue != null && ttm.revenue > 0
+          ? withStale({ ...ok(ev / ttm.revenue, label), ...basisMeta }, stale)
+          : { v: null, s: "noValue", p: label };
+      }
       case "evToEbitda": {
         const latest = pit.latestQuarter;
         if (!latest || pit.marketCap == null || pit.marketCap <= 0) {
@@ -298,6 +313,18 @@ export function createMarketResolver(input: MarketInput, ctx: MarketContext) {
         const ebitdaTtm = computeDerivedEbitdaTtm(pit.quarters, pit.quarters.length - 1);
         return ev > 0 && ebitdaTtm != null && ebitdaTtm > 0
           ? withStale({ ...ok(ev / ebitdaTtm, label), ...basisMeta }, stale)
+          : { v: null, s: "noValue", p: label };
+      }
+      case "pToFfo": {
+        const latest = pit.latestQuarter;
+        if (!latest || pit.marketCap == null || pit.marketCap <= 0) {
+          return { v: null, s: "noValue", p: label };
+        }
+        const staleDays = (Date.parse(`${calcAsOf}T00:00:00Z`) - Date.parse(`${latest.fiscalDate}T00:00:00Z`)) / DAY_MS;
+        if (staleDays > MAX_QUARTER_STALE_DAYS) return { v: null, s: "noValue", p: label };
+        const ffoTtm = computeFfoTtm(pit.quarters);
+        return ffoTtm != null && ffoTtm > 0
+          ? withStale({ ...ok(pit.marketCap / ffoTtm, label), ...basisMeta }, stale)
           : { v: null, s: "noValue", p: label };
       }
       default: return direct(field);
@@ -386,4 +413,21 @@ export function createMarketResolver(input: MarketInput, ctx: MarketContext) {
   return { trend, priceCell, valuation, technical, insider, institutional };
 }
 
+/** 滚动 4 季总 FFO（NAREIT 简化口径：净利润 + 折旧摊销 − 投资损益），沿用 computeTtm 的 4 季连续性校验 */
+export function computeFfoTtm(
+  quarters: readonly (OverviewQuarter & Parameters<typeof computeTtm>[0][number])[],
+): number | null {
+  const sorted = [...quarters].sort((a, b) => a.fiscalDate.localeCompare(b.fiscalDate));
+  if (!computeTtm(sorted)) return null;
+  const last4 = sorted.slice(-4);
+  let total = 0;
+  for (const q of last4) {
+    const v = ffoOf(q);
+    if (v == null || !Number.isFinite(v)) return null;
+    total += v;
+  }
+  return total;
+}
+
 export type MarketResolver = ReturnType<typeof createMarketResolver>;
+

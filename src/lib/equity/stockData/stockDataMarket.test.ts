@@ -405,3 +405,72 @@ test("institutional resolver respects PIT visibility, adequate period gating, an
   assert.equal(etf.institutional("ownershipPct", { asOf: { kind: "latest" } }).s, "notApplicable");
   assert.equal(etf.institutional("holderCount", { asOf: { kind: "latest" } }).v, 135);
 });
+
+test("valuation: evToSales and pToFfo follow PIT EV, 4-quarter continuity, and staleness guards", () => {
+  const makeQuarter = (period: string, fiscalDate: string, extra?: Partial<PitEquityRow["quarters"][number]>) => ({
+    period,
+    fiscalDate,
+    firstReportedAt: fiscalDate,
+    revenue: 250_000_000,
+    netIncome: 40_000_000,
+    eps: 0.4,
+    ocf: 70_000_000,
+    capex: 10_000_000,
+    dividendsPaid: 20_000_000,
+    buybackPaid: 0,
+    totalAssets: 2_000_000_000,
+    totalLiabilities: 1_000_000_000,
+    equity: 1_000_000_000,
+    longTermDebt: 600_000_000,
+    cash: 100_000_000,
+    sharesOutstanding: 100_000_000,
+    grossMargin: 0.6,
+    opMargin: 0.25,
+    revenueYoY: 0.12,
+    epsYoY: 0.15,
+    lines: { depreciationAmortization: 30_000_000, investmentGains: 5_000_000 },
+    sharesAnomaly: null,
+    ...extra,
+  });
+  const quarters = [
+    makeQuarter("2025Q3", "2025-09-30"),
+    makeQuarter("2025Q4", "2025-12-31"),
+    makeQuarter("2026Q1", "2026-03-31"),
+    makeQuarter("2026Q2", "2026-06-30"),
+  ];
+  // marketCap = 2.5B, longTermDebt = 0.6B, cash = 0.1B → EV = 3.0B
+  // TTM revenue = 4 × 250M = 1.0B → EV/Sales = 3.0x
+  // Single quarter FFO = 40M + 30M - 5M = 65M → TTM FFO = 260M → P/FFO = 2500M / 260M
+  const pit: PitEquityRow = {
+    symbol: "PLD",
+    quarters,
+    latestQuarter: quarters[3]!,
+    close: 25,
+    closeDate: "2026-08-15",
+    sharesCurrent: 100_000_000,
+    sharesBasis: "outstanding",
+    sharesAnomaly: null,
+    marketCap: 2_500_000_000,
+  };
+  const resolver = createMarketResolver(
+    { bars: [], splits: [], pitByDate: new Map([["2026-08-15", pit]]), isFund: false },
+    { today: "2026-08-15", benchmark: null },
+  );
+  const evSales = resolver.valuation("evToSales", { asOf: { kind: "date", date: "2026-08-15" } });
+  assert.equal(evSales.s, "ok");
+  assert.ok(Math.abs((evSales.v as number) - 3.0) < 1e-12);
+
+  const pFfo = resolver.valuation("pToFfo", { asOf: { kind: "date", date: "2026-08-15" } });
+  assert.equal(pFfo.s, "ok");
+  assert.ok(Math.abs((pFfo.v as number) - 2_500_000_000 / 260_000_000) < 1e-12);
+
+  // 缺折旧摊销时不出 FFO，避免退化成 PE
+  const noDaQuarters = quarters.map((q) => ({ ...q, lines: {} }));
+  const noDaPit: PitEquityRow = { ...pit, quarters: noDaQuarters, latestQuarter: noDaQuarters[3]! };
+  const noDaResolver = createMarketResolver(
+    { bars: [], splits: [], pitByDate: new Map([["2026-08-15", noDaPit]]), isFund: false },
+    { today: "2026-08-15", benchmark: null },
+  );
+  assert.equal(noDaResolver.valuation("pToFfo", { asOf: { kind: "date", date: "2026-08-15" } }).s, "noValue");
+});
+
