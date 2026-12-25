@@ -3,7 +3,6 @@
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CommonLinksMenu } from "@/components/CommonLinksMenu";
 import { ReportBugButton } from "@/components/errors/ReportBugButton";
 import { UserAccountMenu } from "@/components/UserAccountMenu";
 import { IconClose, IconMenu } from "@/components/mobile/mobileIcons";
@@ -18,20 +17,10 @@ const linkBase =
 /** 字号与内边距：英文标签更长，较窄的桌面宽度下收紧一点，避免顶栏折成两行 */
 const linkSize = {
   zh: "px-2.5 text-[15px] tracking-[0.025em] after:left-2.5 after:right-2.5",
-  en: "px-1.5 text-[14px] tracking-normal after:left-1.5 after:right-1.5 2xl:px-2.5 2xl:text-[15px] 2xl:after:left-2.5 2xl:after:right-2.5",
+  en: "px-2 text-[14px] tracking-normal after:left-2 after:right-2 2xl:px-2.5 2xl:text-[15px] 2xl:after:left-2.5 2xl:after:right-2.5",
 } as const;
 
-const TOOL_LINKS = [
-  { href: "/ai-connections", labelKey: "aiConnections", featureId: "research-mcp" },
-  { href: "/markets-tools", labelKey: "toolKlineRange", featureId: "tools-kline-range" },
-  {
-    href: "/tools/statistical-analysis",
-    labelKey: "toolStatisticalAnalysis",
-    featureId: "tools-statistical-analysis",
-  },
-] as const;
-
-/** 量化下的分页：顶栏「量化」入口指向第一个可见项 */
+/** 量化下的分页：顶栏「量化」入口指向第一个可见项，页内通过侧边栏切换 */
 const QUANT_LINKS = [
   { href: "/quant/regime", featureId: "quant-regime" },
   { href: "/quant/factor-research", featureId: "quant-factor-research" },
@@ -40,55 +29,26 @@ const QUANT_LINKS = [
   { href: "/quant/robustness", featureId: "quant-robustness" },
 ] as const;
 
-/** 指标预测下的分页：顶栏「指标预测」入口指向第一个可见项 */
+/** 指标预测下的分页：宏观下拉里的「指标预测」入口指向第一个可见项 */
 const FORECAST_LINKS = [
   { href: "/forecast/us-cpi", featureId: "forecast-us-cpi" },
   { href: "/forecast/us-nfp", featureId: "forecast-us-nfp" },
   { href: "/forecast/us-gdp", featureId: "forecast-us-gdp" },
 ] as const;
 
-/** 顶栏主入口：featureId 由管理员在 /admin/feature-access 控制可见性 */
-const MAIN_LINKS = [
-  { featureId: "markets", href: "/markets", labelKey: "markets", match: ["/markets", "/equity/stocks"] },
-  { featureId: "macro", href: "/macro", labelKey: "macro", match: ["/macro"] },
-  {
-    featureId: "equity-industries",
-    href: "/equity/industries",
-    labelKey: "equityIndustries",
-    match: ["/equity/industries"],
-  },
-  {
-    featureId: "equity-sectors",
-    href: "/equity/sectors",
-    labelKey: "equitySectors",
-    match: ["/equity/sectors"],
-  },
-  {
-    featureId: "equity-ownership",
-    href: "/equity/ownership",
-    labelKey: "equityOwnership",
-    match: ["/equity/ownership"],
-  },
-  {
-    featureId: "equity-institutions",
-    href: "/equity/institutions",
-    labelKey: "equityInstitutions",
-    match: ["/equity/institutions"],
-  },
-  {
-    featureId: "equity-stock-data",
-    href: "/equity/data",
-    labelKey: "equityStockData",
-    match: ["/equity/data"],
-  },
-  {
-    featureId: "investments",
-    href: "/investments",
-    labelKey: "investments",
-    match: ["/investments"],
-  },
-  { featureId: "events", href: "/events", labelKey: "events", match: ["/events"] },
-  { featureId: "weekly", href: "/weekly", labelKey: "weekly", match: ["/weekly"] },
+const EQUITY_LINKS = [
+  { href: "/equity/data", labelKey: "equityStockData", featureId: "equity-stock-data", match: ["/equity/data"] },
+  { href: "/equity/industries", labelKey: "equityIndustries", featureId: "equity-industries", match: ["/equity/industries"] },
+  { href: "/equity/sectors", labelKey: "equitySectors", featureId: "equity-sectors", match: ["/equity/sectors"] },
+  { href: "/equity/ownership", labelKey: "equityOwnership", featureId: "equity-ownership", match: ["/equity/ownership"] },
+  { href: "/equity/institutions", labelKey: "equityInstitutions", featureId: "equity-institutions", match: ["/equity/institutions"] },
+  { href: "/investments", labelKey: "investments", featureId: "investments", match: ["/investments"] },
+] as const;
+
+const TOOL_LINKS = [
+  { href: "/ai-connections", labelKey: "aiConnections", featureId: "research-mcp" },
+  { href: "/markets-tools", labelKey: "toolKlineRange", featureId: "tools-kline-range" },
+  { href: "/tools/statistical-analysis", labelKey: "toolStatisticalAnalysis", featureId: "tools-statistical-analysis" },
 ] as const;
 
 const QUANT_MATCH = [
@@ -103,7 +63,7 @@ const QUANT_MATCH = [
 /** 已上线的 Pro 专属功能、当前身份无权时，在入口旁加的小标记 */
 function ProMark() {
   return (
-    <span className="ml-1 rounded-sm bg-linear-to-r from-[#00c8ad] to-[#075f78] px-1 text-[10px] font-semibold leading-4 tracking-normal text-white">
+    <span className="ml-1.5 rounded-sm bg-linear-to-r from-[#00c8ad] to-[#075f78] px-1 text-[10px] font-semibold leading-4 tracking-normal text-white">
       Pro
     </span>
   );
@@ -113,33 +73,53 @@ function matchesAny(pathname: string, bases: readonly string[]): boolean {
   return bases.some((b) => pathname === b || pathname.startsWith(`${b}/`));
 }
 
-type MobileNavLink = { href: string; label: string; active: boolean; pro?: boolean };
+type NavLeaf = {
+  href: string;
+  label: string;
+  active: boolean;
+  pro?: boolean;
+};
 
-/** 手机端（< 768px）导航抽屉：顶栏入口收进右侧抽屉 */
+type NavEntry =
+  | { kind: "link"; id: string; item: NavLeaf }
+  | { kind: "group"; id: string; label: string; active: boolean; items: NavLeaf[] };
+
+/** 如果某分组当前只有 1 个可见项，自动降级为直达链接；0 项则返回 null */
+function toNavEntry(id: string, label: string, items: NavLeaf[]): NavEntry | null {
+  if (items.length === 0) return null;
+  if (items.length === 1) return { kind: "link", id, item: items[0] };
+  return {
+    kind: "group",
+    id,
+    label,
+    active: items.some((i) => i.active),
+    items,
+  };
+}
+
+/** 手机端（< 768px）导航抽屉：与桌面端保持完全一致的分组结构 */
 function MobileNavDrawer({
   open,
   onClose,
-  links,
-  toolLinks,
+  entries,
   showLanguage,
 }: {
   open: boolean;
   onClose: () => void;
-  links: MobileNavLink[];
-  toolLinks: MobileNavLink[];
+  entries: NavEntry[];
   showLanguage: boolean;
 }) {
   const t = useTranslations("nav");
   const tLang = useTranslations("language");
   if (!open) return null;
 
-  const row = (item: MobileNavLink) => (
+  const row = (item: NavLeaf) => (
     <Link
       key={item.href}
       href={item.href}
       onClick={onClose}
       aria-current={item.active ? "page" : undefined}
-      className={`flex h-12 items-center rounded-lg px-3 text-base transition ${
+      className={`flex h-11 items-center rounded-lg px-3 text-base transition ${
         item.active
           ? "bg-fs-accent-soft font-semibold text-fs-accent-text"
           : "text-fs-text active:bg-fs-elevated"
@@ -174,13 +154,18 @@ function MobileNavDrawer({
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2">
-          <div className="flex flex-col gap-0.5">{links.map(row)}</div>
-          {toolLinks.length > 0 ? (
-            <>
-              <p className="mt-3 px-3 pb-1 text-xs font-medium text-fs-muted">{t("tools")}</p>
-              <div className="flex flex-col gap-0.5">{toolLinks.map(row)}</div>
-            </>
-          ) : null}
+          <div className="flex flex-col gap-1">
+            {entries.map((entry) =>
+              entry.kind === "link" ? (
+                <div key={entry.id}>{row(entry.item)}</div>
+              ) : (
+                <div key={entry.id} className="pt-2 first:pt-0">
+                  <p className="px-3 pb-1 text-xs font-medium text-fs-muted">{entry.label}</p>
+                  <div className="flex flex-col gap-0.5">{entry.items.map(row)}</div>
+                </div>
+              ),
+            )}
+          </div>
           <div className="mx-3 my-3 h-px bg-fs-border" />
           {row({ href: "/pricing", label: t("proMembership"), active: false })}
           {showLanguage ? (
@@ -199,24 +184,13 @@ function MobileNavDrawer({
 export function SiteHeaderNav() {
   const pathname = useLocalePathname();
   const [me, setMe] = useState<{ username: string; role: "admin" | "user" } | null>(null);
-  const [toolsOpen, setToolsOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const toolsRef = useRef<HTMLDivElement>(null);
+  const navGroupRef = useRef<HTMLDivElement>(null);
   const features = useVisibleFeatures();
   const t = useTranslations("nav");
   const locale = useLocale();
   const showLanguage = features.can(ENGLISH_FEATURE_ID);
-
-  const articlesActive = matchesAny(pathname, ["/articles"]);
-  const quantActive = matchesAny(pathname, QUANT_MATCH);
-  const visibleTools = TOOL_LINKS.filter((t) => features.can(t.featureId));
-  const toolsActive = matchesAny(
-    pathname,
-    TOOL_LINKS.map((t) => t.href),
-  );
-  const quantHref = QUANT_LINKS.find((q) => features.can(q.featureId))?.href ?? null;
-  const forecastActive = matchesAny(pathname, ["/forecast"]);
-  const forecastHref = FORECAST_LINKS.find((f) => features.can(f.featureId))?.href ?? null;
 
   useEffect(() => {
     fetch("/api/auth/me", { cache: "no-store" })
@@ -229,18 +203,25 @@ export function SiteHeaderNav() {
   }, [pathname]);
 
   useEffect(() => {
-    setToolsOpen(false);
+    setOpenMenu(null);
     setMobileNavOpen(false);
   }, [pathname]);
 
   useEffect(() => {
-    if (!toolsOpen) return;
+    if (!openMenu) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (!toolsRef.current?.contains(e.target as Node)) setToolsOpen(false);
+      if (!navGroupRef.current?.contains(e.target as Node)) setOpenMenu(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenMenu(null);
     };
     document.addEventListener("mousedown", onPointerDown);
-    return () => document.removeEventListener("mousedown", onPointerDown);
-  }, [toolsOpen]);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenu]);
 
   const isAdmin = me?.role === "admin";
 
@@ -251,140 +232,203 @@ export function SiteHeaderNav() {
         : "text-fs-muted hover:text-[#062f42]"
     }`;
 
-  // 主入口顺序：行情、宏观、指标预测、美股行业、美股历史、持股监控、机构持仓、股票数据、投资记录、量化、时间线、
-  // AI周度观察、文章。指标预测与量化是带分页的分组入口，插在对应位置。
-  const marketAndMacroLinks = MAIN_LINKS.slice(0, 2);
-  const beforeQuant = MAIN_LINKS.slice(2, 8);
-  const afterQuant = MAIN_LINKS.slice(8);
+  // 1. 行情（直达）
+  const marketsEntry: NavEntry | null = features.can("markets")
+    ? {
+        kind: "link",
+        id: "markets",
+        item: {
+          href: "/markets",
+          label: t("markets"),
+          active: matchesAny(pathname, ["/markets", "/equity/stocks"]),
+          pro: features.locked("markets"),
+        },
+      }
+    : null;
 
-  const renderMain = (items: readonly (typeof MAIN_LINKS)[number][]) =>
-    items
-      .filter((item) => features.can(item.featureId))
-      .map((item) => {
-        const active = matchesAny(pathname, item.match);
-        return (
-          <Link
-            key={item.href}
-            href={item.href}
-            className={linkClass(active)}
-            aria-current={active ? "page" : undefined}
-          >
-            {t(item.labelKey)}
-            {features.locked(item.featureId) ? <ProMark /> : null}
-          </Link>
-        );
-      });
-
-  const mainMobileLinks = (items: readonly (typeof MAIN_LINKS)[number][]): MobileNavLink[] =>
-    items
-      .filter((item) => features.can(item.featureId))
-      .map((item) => ({
-        href: item.href,
-        label: t(item.labelKey),
-        active: matchesAny(pathname, item.match),
-        pro: features.locked(item.featureId),
-      }));
-
-  const mobileLinks: MobileNavLink[] = [
-    ...mainMobileLinks(marketAndMacroLinks),
-    ...(forecastHref ? [{ href: forecastHref, label: t("forecast"), active: forecastActive }] : []),
-    ...mainMobileLinks(beforeQuant),
-    ...(quantHref ? [{ href: quantHref, label: t("quant"), active: quantActive }] : []),
-    ...mainMobileLinks(afterQuant),
-    ...(features.can("articles") || isAdmin
+  // 2. 宏观（下拉：宏观数据、指标预测）
+  const forecastHref = FORECAST_LINKS.find((f) => features.can(f.featureId))?.href ?? null;
+  const macroItems: NavLeaf[] = [
+    ...(features.can("macro")
       ? [
           {
-            href: isAdmin ? "/articles/editor" : "/articles",
-            label: isAdmin ? t("publishArticle") : t("articles"),
-            active: articlesActive,
+            href: "/macro",
+            label: t("macro"),
+            active: matchesAny(pathname, ["/macro"]),
+            pro: features.locked("macro"),
+          },
+        ]
+      : []),
+    ...(forecastHref
+      ? [
+          {
+            href: forecastHref,
+            label: t("forecast"),
+            active: matchesAny(pathname, ["/forecast"]),
           },
         ]
       : []),
   ];
-  const mobileToolLinks: MobileNavLink[] = visibleTools.map((item) => ({
-    href: item.href,
-    label: t(item.labelKey),
-    active: matchesAny(pathname, [item.href]),
-    pro: features.locked(item.featureId),
-  }));
+  const macroEntry = toNavEntry("macro", t("macroGroup"), macroItems);
+
+  // 3. 美股（下拉：股票数据、美股行业、美股历史、持股监控、机构持仓、投资记录）
+  const equityItems: NavLeaf[] = EQUITY_LINKS.filter((item) => features.can(item.featureId)).map(
+    (item) => ({
+      href: item.href,
+      label: t(item.labelKey),
+      active: matchesAny(pathname, item.match),
+      pro: features.locked(item.featureId),
+    }),
+  );
+  const equityEntry = toNavEntry("equity", t("equityGroup"), equityItems);
+
+  // 4. 量化（直达，页内侧边栏切换）
+  const quantHref = QUANT_LINKS.find((q) => features.can(q.featureId))?.href ?? null;
+  const quantEntry: NavEntry | null = quantHref
+    ? {
+        kind: "link",
+        id: "quant",
+        item: {
+          href: quantHref,
+          label: t("quant"),
+          active: matchesAny(pathname, QUANT_MATCH),
+        },
+      }
+    : null;
+
+  // 5. 研究（下拉：AI周度观察、专题文章、时间线、管理员发布文章）
+  const articleEditorActive = matchesAny(pathname, ["/articles/editor"]);
+  const articlesListActive = matchesAny(pathname, ["/articles"]) && !articleEditorActive;
+  const researchItems: NavLeaf[] = [
+    ...(features.can("weekly")
+      ? [
+          {
+            href: "/weekly",
+            label: t("weekly"),
+            active: matchesAny(pathname, ["/weekly"]),
+            pro: features.locked("weekly"),
+          },
+        ]
+      : []),
+    ...(features.can("articles")
+      ? [
+          {
+            href: "/articles",
+            label: t("articles"),
+            active: articlesListActive,
+            pro: features.locked("articles"),
+          },
+        ]
+      : []),
+    ...(features.can("events")
+      ? [
+          {
+            href: "/events",
+            label: t("events"),
+            active: matchesAny(pathname, ["/events"]),
+            pro: features.locked("events"),
+          },
+        ]
+      : []),
+    ...(isAdmin
+      ? [
+          {
+            href: "/articles/editor",
+            label: t("publishArticle"),
+            active: articleEditorActive,
+          },
+        ]
+      : []),
+  ];
+  const researchEntry = toNavEntry("research", t("researchGroup"), researchItems);
+
+  // 6. 工具（下拉：AI 数据连接、K线区间统计、统计分析）
+  const toolItems: NavLeaf[] = TOOL_LINKS.filter((item) => features.can(item.featureId)).map(
+    (item) => ({
+      href: item.href,
+      label: t(item.labelKey),
+      active: matchesAny(pathname, [item.href]),
+      pro: features.locked(item.featureId),
+    }),
+  );
+  const toolsEntry = toNavEntry("tools", t("tools"), toolItems);
+
+  const entries: NavEntry[] = [
+    marketsEntry,
+    macroEntry,
+    equityEntry,
+    quantEntry,
+    researchEntry,
+    toolsEntry,
+  ].filter((e): e is NavEntry => e !== null);
 
   return (
     <nav className="flex min-w-0 flex-1 items-center gap-1">
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 max-md:hidden">
-        {renderMain(marketAndMacroLinks)}
-        {forecastHref ? (
-          <Link
-            href={forecastHref}
-            className={linkClass(forecastActive)}
-            aria-current={forecastActive ? "page" : undefined}
-          >
-            {t("forecast")}
-          </Link>
-        ) : null}
-        {renderMain(beforeQuant)}
-        {quantHref ? (
-          <Link
-            href={quantHref}
-            className={linkClass(quantActive)}
-            aria-current={quantActive ? "page" : undefined}
-          >
-            {t("quant")}
-          </Link>
-        ) : null}
-        {renderMain(afterQuant)}
-        {features.can("articles") || isAdmin ? (
-          <Link
-            href={isAdmin ? "/articles/editor" : "/articles"}
-            className={linkClass(articlesActive)}
-            aria-current={articlesActive ? "page" : undefined}
-          >
-            {isAdmin ? t("publishArticle") : t("articles")}
-          </Link>
-        ) : null}
-        {visibleTools.length > 0 ? (
-          <div ref={toolsRef} className="relative">
-            <button
-              type="button"
-              aria-haspopup="menu"
-              aria-expanded={toolsOpen}
-              onClick={() => setToolsOpen((v) => !v)}
-              className={linkClass(toolsActive)}
-            >
-              {t("tools")}
-              <span className="ml-0.5 text-[10px] opacity-70" aria-hidden>
-                ▾
-              </span>
-            </button>
-            {toolsOpen ? (
-              <div
-                role="menu"
-                className="absolute left-0 top-full z-50 mt-1 min-w-[9.5rem] rounded-md border border-fs-border bg-fs-elevated py-1 shadow-lg"
+      <div
+        ref={navGroupRef}
+        className="flex min-w-0 flex-1 flex-wrap items-center gap-1 max-md:hidden"
+      >
+        {entries.map((entry) => {
+          if (entry.kind === "link") {
+            return (
+              <Link
+                key={entry.id}
+                href={entry.item.href}
+                className={linkClass(entry.item.active)}
+                aria-current={entry.item.active ? "page" : undefined}
               >
-                {visibleTools.map((item) => {
-                  const active = matchesAny(pathname, [item.href]);
-                  return (
+                {entry.item.label}
+                {entry.item.pro ? <ProMark /> : null}
+              </Link>
+            );
+          }
+          const isOpen = openMenu === entry.id;
+          return (
+            <div key={entry.id} className="relative">
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={isOpen}
+                onClick={() => setOpenMenu((cur) => (cur === entry.id ? null : entry.id))}
+                className={`${linkClass(entry.active)} cursor-pointer`}
+              >
+                {entry.label}
+                <span
+                  className={`ml-1 text-[10px] opacity-70 transition-transform ${
+                    isOpen ? "rotate-180" : ""
+                  }`}
+                  aria-hidden
+                >
+                  ▾
+                </span>
+              </button>
+              {isOpen ? (
+                <div
+                  role="menu"
+                  className="absolute left-0 top-full z-50 mt-1 min-w-[10.5rem] rounded-lg border border-fs-border bg-fs-elevated py-1 shadow-lg"
+                >
+                  {entry.items.map((item) => (
                     <Link
                       key={item.href}
                       href={item.href}
                       role="menuitem"
-                      className={`block px-3 py-1.5 text-sm transition ${
-                        active
-                          ? "bg-fs-accent-soft text-fs-accent-text"
-                          : "text-fs-text hover:bg-fs-elevated hover:text-fs-text"
+                      className={`flex items-center justify-between gap-2 whitespace-nowrap px-3.5 py-2 text-sm transition ${
+                        item.active
+                          ? "bg-fs-accent-soft font-medium text-fs-accent-text"
+                          : "text-fs-text hover:bg-fs-bg hover:text-[#062f42]"
                       }`}
-                      aria-current={active ? "page" : undefined}
-                      onClick={() => setToolsOpen(false)}
+                      aria-current={item.active ? "page" : undefined}
+                      onClick={() => setOpenMenu(null)}
                     >
-                      {t(item.labelKey)}
-                      {features.locked(item.featureId) ? <ProMark /> : null}
+                      <span>{item.label}</span>
+                      {item.pro ? <ProMark /> : null}
                     </Link>
-                  );
-                })}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-        {isAdmin ? <CommonLinksMenu me={me} /> : null}
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-1.5 max-md:gap-0.5">
         {showLanguage ? <LanguageSwitcher className="max-md:hidden" /> : null}
@@ -409,8 +453,7 @@ export function SiteHeaderNav() {
       <MobileNavDrawer
         open={mobileNavOpen}
         onClose={() => setMobileNavOpen(false)}
-        links={mobileLinks}
-        toolLinks={mobileToolLinks}
+        entries={entries}
         showLanguage={showLanguage}
       />
     </nav>

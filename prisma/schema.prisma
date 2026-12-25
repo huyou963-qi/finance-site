@@ -78,7 +78,6 @@ model User {
   recoveryRequests    AccountRecoveryRequest[]
   assetTemplateState  UserAssetTemplateState?
   macroChartPrefsRow  UserMacroChartPrefs?
-  bookmarkState       UserBookmarkState?
   marketWatchlist     UserMarketWatchlistItem[]
   marketWatchlistGroups UserMarketWatchlistGroup[]
   stockDataTemplates  UserStockDataTemplate[]
@@ -502,15 +501,6 @@ model UserStockDataTemplate {
 
   @@unique([userId, name])
   @@map("user_stock_data_template")
-  @@schema("public")
-}
-
-/// Full `BookmarkState` JSON（常用链接 / 收藏夹）
-model UserBookmarkState {
-  userId String @id
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  state  Json
-
   @@schema("public")
 }
 

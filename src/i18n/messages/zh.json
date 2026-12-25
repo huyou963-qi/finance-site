@@ -56,8 +56,10 @@
   },
   "nav": {
     "markets": "行情",
+    "macroGroup": "宏观",
     "macro": "宏观数据",
     "forecast": "指标预测",
+    "equityGroup": "美股",
     "equityIndustries": "美股行业",
     "equitySectors": "美股历史",
     "equityOwnership": "持股监控",
@@ -65,6 +67,7 @@
     "equityStockData": "股票数据",
     "investments": "投资记录",
     "quant": "量化",
+    "researchGroup": "研究",
     "events": "时间线",
     "weekly": "AI周度观察",
     "articles": "专题文章",
@@ -434,9 +437,9 @@
       },
       "standard": {
         "0": "注册即送 7 天 Pro 试用",
-        "1": "登录后保存书签与宏观图表偏好",
+        "1": "登录后保存自选与宏观图表偏好",
         "2": "有限使用选股器（不可保存策略）",
-        "3": "公开研究图表可保存为书签",
+        "3": "公开研究图表可调整区间查看",
         "4": "试用结束后 Pro 功能引导升级"
       },
       "pro": {

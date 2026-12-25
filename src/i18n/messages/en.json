@@ -56,8 +56,10 @@
   },
   "nav": {
     "markets": "Markets",
-    "macro": "Macro",
+    "macroGroup": "Macro",
+    "macro": "Macro Data",
     "forecast": "Nowcasts",
+    "equityGroup": "Equities",
     "equityIndustries": "Industries",
     "equitySectors": "Market History",
     "equityOwnership": "Insiders",
@@ -65,6 +67,7 @@
     "equityStockData": "Stock Data",
     "investments": "Investments",
     "quant": "Quant",
+    "researchGroup": "Research",
     "events": "Timeline",
     "weekly": "AI Weekly",
     "articles": "Articles",
@@ -434,9 +437,9 @@
       },
       "standard": {
         "0": "7-day Pro trial on signup",
-        "1": "Save bookmarks and macro chart settings",
+        "1": "Save watchlists and macro chart settings",
         "2": "Limited stock screener (can't save strategies)",
-        "3": "Save public research charts as bookmarks",
+        "3": "Explore interactive public research charts",
         "4": "After trial, Pro features prompt an upgrade"
       },
       "pro": {

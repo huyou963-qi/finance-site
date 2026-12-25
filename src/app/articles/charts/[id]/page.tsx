@@ -16,9 +16,9 @@ export default async function ChartPreview({ params, searchParams }: {
   const tr = await getServerTr();
   const chartId = parseChartRouteId((await params).id);
   if (!chartId) notFound();
-  const bookmarkPath = `/articles/charts/${encodeURIComponent(chartId)}`;
+  const chartPath = `/articles/charts/${encodeURIComponent(chartId)}`;
   const { startDate, endDate } = await searchParams;
-  const rangePath = startDate && endDate && researchReturnPath(`${bookmarkPath}?${new URLSearchParams({ startDate, endDate })}`);
+  const rangePath = startDate && endDate && researchReturnPath(`${chartPath}?${new URLSearchParams({ startDate, endDate })}`);
   const initialRange = rangePath && rangePath.includes("?") && startDate && endDate ? { startDate, endDate } : undefined;
-  return <main className="mx-auto w-full max-w-4xl px-4 py-6"><a className="text-sm underline" href="/macro">{tr("返回宏观数据")}</a>{chartId === PUBLIC_RESEARCH_CHART_ID && <PreviewUsage kind="chart" />}<ArticleChart chartId={chartId} bookmarkPath={bookmarkPath} initialRange={initialRange} /></main>;
+  return <main className="mx-auto w-full max-w-4xl px-4 py-6"><a className="text-sm underline" href="/macro">{tr("返回宏观数据")}</a>{chartId === PUBLIC_RESEARCH_CHART_ID && <PreviewUsage kind="chart" />}<ArticleChart chartId={chartId} initialRange={initialRange} /></main>;
 }

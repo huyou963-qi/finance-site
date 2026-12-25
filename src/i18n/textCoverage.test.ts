@@ -62,7 +62,6 @@ export const TRANSLATED_FEATURE_PATHS = [
   "src/components/articles",
   "src/app/tools",
   "src/app/markets-tools",
-  "src/components/CommonLinksMenu.tsx",
   "src/components/mobile/MobileSheet.tsx",
   "src/components/events/EventImportanceBadge.tsx",
 ];

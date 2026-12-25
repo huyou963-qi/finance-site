@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { NextRequest } from "next/server";
 import { isAllowedAnalyticsOrigin, requireSameOrigin, SameOriginError } from "./sameOrigin";
 
-function req(origin: string | null, url = "https://www.gekkotech.cn/api/tools/bookmarks") {
+function req(origin: string | null, url = "https://www.gekkotech.cn/api/tools/macro-chart-prefs") {
   const headers = new Headers();
   if (origin !== null) headers.set("origin", origin);
   return new NextRequest(url, { method: "PUT", headers });
