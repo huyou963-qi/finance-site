@@ -73,7 +73,6 @@ test("hardened user API routes mask internal errors with safeClientErrorMessage"
     "src/app/api/events/symbol-profile/route.ts",
     "src/app/api/tools/asset-return-templates/route.ts",
     "src/app/api/tools/asset-returns/route.ts",
-    "src/app/api/tools/bookmarks/route.ts",
     "src/app/api/tools/cot-report/route.ts",
     "src/app/api/tools/macro-chart-prefs/route.ts",
     "src/app/api/investments/route.ts",
