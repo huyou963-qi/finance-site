@@ -3,6 +3,7 @@
  */
 
 import { prisma } from "@/lib/prisma";
+import { createBoundedCache, estimateJsonBytes } from "@/lib/observability/boundedCache";
 import type { GicsSector } from "@/lib/equity/gicsCatalog";
 import { GICS_SECTOR_DEFS, getSectorDef } from "@/lib/equity/gicsCatalog";
 import { getDailyCloseRowsDbOnly, getLatestClosesDbOnly } from "@/lib/equity/equityPriceStore";
@@ -130,6 +131,30 @@ export async function aggregateSectorFundamentals(
         asOf: { gte: new Date(Date.now() - 550 * 86_400_000) },
       },
       orderBy: { asOf: "asc" },
+      select: {
+        symbol: true,
+        period: true,
+        asOf: true,
+        fiscalDate: true,
+        firstReportedAt: true,
+        revenue: true,
+        revenueYoY: true,
+        netIncome: true,
+        eps: true,
+        epsYoY: true,
+        ocf: true,
+        capex: true,
+        dividendsPaid: true,
+        buybackPaid: true,
+        totalAssets: true,
+        totalLiabilities: true,
+        equity: true,
+        longTermDebt: true,
+        cash: true,
+        sharesOutstanding: true,
+        grossMargin: true,
+        opMargin: true,
+      },
     });
 
     if (snaps.length) {
@@ -225,13 +250,18 @@ export async function aggregateSectorFundamentals(
   const snaps = await prisma.equityFundamentalSnapshot.findMany({
     where: { symbol: { in: symbols }, periodType: "FY" },
     orderBy: [{ asOf: "desc" }],
+    distinct: ["symbol"],
+    select: {
+      symbol: true,
+      period: true,
+      revenueYoY: true,
+      epsYoY: true,
+      pe: true,
+      grossMargin: true,
+      opMargin: true,
+    },
   });
-  const latestBySymbol = new Map<string, (typeof snaps)[number]>();
-  for (const row of snaps) {
-    if (latestBySymbol.has(row.symbol)) continue;
-    latestBySymbol.set(row.symbol, row);
-  }
-  const members: MemberRow[] = [...latestBySymbol.values()].map((r) => ({
+  const members: MemberRow[] = snaps.map((r) => ({
     symbol: r.symbol,
     revenueYoY: r.revenueYoY,
     previousRevenueYoY: null,
@@ -246,24 +276,41 @@ export async function aggregateSectorFundamentals(
   return finalizeAgg(sector, "FY", universeCount, members);
 }
 
+const sectorFundamentalsOverviewCache = createBoundedCache<
+  Omit<SectorFundamentalsAgg, "members">[]
+>({
+  name: "equity:fundamentals-overview",
+  maxEntries: 4,
+  ttlMs: 15 * 60_000,
+  maxBytes: 2 * 1024 * 1024,
+  sizeOf: estimateJsonBytes,
+});
+
+export function clearSectorFundamentalsOverviewCache(): void {
+  sectorFundamentalsOverviewCache.clear();
+}
+
 export async function aggregateAllSectorFundamentals(): Promise<
   Omit<SectorFundamentalsAgg, "members">[]
 > {
-  const out: Omit<SectorFundamentalsAgg, "members">[] = [];
-  // Production uses a deliberately small Prisma pool. Process two sectors at
-  // a time so the overview is faster than fully sequential aggregation without
-  // exhausting the pool with all 11 sectors at once.
-  for (let index = 0; index < GICS_SECTOR_DEFS.length; index += 2) {
-    const batch = await Promise.all(
-      GICS_SECTOR_DEFS.slice(index, index + 2).map(async (def) => {
-        const full = await aggregateSectorFundamentals(def.sector);
-        const { members: _members, ...rest } = full;
-        return rest;
-      }),
-    );
-    out.push(...batch);
-  }
-  return out;
+  const key = latestCompletedQuarter();
+  return sectorFundamentalsOverviewCache.getOrCompute(key, async () => {
+    const out: Omit<SectorFundamentalsAgg, "members">[] = [];
+    // Production uses a deliberately small Prisma pool. Process two sectors at
+    // a time so the overview is faster than fully sequential aggregation without
+    // exhausting the pool with all 11 sectors at once.
+    for (let index = 0; index < GICS_SECTOR_DEFS.length; index += 2) {
+      const batch = await Promise.all(
+        GICS_SECTOR_DEFS.slice(index, index + 2).map(async (def) => {
+          const full = await aggregateSectorFundamentals(def.sector);
+          const { members: _members, ...rest } = full;
+          return rest;
+        }),
+      );
+      out.push(...batch);
+    }
+    return out;
+  });
 }
 
 export type PeerQuarterMedians = {

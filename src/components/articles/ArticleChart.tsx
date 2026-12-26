@@ -6,7 +6,7 @@ import { macroPayloadToChartOption } from "@/lib/macroChartOption";
 import type { ChartData } from "@/lib/market/charts";
 import type { StoredChartReference } from "@/lib/market/attach";
 import { useTr } from "@/i18n/TextProvider";
-const ReactECharts = dynamic(() => import("echarts-for-react"), { ssr: false });
+const ReactECharts = dynamic(() => import("@/components/chart/LazyMacroECharts"), { ssr: false });
 type Response = { data: ChartData; renderMode: "live" | "snapshot"; dataCutoff: string | null; capturedAt: string; displayOptions: StoredChartReference["displayOptions"] };
 
 type DateRange = { startDate: string; endDate: string };

@@ -7,7 +7,7 @@
  * - 不用 useSearchParams，故不包 Suspense（Phase 2 陷阱 1）。
  */
 
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import type { ScreenerConfig } from "@/lib/quant/screener";

@@ -9,11 +9,12 @@
  *      `running` 记录标为 failed，防止进程异常退出或蓝绿重启后永久卡死。
  */
 
+import { AppError } from "@/lib/http/appError";
 import { createLogger } from "@/lib/observability/logger";
 
 const quantLog = createLogger("quant:run-guard");
 
-export type QuantRunKind = "backtest" | "robustness";
+export type QuantRunKind = "backtest" | "robustness" | "factor-research";
 
 export const ORPHAN_RUN_STALE_MS = 15 * 60_000;
 export const ORPHAN_REAP_INTERVAL_MS = 60_000;
@@ -56,7 +57,7 @@ export class QuantRunCoordinator {
       maxConcurrent: Math.max(1, Math.min(8, Math.floor(maxConcurrent))),
       active: new Map(),
       queue: [],
-      lastReapAt: { backtest: 0, robustness: 0 },
+      lastReapAt: { backtest: 0, robustness: 0, "factor-research": 0 },
       reapInFlight: {},
       shutdownFlushers: {},
       shutdownHooksInstalled: false,
@@ -66,6 +67,42 @@ export class QuantRunCoordinator {
   enqueue(kind: QuantRunKind, runId: string, run: () => Promise<void>): Promise<void> {
     return new Promise<void>((resolve) => {
       this.state.queue.push({ kind, runId, run, resolve });
+      this.drain();
+    });
+  }
+
+  /**
+   * 同步等待型重计算任务（如因子研究）：共享进程内并发槽并在排队过长时快速拒绝。
+   */
+  runTask<T>(
+    kind: QuantRunKind,
+    runId: string,
+    fn: () => Promise<T>,
+    options?: { maxQueued?: number },
+  ): Promise<T> {
+    const maxQueued = options?.maxQueued ?? 8;
+    if (this.state.queue.length >= maxQueued) {
+      return Promise.reject(
+        new AppError("当前量化计算队列繁忙，请稍后重试", {
+          code: "QUANT_QUEUE_BUSY",
+          status: 429,
+          expose: true,
+        }),
+      );
+    }
+    return new Promise<T>((resolve, reject) => {
+      this.state.queue.push({
+        kind,
+        runId,
+        run: async () => {
+          try {
+            resolve(await fn());
+          } catch (err) {
+            reject(err);
+          }
+        },
+        resolve: () => {},
+      });
       this.drain();
     });
   }

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
 import * as echarts from "echarts/core";
+import { useECharts } from "@/hooks/useECharts";
 import { LineChart, BarChart } from "echarts/charts";
 import {
   DataZoomComponent,
@@ -106,17 +107,7 @@ export function SectorNavChart({
     };
   }, [series, showDataZoom, zoomWindow]);
 
-  useEffect(() => {
-    if (!ref.current) return;
-    const chart = echarts.init(ref.current);
-    chart.setOption(option);
-    const onResize = () => chart.resize();
-    window.addEventListener("resize", onResize);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      chart.dispose();
-    };
-  }, [option]);
+  useECharts(ref, echarts, option);
 
   return <div ref={ref} style={{ width: "100%", height }} />;
 }
@@ -129,11 +120,8 @@ export function StyleBarChart({
   height?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!ref.current) return;
-    const chart = echarts.init(ref.current);
-    chart.setOption({
+  const option = useMemo<echarts.EChartsCoreOption>(
+    () => ({
       backgroundColor: "transparent",
       tooltip: { trigger: "axis" },
       grid: { left: 56, right: 16, top: 12, bottom: 28 },
@@ -162,14 +150,11 @@ export function StyleBarChart({
           barWidth: 36,
         },
       ],
-    });
-    const onResize = () => chart.resize();
-    window.addEventListener("resize", onResize);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      chart.dispose();
-    };
-  }, [rows]);
+    }),
+    [rows],
+  );
+
+  useECharts(ref, echarts, option);
 
   return <div ref={ref} style={{ width: "100%", height }} />;
 }

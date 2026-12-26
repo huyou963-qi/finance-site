@@ -2,12 +2,21 @@
 import { migrateLocalEventPreferences } from "@/lib/chart/localEventPreferenceMigration";
 import { useChartEvents } from "@/lib/chart/useChartEvents";
 
+import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "@/i18n/navigation";
 import { usrecSeriesToBands, type NberRecessionBand } from "@/lib/data/nberRecessionBands";
 import type { MacroPayload } from "@/lib/data/types";
-import { StockChartWorkspace } from "@/components/StockChartWorkspace";
 import { MarketsWatchlist } from "@/components/MarketsWatchlist";
+
+const StockChartWorkspace = dynamic(
+  () => import("@/components/StockChartWorkspace").then((m) => m.StockChartWorkspace),
+  {
+    ssr: false,
+    loading: () => <div className="flex min-h-[360px] flex-1 items-center justify-center text-xs text-fs-muted">…</div>,
+  },
+);
 import {
   isKlineDateInterval,
   isKlineInterval,
@@ -777,11 +786,11 @@ export function MarketsClient({ formulaIndicatorsPreview }: { formulaIndicatorsP
                 {tr(INTERVAL_LABEL[interval])}
               </span>
               {classifyChartSymbol(symbol).kind === "equity" ? (
-                <a
+                <Link
                   href={`/equity/stocks/${encodeURIComponent(symbol.trim().toUpperCase())}`}
                   className="rounded border border-fs-border px-1.5 py-0.5 text-[10px] leading-none text-fs-accent-text hover:bg-fs-accent-soft"
                   title={tr("打开个股研究页（基本面 / 同业 / 事件）")}
-                >{tr("个股研究")}</a>
+                >{tr("个股研究")}</Link>
               ) : null}
             </>
           ) : (

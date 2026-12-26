@@ -99,4 +99,36 @@ describe("createBoundedCache", () => {
       unregisterBoundedCache(name);
     }
   });
+
+  it("coalesces concurrent getOrCompute calls via single-flight and supports bypassCache", async () => {
+    const cache = createBoundedCache<number>({
+      name: "test:singleflight",
+      maxEntries: 4,
+      ttlMs: 60_000,
+      register: false,
+    });
+
+    let calls = 0;
+    const loader = async () => {
+      calls += 1;
+      await new Promise((r) => setTimeout(r, 15));
+      return calls * 10;
+    };
+
+    const [a, b, c] = await Promise.all([
+      cache.getOrCompute("k", loader),
+      cache.getOrCompute("k", loader),
+      cache.getOrCompute("k", loader),
+    ]);
+    assert.equal(calls, 1);
+    assert.deepEqual([a, b, c], [10, 10, 10]);
+
+    // Subsequent call hits cache without invoking loader
+    assert.equal(await cache.getOrCompute("k", loader), 10);
+    assert.equal(calls, 1);
+
+    // bypassCache refreshes value
+    assert.equal(await cache.getOrCompute("k", loader, { bypassCache: true }), 20);
+    assert.equal(calls, 2);
+  });
 });

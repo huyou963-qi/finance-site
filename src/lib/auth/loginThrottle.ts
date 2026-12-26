@@ -33,23 +33,47 @@ export async function checkLoginThrottle(identifier: string): Promise<void> {
   }
 }
 
-export async function recordLoginFailure(identifier: string): Promise<void> {
+export type LoginThrottleOptions = {
+  maxAttempts?: number;
+  windowMs?: number;
+};
+
+export async function recordLoginFailure(
+  identifier: string,
+  options?: LoginThrottleOptions,
+): Promise<void> {
   const key = keyHash(identifier);
+  const maxAttempts = Math.max(1, Math.floor(options?.maxAttempts ?? MAX_ATTEMPTS));
+  const windowMs = Math.max(1_000, Math.floor(options?.windowMs ?? WINDOW_MS));
   const now = new Date();
-  const record = await prisma.authAttempt.findUnique({ where: { keyHash: key } });
-  if (!record || now.getTime() - record.windowStart.getTime() > WINDOW_MS) {
-    await prisma.authAttempt.upsert({
-      where: { keyHash: key },
-      create: { keyHash: key, attempts: 1, windowStart: now },
-      update: { attempts: 1, windowStart: now, lockedUntil: null },
-    });
-    return;
-  }
-  const attempts = record.attempts + 1;
-  await prisma.authAttempt.update({
-    where: { keyHash: key },
-    data: { attempts: { increment: 1 }, lockedUntil: attempts >= MAX_ATTEMPTS ? new Date(now.getTime() + WINDOW_MS) : null },
-  });
+  const windowCutoff = new Date(now.getTime() - windowMs);
+  const lockUntil = new Date(now.getTime() + windowMs);
+  const initialLockedUntil = 1 >= maxAttempts ? lockUntil : null;
+
+  // 单条原子 UPSERT，消除高并发下 findUnique + update 导致的计数丢失与锁绕过
+  await prisma.$executeRaw`
+    INSERT INTO "public"."auth_attempt" ("key_hash", "attempts", "window_start", "locked_until")
+    VALUES (${key}, 1, ${now}, ${initialLockedUntil})
+    ON CONFLICT ("key_hash") DO UPDATE SET
+      "attempts" = CASE
+        WHEN "public"."auth_attempt"."window_start" < ${windowCutoff} THEN 1
+        ELSE "public"."auth_attempt"."attempts" + 1
+      END,
+      "window_start" = CASE
+        WHEN "public"."auth_attempt"."window_start" < ${windowCutoff} THEN ${now}
+        ELSE "public"."auth_attempt"."window_start"
+      END,
+      "locked_until" = CASE
+        WHEN (
+          CASE
+            WHEN "public"."auth_attempt"."window_start" < ${windowCutoff} THEN 1
+            ELSE "public"."auth_attempt"."attempts" + 1
+          END
+        ) >= ${maxAttempts}
+        THEN ${lockUntil}
+        ELSE NULL
+      END
+  `;
 }
 
 export async function clearLoginFailures(identifier: string): Promise<void> {

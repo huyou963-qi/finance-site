@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import {
-  getUserByRequest,
+  getAccessUserByRequest,
   getUserAccessRecord,
 } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -11,14 +11,13 @@ import { isPaidProActive, userCanAccessProFeatures } from "@/lib/billing/access"
 import { consumeBacktestCredit } from "@/lib/billing/orders";
 
 export async function requireProUser(req: NextRequest) {
-  const me = await getUserByRequest(req);
-  if (!me) {
+  const access = await getAccessUserByRequest(req);
+  if (!access) {
     const err = new Error("请先登录");
     (err as Error & { status?: number }).status = 401;
     throw err;
   }
-  const access = await getUserAccessRecord(me.id);
-  if (!access || !userCanAccessProFeatures(access)) {
+  if (!userCanAccessProFeatures(access)) {
     const err = new Error("需要 Pro 会员或试用期内访问，请前往定价页升级");
     (err as Error & { status?: number; code?: string }).status = 403;
     (err as Error & { code?: string }).code = "NEEDS_PRO";

@@ -1,27 +1,26 @@
 import { getRawDailyBarWindowsDbOnly } from "@/lib/equity/equityPriceStore";
-import { adjustDailyBars, sanitizeRawDailyBars } from "@/lib/equity/priceAdjustment";
+import { adjustDailyBars, sanitizeRawDailyBars, type RawDailyBar, type SplitEvent } from "@/lib/equity/priceAdjustment";
+import { createBoundedCache, estimateJsonBytes } from "@/lib/observability/boundedCache";
 import { applySeriesTransform, chartMetricPlan, emptyChartPoint, rebaseChartPrices, resolvedChartSeries, stockChartPoint, type ChartMetricRole, type StockChartPoint, type StockChartResult, type StockChartSeries } from "./chartSeries";
-import type { StockChart, StockChartMetric, StockChartYears } from "./chartConfig";
+import type { StockChart, StockChartYears } from "./chartConfig";
 import { getIndicator } from "./indicatorRegistry";
-import { queryStockData } from "./query";
+import { createSingleFlight, queryStockData } from "./query";
 import type { ColumnSpec, StockDataResponse } from "./types";
 
-async function readChartColumns(symbols: string[], columns: ColumnSpec[], metric: StockChartMetric): Promise<StockDataResponse> {
-  const kind = getIndicator(metric.indicatorId)!.source.kind;
-  if (kind !== "valuation" || columns.length <= 12) return queryStockData(symbols, columns, [], { dbOnly: true });
-  // Each valuation date computes its as-of fundamentals. Keep each transaction bounded.
-  const rows = new Map<string, StockDataResponse["rows"][number]>();
-  let generatedAt = "";
-  for (let i = 0; i < columns.length; i += 12) {
-    const result = await queryStockData(symbols, columns.slice(i, i + 12), [], { dbOnly: true });
-    generatedAt = result.generatedAt;
-    for (const row of result.rows) {
-      const prior = rows.get(row.symbol);
-      if (prior) Object.assign(prior.cells, row.cells);
-      else rows.set(row.symbol, { ...row, cells: { ...row.cells } });
-    }
-  }
-  return { rows: [...rows.values()], ignored: symbols.filter((symbol) => !rows.has(symbol)), generatedAt };
+type CachedDailyBars = { bars: RawDailyBar[]; splits: SplitEvent[] };
+
+const dailyBarsCache = createBoundedCache<CachedDailyBars>({
+  name: "equity:stock-chart-daily-bars",
+  maxEntries: 600,
+  ttlMs: 5 * 60_000,
+  maxBytes: 24 * 1024 * 1024,
+  sizeOf: estimateJsonBytes,
+});
+const dailyBarsSingleFlight = createSingleFlight<Awaited<ReturnType<typeof getRawDailyBarWindowsDbOnly>>>();
+
+async function readChartColumns(symbols: string[], columns: ColumnSpec[]): Promise<StockDataResponse> {
+  // 多日期 PIT 已在 buildPitRowsBatch 内合并为单事务批量取数，无需再按 12 列串行切批。
+  return queryStockData(symbols, columns, [], { dbOnly: true });
 }
 
 async function readDailyPrices(
@@ -30,14 +29,36 @@ async function readDailyPrices(
   visibleWindow: { from: string; to: string },
   fetchWindow: { from: string; to: string },
 ): Promise<StockChartResult> {
-  const { bars, splits } = await getRawDailyBarWindowsDbOnly({
-    symbols: symbols.flatMap((symbol) => [symbol, symbol.replace("-", ".")]),
-    from: new Date(fetchWindow.from + "T00:00:00Z"), to: new Date(fetchWindow.to + "T00:00:00Z"),
-  });
+  const winKey = `${fetchWindow.from}\0${fetchWindow.to}`;
+  const cachedBySymbol = new Map<string, CachedDailyBars>();
+  const missing: string[] = [];
+  for (const symbol of symbols) {
+    const hit = dailyBarsCache.get(`${symbol}\0${winKey}`);
+    if (hit) cachedBySymbol.set(symbol, hit);
+    else missing.push(symbol);
+  }
+  if (missing.length > 0) {
+    const flightKey = `${[...missing].sort().join(",")}\0${winKey}`;
+    const { bars, splits } = await dailyBarsSingleFlight.run(flightKey, () =>
+      getRawDailyBarWindowsDbOnly({
+        symbols: missing.flatMap((symbol) => [symbol, symbol.replace("-", ".")]),
+        from: new Date(fetchWindow.from + "T00:00:00Z"), to: new Date(fetchWindow.to + "T00:00:00Z"),
+      }),
+    );
+    for (const symbol of missing) {
+      const alias = symbol.replace("-", ".");
+      const selected = bars.get(symbol)?.length ? symbol : alias;
+      const entry: CachedDailyBars = {
+        bars: sanitizeRawDailyBars(bars.get(selected) ?? []),
+        splits: splits.get(selected) ?? [],
+      };
+      dailyBarsCache.set(`${symbol}\0${winKey}`, entry);
+      cachedBySymbol.set(symbol, entry);
+    }
+  }
   const points = new Map(symbols.map((symbol) => {
-    const alias = symbol.replace("-", ".");
-    const selected = bars.get(symbol)?.length ? symbol : alias;
-    const prices = adjustDailyBars(sanitizeRawDailyBars(bars.get(selected) ?? []), splits.get(selected) ?? [], chart.primary.adjust ?? "forward");
+    const entry = cachedBySymbol.get(symbol) ?? { bars: [], splits: [] };
+    const prices = adjustDailyBars(entry.bars, entry.splits, chart.primary.adjust ?? "forward");
     const byDate = new Map<string, StockChartPoint>();
     for (const bar of prices) {
       const date = new Date(bar.time * 1000).toISOString().slice(0, 10);
@@ -68,7 +89,11 @@ export async function queryStockChart(symbols: string[], chart: StockChart, year
   if (chart.mode === "history" && chart.frequency === "day") {
     return readDailyPrices(symbols, chart, primary.window, primary.fetchWindow);
   }
-  const data = await readChartColumns(symbols, primary.columns, chart.primary);
+  const secondaryPlan = chart.secondary ? chartMetricPlan(chart, chart.secondary, years, today) : null;
+  const [data, rightData] = await Promise.all([
+    readChartColumns(symbols, primary.columns),
+    secondaryPlan ? readChartColumns(symbols, secondaryPlan.columns) : Promise.resolve(null),
+  ]);
   if (chart.mode === "snapshot") {
     const bySymbol = new Map(data.rows.map((row) => [row.symbol, row.cells]));
     return {
@@ -83,12 +108,10 @@ export async function queryStockChart(symbols: string[], chart: StockChart, year
   const left = applySeriesTransform(primary.categories, leftRaw, chart.frequency, chart.primary.transform, primary.trimLeading);
   const series = [...left.series];
   let baseDate = left.baseDate;
-  if (chart.secondary) {
+  if (chart.secondary && secondaryPlan && rightData) {
     const axis: ChartMetricRole = "right";
-    const plan = chartMetricPlan(chart, chart.secondary, years, today);
-    const rightData = await readChartColumns(symbols, plan.columns, chart.secondary);
-    const rightRaw = resolvedChartSeries(symbols, chart.secondary, axis, plan.columns, rightData);
-    const right = applySeriesTransform(plan.categories, rightRaw, chart.frequency, chart.secondary.transform, plan.trimLeading);
+    const rightRaw = resolvedChartSeries(symbols, chart.secondary, axis, secondaryPlan.columns, rightData);
+    const right = applySeriesTransform(secondaryPlan.categories, rightRaw, chart.frequency, chart.secondary.transform, secondaryPlan.trimLeading);
     series.push(...right.series);
     if (!baseDate && right.baseDate) baseDate = right.baseDate;
   }

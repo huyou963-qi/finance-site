@@ -11,6 +11,8 @@
  */
 
 import { prisma } from "@/lib/prisma";
+import { createBoundedCache, estimateJsonBytes } from "@/lib/observability/boundedCache";
+import { getQuantRunCoordinator } from "@/lib/quant/runExecutionGuard";
 import { buildRebalanceCalendar, dayToIso, isoToDay } from "@/lib/quant/backtest";
 import { listFactorDates } from "@/lib/quant/screenerData";
 import { FACTOR_MAP } from "@/lib/quant/factorRegistry";
@@ -351,9 +353,22 @@ function icByRegimeOf(
   };
 }
 
+const factorResearchCache = createBoundedCache<FactorResearchReport>({
+  name: "quant:factor-research",
+  maxEntries: 32,
+  ttlMs: 15 * 60_000,
+  maxBytes: 16 * 1024 * 1024,
+  sizeOf: estimateJsonBytes,
+});
+
+export function clearFactorResearchCache(): void {
+  factorResearchCache.clear();
+}
+
 /**
  * 端到端因子研究：网格 → 因子面板 → 前向收益 → 各因子 IC/分层 + 相关矩阵 + 中性化对照。
  * factorKeys 至少一个；无效 key 抛错。
+ * 内置有界版本缓存 + single-flight + 进程内并发协调，防止并发重计算打满事件循环与连接池。
  */
 export async function runFactorResearch(
   factorKeys: readonly string[],
@@ -371,7 +386,32 @@ export async function runFactorResearch(
     throw new FactorResearchDataError("DATA_UNAVAILABLE", `研究区间内网格期数不足（${gridDates.length}），无法算前向收益`);
   }
 
-  const panel = await loadFactorPanel(factorKeys, gridDates, opts.maxPanelRows);
+  const normalizedKeys = [...new Set(factorKeys)];
+  const cacheKey = JSON.stringify({
+    keys: normalizedKeys,
+    first: gridDates[0],
+    last: gridDates[gridDates.length - 1],
+    len: gridDates.length,
+    q,
+    maxPanelRows: opts.maxPanelRows ?? null,
+  });
+
+  return factorResearchCache.getOrCompute(cacheKey, () =>
+    getQuantRunCoordinator().runTask(
+      "factor-research",
+      `${normalizedKeys.join(",")}:${gridDates[0]}:${gridDates[gridDates.length - 1]}`,
+      () => computeFactorResearch(normalizedKeys, gridDates, q, opts.maxPanelRows),
+    ),
+  );
+}
+
+async function computeFactorResearch(
+  factorKeys: readonly string[],
+  gridDates: string[],
+  q: number,
+  maxPanelRows?: number,
+): Promise<FactorResearchReport> {
+  const panel = await loadFactorPanel(factorKeys, gridDates, maxPanelRows);
   const symbols = await symbolsInPanel(panel);
   const closes = await loadGridCloses(symbols, gridDates);
   const fwdReturns = buildForwardReturns(closes, gridDates);

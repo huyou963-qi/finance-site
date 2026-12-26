@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { randomUUID } from "@/lib/randomId";
 import { STYLE_BUCKETS } from "@/lib/equity/styleBuckets";

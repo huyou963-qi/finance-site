@@ -328,6 +328,18 @@ const managerPortfolioCache = createBoundedCache<ManagerPortfolioSnapshot>({
   maxBytes: 24 * 1024 * 1024,
   sizeOf: estimateJsonBytes,
 });
+const managerPortfolioInFlight = new Map<string, Promise<ManagerPortfolioSnapshot | null>>();
+
+function isMissingSharesAnomalyColumnError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const rec = err as { code?: unknown; message?: unknown; meta?: { code?: unknown } };
+  const msg = typeof rec.message === "string" ? rec.message : "";
+  return (
+    rec.code === "P2022" ||
+    rec.meta?.code === "42703" ||
+    /shares_anomaly|42703/i.test(msg)
+  );
+}
 
 const stockHoldersCache = createBoundedCache<StockInstitutionsSnapshot>({
   name: "equity:13f:stock-holders",
@@ -1295,14 +1307,27 @@ export async function getManagerPortfolio(
 
   let snap = managerPortfolioCache.get(cacheKey);
   if (!snap) {
-    const computed = await computeManagerPortfolioSnapshot(
-      cik,
-      opts?.periodEnd?.trim() || null,
-      opts?.asOf?.trim() || null,
-    );
+    let pending = managerPortfolioInFlight.get(cacheKey);
+    if (!pending) {
+      pending = computeManagerPortfolioSnapshot(
+        cik,
+        opts?.periodEnd?.trim() || null,
+        opts?.asOf?.trim() || null,
+      )
+        .then((computed) => {
+          if (computed) managerPortfolioCache.set(cacheKey, computed);
+          return computed;
+        })
+        .finally(() => {
+          if (managerPortfolioInFlight.get(cacheKey) === pending) {
+            managerPortfolioInFlight.delete(cacheKey);
+          }
+        });
+      managerPortfolioInFlight.set(cacheKey, pending);
+    }
+    const computed = await pending;
     if (!computed) return null;
     snap = computed;
-    managerPortfolioCache.set(cacheKey, snap);
   }
 
   const action = opts?.action ?? "all";
@@ -1603,7 +1628,8 @@ async function computeStockInstitutionsSnapshot(
           eps: true,
         },
       })
-      .catch(async () => {
+      .catch(async (err) => {
+        if (!isMissingSharesAnomalyColumnError(err)) throw err;
         // 兼容尚未应用 shares_anomaly 迁移的本地开发库
         const rows = await prisma.$queryRaw<
           {
@@ -2252,17 +2278,15 @@ export async function getStockInstitutionalHolders(
   const asOfKey = opts?.asOf?.trim() || "now";
   const cacheKey = `${resolved.symbol}|${periodKey}|${asOfKey}`;
 
-  let snap = stockHoldersCache.get(cacheKey);
-  if (!snap) {
-    snap = await computeStockInstitutionsSnapshot(
+  const snap = await stockHoldersCache.getOrCompute(cacheKey, () =>
+    computeStockInstitutionsSnapshot(
       resolved.symbol,
       resolved.name,
       resolved.marketCap,
       opts?.periodEnd?.trim() || null,
       opts?.asOf?.trim() || null,
-    );
-    stockHoldersCache.set(cacheKey, snap);
-  }
+    ),
+  );
 
   const view = opts?.view ?? "top";
   const activeOnly = Boolean(opts?.activeOnly);
@@ -2332,27 +2356,25 @@ export async function getQuarterlyConsensus(opts?: {
       ? opts.periodEnd
       : defaultPeriod;
   const cacheKey = `${targetPeriod}|${scope}|${limit}`;
-  const cached = consensusCache.get(cacheKey);
-  if (cached) return cached;
+  return consensusCache.getOrCompute(cacheKey, async () => {
+    const targetIdx = availablePeriods.indexOf(targetPeriod);
+    const candidatePrev =
+      targetIdx >= 0 && targetIdx + 1 < availablePeriods.length
+        ? availablePeriods[targetIdx + 1]!
+        : null;
+    const prevPeriod =
+      candidatePrev && isAdjacentQuarter(candidatePrev, targetPeriod) ? candidatePrev : null;
 
-  const targetIdx = availablePeriods.indexOf(targetPeriod);
-  const candidatePrev =
-    targetIdx >= 0 && targetIdx + 1 < availablePeriods.length
-      ? availablePeriods[targetIdx + 1]!
-      : null;
-  const prevPeriod =
-    candidatePrev && isAdjacentQuarter(candidatePrev, targetPeriod) ? candidatePrev : null;
+    const scopeFilter =
+      scope === "featured"
+        ? Prisma.sql`AND m.is_featured = true`
+        : scope === "active"
+          ? Prisma.sql`AND COALESCE(m.manager_type, 'other') <> 'passive'`
+          : Prisma.empty;
 
-  const scopeFilter =
-    scope === "featured"
-      ? Prisma.sql`AND m.is_featured = true`
-      : scope === "active"
-        ? Prisma.sql`AND COALESCE(m.manager_type, 'other') <> 'passive'`
-        : Prisma.empty;
-
-  const comparePeriods = prevPeriod ? [targetPeriod, prevPeriod] : [targetPeriod];
-  const comparePeriodDates = comparePeriods.map((p) => new Date(`${p}T00:00:00.000Z`));
-  const targetDate = new Date(`${targetPeriod}T00:00:00.000Z`);
+    const comparePeriods = prevPeriod ? [targetPeriod, prevPeriod] : [targetPeriod];
+    const comparePeriodDates = comparePeriods.map((p) => new Date(`${p}T00:00:00.000Z`));
+    const targetDate = new Date(`${targetPeriod}T00:00:00.000Z`);
   const prevDate = prevPeriod ? new Date(`${prevPeriod}T00:00:00.000Z`) : null;
 
   // 第一步：仅扫轻量级 institutional_filing 表（~100ms），获取：
@@ -2489,6 +2511,16 @@ export async function getQuarterlyConsensus(opts?: {
             ${excludeSupersededSql}
             ${scopeFilter}
           GROUP BY h.symbol, h.filer_cik
+        ),
+        splits AS (
+          SELECT
+            symbol,
+            EXP(SUM(LN(ratio)))::double precision AS split_factor
+          FROM mds.equity_split
+          WHERE ex_date > ${prevDate}::date
+            AND ex_date <= ${targetDate}::date
+            AND ratio > 0
+          GROUP BY symbol
         )
         SELECT
           pa.symbol,
@@ -2499,10 +2531,11 @@ export async function getQuarterlyConsensus(opts?: {
           COALESCE(SUM(pa.cur_val), 0)::double precision AS cur_val,
           COALESCE(SUM(pa.prev_val), 0)::double precision AS prev_val,
           COUNT(*) FILTER (WHERE pa.prev_shares = 0 AND pa.cur_shares > 0 AND pa.filer_cik = ANY(${validPrevCiks}::text[])) AS new_buyers,
-          COUNT(*) FILTER (WHERE pa.prev_shares > 0 AND pa.cur_shares > pa.prev_shares * 1.001) AS add_buyers,
-          COUNT(*) FILTER (WHERE pa.prev_shares > 0 AND pa.cur_shares > 0 AND pa.cur_shares < pa.prev_shares * 0.999) AS trim_sellers,
+          COUNT(*) FILTER (WHERE pa.prev_shares > 0 AND pa.cur_shares > pa.prev_shares * COALESCE(sp.split_factor, 1) * 1.001) AS add_buyers,
+          COUNT(*) FILTER (WHERE pa.prev_shares > 0 AND pa.cur_shares > 0 AND pa.cur_shares < pa.prev_shares * COALESCE(sp.split_factor, 1) * 0.999) AS trim_sellers,
           COUNT(*) FILTER (WHERE pa.prev_shares > 0 AND pa.cur_shares = 0 AND pa.filer_cik = ANY(${validCurCiks}::text[])) AS exited_sellers
         FROM paired pa
+        LEFT JOIN splits sp ON sp.symbol = pa.symbol
         LEFT JOIN mds.equity_security es ON es.symbol = pa.symbol
         GROUP BY pa.symbol, es.name, es.gics_sector
       `
@@ -2645,7 +2678,7 @@ export async function getQuarterlyConsensus(opts?: {
     })
     .sort((a, b) => b.value - a.value);
 
-  const result: QuarterlyConsensusResult = {
+  return {
     periodEnd: targetPeriod,
     prevPeriodEnd: hasPrevQuarter ? prevPeriod : null,
     availablePeriods,
@@ -2660,6 +2693,5 @@ export async function getQuarterlyConsensus(opts?: {
     topExits,
     sectorFlows,
   };
-  consensusCache.set(cacheKey, result);
-  return result;
+  });
 }

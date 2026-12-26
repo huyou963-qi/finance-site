@@ -53,6 +53,7 @@ const CHART_FROM = "2010-01-01";
 const TEST_FROM = "2016-01-01";
 /** ADP 的 ALFRED 首发版本自 2022-08 方法重建后才有；更早只有修订后历史，不作真实时点对照 */
 const ADP_REALTIME_FROM = "2022-09-01";
+const PAYLOAD_CACHE_TTL_MS = 30 * 60_000;
 const CURVE_TTL_MS = 6 * 3_600_000;
 
 export const FEATURE_LABELS: Record<SignalKey, { label: string; unit: string }> = {
@@ -125,14 +126,27 @@ export function toPublicUsNfpPayload(payload: UsNfpNowcastPayload): UsNfpNowcast
   return rest;
 }
 
+const payloadCache = createBoundedCache<UsNfpNowcastPayload>({
+  name: "forecast:us-nfp:payload",
+  maxEntries: 2,
+  ttlMs: PAYLOAD_CACHE_TTL_MS,
+});
+
 const curveCache = createBoundedCache<BacktestPoint[]>({
   name: "forecast:us-nfp:curve",
   maxEntries: 24,
   ttlMs: CURVE_TTL_MS,
 });
 
-export async function getUsNfpNowcast(): Promise<UsNfpNowcastPayload> {
-  return computeUsNfpNowcast();
+export function clearUsNfpNowcastCache(): void {
+  payloadCache.clear();
+  curveCache.clear();
+}
+
+export async function getUsNfpNowcast(opts?: { force?: boolean }): Promise<UsNfpNowcastPayload> {
+  return payloadCache.getOrCompute("latest", () => computeUsNfpNowcast(), {
+    bypassCache: opts?.force,
+  });
 }
 
 function backtestFor(loaded: LoadedNfpInputs, key: string, rule: AsOfRule, reuse: boolean): BacktestPoint[] {

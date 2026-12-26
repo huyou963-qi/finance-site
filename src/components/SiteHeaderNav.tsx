@@ -8,6 +8,7 @@ import { UserAccountMenu } from "@/components/UserAccountMenu";
 import { IconClose, IconMenu } from "@/components/mobile/mobileIcons";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useVisibleFeatures } from "@/hooks/useVisibleFeatures";
+import { useViewerAccess } from "@/components/ViewerAccessProvider";
 import { ENGLISH_FEATURE_ID } from "@/i18n/locales";
 import { Link, useLocalePathname } from "@/i18n/navigation";
 
@@ -103,11 +104,13 @@ function MobileNavDrawer({
   onClose,
   entries,
   showLanguage,
+  pricingActive,
 }: {
   open: boolean;
   onClose: () => void;
   entries: NavEntry[];
   showLanguage: boolean;
+  pricingActive: boolean;
 }) {
   const t = useTranslations("nav");
   const tLang = useTranslations("language");
@@ -153,7 +156,7 @@ function MobileNavDrawer({
             <IconClose size={22} />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
           <div className="flex flex-col gap-1">
             {entries.map((entry) =>
               entry.kind === "link" ? (
@@ -167,7 +170,7 @@ function MobileNavDrawer({
             )}
           </div>
           <div className="mx-3 my-3 h-px bg-fs-border" />
-          {row({ href: "/pricing", label: t("proMembership"), active: false })}
+          {row({ href: "/pricing", label: t("proMembership"), active: pricingActive })}
           {showLanguage ? (
             <div className="flex h-12 items-center justify-between px-3">
               <span className="text-base text-fs-text">{tLang("label")}</span>
@@ -183,7 +186,8 @@ function MobileNavDrawer({
 
 export function SiteHeaderNav() {
   const pathname = useLocalePathname();
-  const [me, setMe] = useState<{ username: string; role: "admin" | "user" } | null>(null);
+  const sharedViewer = useViewerAccess();
+  const [fallbackMe, setFallbackMe] = useState<{ username: string; role: string } | null>(null);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const navGroupRef = useRef<HTMLDivElement>(null);
@@ -193,14 +197,23 @@ export function SiteHeaderNav() {
   const showLanguage = features.can(ENGLISH_FEATURE_ID);
 
   useEffect(() => {
-    fetch("/api/auth/me", { cache: "no-store" })
+    if (sharedViewer) return;
+    const ac = new AbortController();
+    fetch("/api/auth/me", { cache: "no-store", signal: ac.signal })
       .then(async (r) => {
         if (!r.ok) return null;
-        return (await r.json()) as { user?: { username: string; role: "admin" | "user" } };
+        return (await r.json()) as { user?: { username: string; role: string } };
       })
-      .then((j) => setMe(j?.user ?? null))
-      .catch(() => setMe(null));
-  }, [pathname]);
+      .then((j) => {
+        if (!ac.signal.aborted) setFallbackMe(j?.user ?? null);
+      })
+      .catch(() => {
+        if (!ac.signal.aborted) setFallbackMe(null);
+      });
+    return () => ac.abort();
+  }, [sharedViewer, pathname]);
+
+  const me = sharedViewer ? sharedViewer.user : fallbackMe;
 
   useEffect(() => {
     setOpenMenu(null);
@@ -455,6 +468,7 @@ export function SiteHeaderNav() {
         onClose={() => setMobileNavOpen(false)}
         entries={entries}
         showLanguage={showLanguage}
+        pricingActive={matchesAny(pathname, ["/pricing"])}
       />
     </nav>
   );

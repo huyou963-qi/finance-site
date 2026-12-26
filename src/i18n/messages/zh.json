@@ -122,7 +122,9 @@
     "notePlaceholder": "可选：描述你当时在做什么",
     "sendNote": "提交补充说明",
     "reportFailed": "上报失败：{error}",
-    "reportSent": "已提交，感谢反馈"
+    "reportSent": "已提交，感谢反馈",
+    "notFoundTitle": "页面不存在",
+    "notFoundBody": "你访问的链接可能已失效、被移动，或地址输入有误。"
   },
   "access": {
     "unavailableTitle": "访问权限校验暂时不可用",

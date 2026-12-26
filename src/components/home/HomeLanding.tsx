@@ -3,41 +3,26 @@
 import { useLocale, useTranslations } from "next-intl";
 import { GekkoTechWordmark } from "@/components/brand/GekkoTechWordmark";
 import { MarketGlobe } from "@/components/home/MarketGlobe";
-import { useEffect, useState } from "react";
 import { SiteAnnouncementDialog } from "@/components/home/SiteAnnouncementDialog";
 import type { ActiveSiteAnnouncement } from "@/lib/siteAnnouncement";
 import { useVisibleFeatures } from "@/hooks/useVisibleFeatures";
 import { Link } from "@/i18n/navigation";
 import { formatNumber } from "@/lib/i18n/format";
 
-export function HomeLanding({ announcement }: { announcement: ActiveSiteAnnouncement | null }) {
+export function HomeLanding({
+  announcement,
+  initialMacroSeriesCount = null,
+}: {
+  announcement: ActiveSiteAnnouncement | null;
+  initialMacroSeriesCount?: number | null;
+}) {
   const t = useTranslations("home");
   const locale = useLocale();
   const features = useVisibleFeatures();
-  const [macroSeriesCount, setMacroSeriesCount] = useState<string>("—");
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch("/api/data/instruments?kind=MACRO_SERIES&limit=1", {
-      signal: controller.signal,
-      cache: "no-store",
-    })
-      .then((response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.json() as Promise<{ total?: number }>;
-      })
-      .then((payload) => {
-        if (typeof payload.total === "number") {
-          setMacroSeriesCount(formatNumber(payload.total, locale));
-        }
-      })
-      .catch((error: unknown) => {
-        if (!(error instanceof DOMException && error.name === "AbortError")) {
-          console.warn("home: macro series count failed", error);
-        }
-      });
-    return () => controller.abort();
-  }, [locale]);
+  const macroSeriesCount =
+    typeof initialMacroSeriesCount === "number"
+      ? formatNumber(initialMacroSeriesCount, locale)
+      : "—";
 
   return (
     <div className="relative mx-auto flex min-h-full w-full max-w-[1840px] flex-1 flex-col overflow-hidden">

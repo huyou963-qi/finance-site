@@ -1,8 +1,7 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { useVisibleFeatures } from "@/hooks/useVisibleFeatures";
+import { Link, useLocalePathname } from "@/i18n/navigation";
 import { useTr } from "@/i18n/TextProvider";
 
 export const QUANT_NAV = [
@@ -17,20 +16,29 @@ function isNavActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export function QuantSidebarNav() {
+export function QuantSidebarNav({ mobile = false }: { mobile?: boolean }) {
   const tr = useTr();
-  const pathname = usePathname();
+  const pathname = useLocalePathname();
   const features = useVisibleFeatures();
 
   return (
-    <nav className="flex flex-col gap-0.5 p-3" aria-label={tr("量化研究分页")}>
+    <nav
+      className={
+        mobile
+          ? "flex gap-1 overflow-x-auto border-b border-fs-border bg-fs-elevated/40 p-2"
+          : "flex flex-col gap-0.5 p-3"
+      }
+      aria-label={tr("量化研究分页")}
+    >
       {QUANT_NAV.filter((item) => features.can(item.featureId)).map((item) => {
         const active = isNavActive(pathname, item.href);
         return (
           <Link
             key={item.href}
             href={item.href}
-            className={`rounded-md px-2.5 py-1.5 text-sm transition outline-none focus-visible:ring-2 focus-visible:ring-fs-accent/50 ${
+            className={`rounded-md text-sm transition outline-none focus-visible:ring-2 focus-visible:ring-fs-accent/50 ${
+              mobile ? "shrink-0 whitespace-nowrap px-3 py-2.5" : "px-2.5 py-1.5"
+            } ${
               active
                 ? "bg-fs-accent-soft font-medium text-fs-accent-text"
                 : "text-fs-muted hover:bg-fs-elevated hover:text-fs-text"

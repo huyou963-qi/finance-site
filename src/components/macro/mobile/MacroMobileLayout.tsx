@@ -76,7 +76,7 @@ export function MacroMobileLayout({
         danger ? "text-fs-negative" : "text-fs-text"
       }`}
     >
-      {tr(label)}
+      {label}
     </button>
   );
 
@@ -123,7 +123,7 @@ export function MacroMobileLayout({
 
       <nav
         aria-label={tr("宏观功能模块")}
-        className="flex shrink-0 border-t border-fs-border bg-white/95"
+        className="flex shrink-0 border-t border-fs-border bg-white/95 pb-[env(safe-area-inset-bottom)]"
       >
         {TABS.map(({ id, label, Icon }) => {
           const active = id === tab;

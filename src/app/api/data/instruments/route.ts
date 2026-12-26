@@ -75,13 +75,16 @@ export async function GET(request: NextRequest) {
       }),
       prisma.instrument.count({ where }),
     ]);
-    return NextResponse.json({
-      items: items.map(({ macroPoints, ...item }) => ({
-        ...item,
-        latestObsDate: macroPoints[0]?.obsDate ?? null,
-      })),
-      total,
-    });
+    return NextResponse.json(
+      {
+        items: items.map(({ macroPoints, ...item }) => ({
+          ...item,
+          latestObsDate: macroPoints[0]?.obsDate ?? null,
+        })),
+        total,
+      },
+      { headers: { "Cache-Control": "private, max-age=60, stale-while-revalidate=300" } },
+    );
   } catch (e: unknown) {
     logApiError("data:instruments", request, "GET failed", e);
     return NextResponse.json({ error: safeClientErrorMessage(e, "查询失败") }, { status: 500 });

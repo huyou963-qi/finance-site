@@ -122,7 +122,9 @@
     "notePlaceholder": "Optional: what were you doing when this happened?",
     "sendNote": "Send note",
     "reportFailed": "Report failed: {error}",
-    "reportSent": "Sent. Thanks for your feedback."
+    "reportSent": "Sent. Thanks for your feedback.",
+    "notFoundTitle": "Page not found",
+    "notFoundBody": "The page you’re looking for may have moved, expired, or the URL may be mistyped."
   },
   "access": {
     "unavailableTitle": "We couldn't check your access right now",

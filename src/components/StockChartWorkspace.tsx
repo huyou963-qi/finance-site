@@ -789,7 +789,7 @@ export function StockChartWorkspace({
       setTtmPeError(null);
       return;
     }
-    let cancelled = false;
+    const ac = new AbortController();
     setTtmPeError(null);
 
     const load = async () => {
@@ -797,13 +797,14 @@ export function StockChartWorkspace({
       try {
         const r = await fetch(
           `/api/data/chart-fundamentals?symbol=${encodeURIComponent(symbol.trim())}&metrics=ttmPe`,
+          { signal: ac.signal },
         );
         const j = (await r.json().catch(() => ({}))) as {
           error?: string;
           daily?: { ttmPe?: { time: number; value: number }[] };
         };
         if (r.ok && (j.daily?.ttmPe?.length ?? 0) > 0) {
-          if (cancelled) return;
+          if (ac.signal.aborted) return;
           setSecTtmPeDaily(
             (j.daily!.ttmPe ?? []).map((p) => ({
               time: p.time as UTCTimestamp,
@@ -815,12 +816,14 @@ export function StockChartWorkspace({
           return;
         }
       } catch {
+        if (ac.signal.aborted) return;
         /* fall through to FMP */
       }
 
       try {
         const r = await fetch(
           `/api/data/ttm-pe?symbol=${encodeURIComponent(symbol.trim())}`,
+          { signal: ac.signal },
         );
         const j = (await r.json().catch(() => ({}))) as {
           error?: string;
@@ -828,12 +831,12 @@ export function StockChartWorkspace({
           quarterlyPe?: QuarterlyPePoint[];
         };
         if (!r.ok) throw new Error(j.error ?? `${r.status}`);
-        if (cancelled) return;
+        if (ac.signal.aborted) return;
         setSecTtmPeDaily([]);
         setTtmEpsTimeline(j.ttmTimeline ?? []);
         setQuarterlyPe(j.quarterlyPe ?? []);
       } catch (e) {
-        if (cancelled) return;
+        if (ac.signal.aborted) return;
         setSecTtmPeDaily([]);
         setTtmEpsTimeline([]);
         setQuarterlyPe([]);
@@ -845,7 +848,7 @@ export function StockChartWorkspace({
 
     void load();
     return () => {
-      cancelled = true;
+      ac.abort();
     };
   }, [symbol, needsTtmPe, tx]);
 
@@ -881,6 +884,24 @@ export function StockChartWorkspace({
       },
     };
   }, [candles, loading, overlayLayoutTick, tx]);
+
+  const candleIndexByTime = useMemo(() => {
+    const map = new Map<Time, number>();
+    for (let i = 0; i < candles.length; i += 1) {
+      map.set(candles[i]!.time, i);
+    }
+    return map;
+  }, [candles]);
+  const candleIndexByTimeRef = useRef(candleIndexByTime);
+  candleIndexByTimeRef.current = candleIndexByTime;
+
+  const txRef = useRef(tx);
+  txRef.current = tx;
+  const defaultNoteLabel = tx("备注");
+  const defaultNoteRef = useRef(defaultNoteLabel);
+  defaultNoteRef.current = defaultNoteLabel;
+  const collapsedPaneBarRef = useRef(collapsedPaneBar);
+  collapsedPaneBarRef.current = collapsedPaneBar;
 
   const candlesRef = useRef(candles);
   const volumesRef = useRef(volumes);
@@ -1509,7 +1530,7 @@ export function StockChartWorkspace({
     const el = wrapRef.current;
     const box = chartAreaRef.current;
     const cw = Math.max(100, box?.clientWidth ?? el.clientWidth);
-    const bottomReserve = collapsedPaneBar ? COLLAPSED_SUB_PANE_BAR_PX : 0;
+    const bottomReserve = collapsedPaneBarRef.current ? COLLAPSED_SUB_PANE_BAR_PX : 0;
     const ch = Math.max(180, (box?.clientHeight ?? 520) - bottomReserve);
     el.replaceChildren();
     const chart = createChart(el, {
@@ -1534,7 +1555,7 @@ export function StockChartWorkspace({
         horzLines: { color: KLINE.grid },
       },
       localization: {
-        locale: "zh-CN",
+        locale: locale === "en" ? "en-US" : "zh-CN",
         dateFormat: "yyyy/MM/dd",
         timeFormatter: source === "eastmoney" ? (t: Time) => formatBarTimeLabel(t, interval, 8 * 3600) : chartTimeFormatter,
       },
@@ -1721,7 +1742,7 @@ export function StockChartWorkspace({
       pane.setStretchFactor(layerPaneCount > 2 ? 15 : 22);
     }
     for (const d of placedLayersSnapshot) {
-      const formattedTitle = d.unit ? `${d.label} · ${tx(d.unit)}` : d.label;
+      const formattedTitle = d.unit ? `${d.label} · ${txRef.current(d.unit)}` : d.label;
       const s = chart.addSeries(
         LineSeries,
         {
@@ -1764,7 +1785,7 @@ export function StockChartWorkspace({
       const cr = chartRef.current;
       if (!area || !cr) return;
       const w = area.clientWidth;
-      const reserve = collapsedPaneBar ? COLLAPSED_SUB_PANE_BAR_PX : 0;
+      const reserve = collapsedPaneBarRef.current ? COLLAPSED_SUB_PANE_BAR_PX : 0;
       const h = Math.max(180, area.clientHeight - reserve);
       cr.resize(w, h);
       setOverlaySize({ w, h });
@@ -1843,7 +1864,7 @@ export function StockChartWorkspace({
       } else {
         if (["trend", "ray", "extended", "channel"].includes(tcur) && points[0].t === points[1].t && points[0].p === points[1].p) return;
         const id = randomUUID();
-        const drawing = createDrawing(tcur, points, id, annotationTextRef.current.trim() || tx("备注"));
+        const drawing = createDrawing(tcur, points, id, annotationTextRef.current.trim() || defaultNoteRef.current);
         drawingApiRef.current.setDrawings(ds => [...ds, drawing]);
         plotDraftRef.current = null; setPlotDraft(null);
         setSelectedDrawingId(id); setTool("cursor"); toolRef.current = "cursor";
@@ -1852,54 +1873,60 @@ export function StockChartWorkspace({
 
     chart.subscribeClick(clickHandler);
 
+    let crosshairRafId: number | null = null;
+    let pendingCrosshairOhlcv: CrosshairOhlcv | null | undefined = undefined;
+    const scheduleCrosshairOhlcv = (next: CrosshairOhlcv | null) => {
+      pendingCrosshairOhlcv = next;
+      if (crosshairRafId != null) return;
+      crosshairRafId = window.requestAnimationFrame(() => {
+        crosshairRafId = null;
+        if (pendingCrosshairOhlcv !== undefined) {
+          setCrosshairOhlcv(pendingCrosshairOhlcv);
+          pendingCrosshairOhlcv = undefined;
+        }
+      });
+    };
+
+    const clearCrosshairState = () => {
+      scheduleCrosshairOhlcv(null);
+      if (plotDraftRef.current) {
+        setPlotDraft((p) => (p ? { ...p, hover: null } : p));
+      }
+      if (
+        pageSyncEnabledRef.current &&
+        !suppressCrosshairBroadcastRef.current
+      ) {
+        onLocalCrosshairTimeRef.current?.(null);
+      }
+    };
+
     const crosshairHandler: Parameters<
       IChartApi["subscribeCrosshairMove"]
     >[0] = (param) => {
       const se = candleRef.current;
       if (!se || param.point === undefined) {
-        setCrosshairOhlcv(null);
-        setPlotDraft((p) => (p ? { ...p, hover: null } : p));
-        if (
-          pageSyncEnabledRef.current &&
-          !suppressCrosshairBroadcastRef.current
-        ) {
-          onLocalCrosshairTimeRef.current?.(null);
-        }
+        clearCrosshairState();
         return;
       }
       const t = param.time;
       if (t === undefined) {
-        setCrosshairOhlcv(null);
-        setPlotDraft((p) => (p ? { ...p, hover: null } : p));
-        if (
-          pageSyncEnabledRef.current &&
-          !suppressCrosshairBroadcastRef.current
-        ) {
-          onLocalCrosshairTimeRef.current?.(null);
-        }
+        clearCrosshairState();
         return;
       }
+      const idx = candleIndexByTimeRef.current.get(t) ?? -1;
       const fromMap = param.seriesData.get(se) as CandlestickData | undefined;
-      const cList = candlesRef.current;
-      let bar: CandlestickData | undefined = fromMap;
+      const bar: CandlestickData | undefined =
+        fromMap && typeof fromMap.open === "number"
+          ? fromMap
+          : idx >= 0
+            ? candlesRef.current[idx]
+            : undefined;
       if (!bar || typeof bar.open !== "number") {
-        bar = cList.find((c) => c.time === t);
-      }
-      if (!bar || typeof bar.open !== "number") {
-        setCrosshairOhlcv(null);
-        setPlotDraft((p) => (p ? { ...p, hover: null } : p));
-        if (
-          pageSyncEnabledRef.current &&
-          !suppressCrosshairBroadcastRef.current
-        ) {
-          onLocalCrosshairTimeRef.current?.(null);
-        }
+        clearCrosshairState();
         return;
       }
-      const idx = cList.findIndex((c) => c.time === t);
-      const vol =
-        idx >= 0 ? (volumesRef.current[idx] ?? null) : null;
-      setCrosshairOhlcv({
+      const vol = idx >= 0 ? (volumesRef.current[idx] ?? null) : null;
+      scheduleCrosshairOhlcv({
         time: t,
         timeLabel: formatBarTimeLabel(t, intervalRef.current, sourceRefForLog.current === "eastmoney" ? 8 * 3600 : 0),
         open: bar.open,
@@ -1914,25 +1941,17 @@ export function StockChartWorkspace({
           value: valueAtTime(d.points, t),
         })),
       });
-      setPlotDraft((prev) => {
-        if (!prev) {
-          return prev;
-        }
+      if (plotDraftRef.current) {
         const pt = param.point;
-        if (!pt) {
-          return prev;
+        const paneIndex = param.paneIndex ?? 0;
+        const ph = chartRef.current?.panes()[0]?.getHeight() ?? null;
+        if (!pt || paneIndex !== 0 || (ph !== null && (pt.y < 0 || pt.y > ph))) {
+          setPlotDraft((prev) => (prev ? { ...prev, hover: null } : prev));
+        } else {
+          const hover = drawingPointAtPixel(chart, se, pt.x, pt.y, magnetRef.current);
+          setPlotDraft((prev) => (prev ? { ...prev, hover } : prev));
         }
-        if ((param.paneIndex ?? 0) !== 0) {
-          return { ...prev, hover: null };
-        }
-        const ph =
-          chartRef.current?.panes()[0]?.getHeight() ?? null;
-        if (ph !== null && (pt.y < 0 || pt.y > ph)) {
-          return { ...prev, hover: null };
-        }
-        const hover = drawingPointAtPixel(chart, se, pt.x, pt.y, magnetRef.current);
-        return { ...prev, hover };
-      });
+      }
       if (
         pageSyncEnabledRef.current &&
         !suppressCrosshairBroadcastRef.current &&
@@ -2035,9 +2054,14 @@ export function StockChartWorkspace({
       }
       onLocalVisibleTimeRangeRef.current?.(fromSec, toSec);
     };
+    let overlayTickRafId: number | null = null;
     const logicalRangeHandler = () => {
       schedulePrefetchOlderBars();
-      setOverlayLayoutTick((t) => t + 1);
+      if (overlayTickRafId != null) return;
+      overlayTickRafId = window.requestAnimationFrame(() => {
+        overlayTickRafId = null;
+        setOverlayLayoutTick((t) => t + 1);
+      });
     };
     chart.timeScale().subscribeVisibleTimeRangeChange(visibleTimeRangeHandler);
     chart.timeScale().subscribeVisibleLogicalRangeChange(logicalRangeHandler);
@@ -2047,6 +2071,14 @@ export function StockChartWorkspace({
       chartViewRef.current = { key: viewKey, range: chart.timeScale().getVisibleRange() };
       editingCleanup.current?.();
       if (prefetchOlderTimer != null) window.clearTimeout(prefetchOlderTimer);
+      if (crosshairRafId != null) {
+        cancelAnimationFrame(crosshairRafId);
+        crosshairRafId = null;
+      }
+      if (overlayTickRafId != null) {
+        cancelAnimationFrame(overlayTickRafId);
+        overlayTickRafId = null;
+      }
       if (paneLayoutFrameRef.current != null) {
         cancelAnimationFrame(paneLayoutFrameRef.current);
         paneLayoutFrameRef.current = null;
@@ -2076,7 +2108,19 @@ export function StockChartWorkspace({
         layerSeries: [],
       };
       };
-  }, [loading, symbol, source, overlayStructKey, layersStructKey, subParams, program1, program2, preset1, preset2, unsupported1, unsupported2, collapsedPaneBar, subPane1.visible, subPane1.content, subPane2.visible, subPane2.content, interval, priceAdjustment, schedulePaneLayoutMetrics, payload?.pricePrecision, payload?.observationOnly, historyExhaustedRef, loadMoreHistoryRef, payloadRef, tx]);
+  }, [loading, symbol, source, locale, overlayStructKey, layersStructKey, subParams, program1, program2, preset1, preset2, unsupported1, unsupported2, subPane1.visible, subPane1.content, subPane2.visible, subPane2.content, interval, priceAdjustment, schedulePaneLayoutMetrics, payload?.pricePrecision, payload?.observationOnly, historyExhaustedRef, loadMoreHistoryRef, payloadRef]);
+
+  useEffect(() => {
+    const area = chartAreaRef.current;
+    const cr = chartRef.current;
+    if (!area || !cr) return;
+    const w = area.clientWidth;
+    const reserve = collapsedPaneBar ? COLLAPSED_SUB_PANE_BAR_PX : 0;
+    const h = Math.max(180, area.clientHeight - reserve);
+    cr.resize(w, h);
+    setOverlaySize({ w, h });
+    schedulePaneLayoutMetrics();
+  }, [collapsedPaneBar, schedulePaneLayoutMetrics]);
 
   /** 可见区间内拉取事件标记并打到主图蜡烛上 */
   const privateEventMarkers = useMemo(
@@ -2101,6 +2145,7 @@ export function StockChartWorkspace({
     }
 
     let cancelled = false;
+    let markerFetchAbort: AbortController | null = null;
     const timer = window.setTimeout(() => {
       const chart = chartRef.current;
       const tr = chart?.timeScale().getVisibleRange();
@@ -2172,17 +2217,22 @@ export function StockChartWorkspace({
       }
       // 私人标记直接来自本机，服务器不可用时仍可分析。
       renderMarkers([]);
-      void fetch(`/api/events/chart-markers?${qs}`)
+      const ac = new AbortController();
+      markerFetchAbort = ac;
+      void fetch(`/api/events/chart-markers?${qs}`, { signal: ac.signal })
         .then((r) => r.json())
-        .then((j: { markers?: ChartEventMarker[]; error?: string }) => renderMarkers(j.markers ?? []))
+        .then((j: { markers?: ChartEventMarker[]; error?: string }) => {
+          if (!ac.signal.aborted) renderMarkers(j.markers ?? []);
+        })
         .catch(() => {
-          renderMarkers([]);
+          if (!ac.signal.aborted) renderMarkers([]);
         });
     }, 280);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      markerFetchAbort?.abort();
     };
   }, [
     loading,

@@ -2,7 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newStockChart, parseStockChartBoard, stockChartFrequencies } from "./chartConfig";
 import { stockChartOption, stockChartValue } from "./chartOption";
-import { applySeriesTransform, chartMetricPlan, chartWindow, readStockChartQuery, rebaseChartPrices, resolvedChartSeries, type StockChartSeries } from "./chartSeries";
+import {
+  applySeriesTransform,
+  canCacheStockChartPerSymbol,
+  categoriesEqual,
+  chartMetricPlan,
+  chartWindow,
+  indexChartSeriesBySymbol,
+  mergeCachedStockChartResult,
+  readStockChartQuery,
+  rebaseChartPrices,
+  resolvedChartSeries,
+  type StockChartSeries,
+} from "./chartSeries";
 import { parseTemplateInput } from "./templates";
 
 test("matches financial and market cutoffs without confusing fiscal and calendar quarters", () => {
@@ -109,4 +121,47 @@ test("derived metric transforms pad lookback, guard non-positive bases, format p
       secondary: { indicatorId: "fs.revenue", transform: "yoy" },
     }],
   }));
+});
+
+test("per-symbol chart caching excludes cross-symbol/day/snapshot modes and merges dual-axis order identically", () => {
+  const pb = newStockChart("pb", { indicatorId: "val.pb" });
+  assert.equal(canCacheStockChartPerSymbol(pb), true);
+  assert.equal(canCacheStockChartPerSymbol({ ...pb, primary: { indicatorId: "val.pb", transform: "yoy" } }), true);
+  assert.equal(canCacheStockChartPerSymbol({ ...pb, primary: { indicatorId: "val.pb", transform: "index100" } }), false);
+  assert.equal(canCacheStockChartPerSymbol({ ...pb, secondary: { indicatorId: "val.dividendYield", transform: "index100" } }), false);
+  assert.equal(canCacheStockChartPerSymbol({ ...pb, mode: "snapshot" }), false);
+  assert.equal(canCacheStockChartPerSymbol({ ...pb, rebase: true }), false);
+  assert.equal(canCacheStockChartPerSymbol({ ...newStockChart("px", { indicatorId: "px.close" }), frequency: "day", rebase: false }), false);
+
+  assert.equal(categoriesEqual(["2025-01-31", "2025-02-28"], ["2025-01-31", "2025-02-28"]), true);
+  assert.equal(categoriesEqual(["2025-01-31"], ["2025-01-31", "2025-02-28"]), false);
+
+  const cats = ["2025-01-31", "2025-02-28"];
+  const batch1 = {
+    categories: cats,
+    generatedAt: "t1",
+    series: [
+      { key: "left:JPM", symbol: "JPM", indicatorId: "val.pb", axis: "left" as const, unit: "multiple" as const, points: [{ value: 1.8, status: "ok" as const }, { value: 1.9, status: "ok" as const }] },
+      { key: "left:BAC", symbol: "BAC", indicatorId: "val.pb", axis: "left" as const, unit: "multiple" as const, points: [{ value: 1.2, status: "ok" as const }, { value: 1.3, status: "ok" as const }] },
+      { key: "right:JPM", symbol: "JPM", indicatorId: "val.dividendYield", axis: "right" as const, unit: "pct" as const, points: [{ value: 0.025, status: "ok" as const }, { value: 0.024, status: "ok" as const }] },
+      { key: "right:BAC", symbol: "BAC", indicatorId: "val.dividendYield", axis: "right" as const, unit: "pct" as const, points: [{ value: 0.026, status: "ok" as const }, { value: 0.025, status: "ok" as const }] },
+    ],
+  };
+  const cache = indexChartSeriesBySymbol(["JPM", "BAC", "NO_DATA"], batch1);
+  assert.deepEqual(cache.get("NO_DATA"), []);
+
+  const batch2 = {
+    categories: cats,
+    generatedAt: "t2",
+    series: [
+      { key: "left:C", symbol: "C", indicatorId: "val.pb", axis: "left" as const, unit: "multiple" as const, points: [{ value: 0.7, status: "ok" as const }, { value: 0.75, status: "ok" as const }] },
+      { key: "right:C", symbol: "C", indicatorId: "val.dividendYield", axis: "right" as const, unit: "pct" as const, points: [{ value: 0.032, status: "ok" as const }, { value: 0.031, status: "ok" as const }] },
+    ],
+  };
+  for (const [sym, list] of indexChartSeriesBySymbol(["C"], batch2)) cache.set(sym, list);
+
+  // Drop BAC, add C: order must be all left (JPM, C) then all right (JPM, C)
+  const merged = mergeCachedStockChartResult(cats, "t2", ["JPM", "C"], cache);
+  assert.deepEqual(merged.series.map((s) => s.key), ["left:JPM", "left:C", "right:JPM", "right:C"]);
+  assert.equal(merged.generatedAt, "t2");
 });

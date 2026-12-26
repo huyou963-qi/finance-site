@@ -8,6 +8,8 @@ import { prisma } from "@/lib/prisma";
 import { checkFeatureAccess } from "@/lib/access/featureAccess";
 import { MARKET_ADVANCED_OVERLAYS_FEATURE_ID } from "@/lib/access/featureCatalog";
 import type { FundamentalMetric } from "@/lib/chart/chartLayers";
+import { safeClientErrorMessage } from "@/lib/http/appError";
+import { logApiError } from "@/lib/observability/logger";
 
 const ALL_METRICS: FundamentalMetric[] = [
   "ttmPe",
@@ -160,7 +162,10 @@ export async function GET(req: NextRequest) {
       attribution: "SEC companyfacts → equity_fundamental_snapshot",
     });
   } catch (e) {
-    const message = e instanceof Error ? e.message : "未知错误";
-    return NextResponse.json({ error: message }, { status: 502 });
+    logApiError("data:chart-fundamentals", req, "GET failed", e, { symbol: symbolRaw });
+    return NextResponse.json(
+      { error: safeClientErrorMessage(e, "图表基本面加载失败") },
+      { status: 502 },
+    );
   }
 }

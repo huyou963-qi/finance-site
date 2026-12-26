@@ -3,8 +3,9 @@
 /**
  * 美国 GDP Now 回测图：首发实际柱、模型线、亚特兰大联储 GDPNow 虚线。单位为季度环比折年率 %。
  */
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
 import * as echarts from "echarts/core";
+import { useECharts } from "@/hooks/useECharts";
 import { BarChart, LineChart } from "echarts/charts";
 import { DataZoomComponent, GridComponent, LegendComponent, TooltipComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
@@ -20,17 +21,7 @@ export const GDPNOW_LINE = "#d9730d";
 
 function useChart(option: echarts.EChartsCoreOption, height: number) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!ref.current) return;
-    const chart = echarts.init(ref.current, undefined, { renderer: "canvas" });
-    chart.setOption(option);
-    const ro = new ResizeObserver(() => chart.resize());
-    ro.observe(ref.current);
-    return () => {
-      ro.disconnect();
-      chart.dispose();
-    };
-  }, [option]);
+  useECharts(ref, echarts, option, { renderer: "canvas" });
   return <div ref={ref} style={{ width: "100%", height }} />;
 }
 

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { guardFeatureApi } from "@/lib/access/featureAccess";
 import { getUserByRequest } from "@/lib/auth";
 import { isInternalError, safeClientErrorMessage } from "@/lib/http/appError";
 import { logApiError } from "@/lib/observability/logger";
@@ -9,6 +10,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   try {
     const user = await getUserByRequest(req);
     if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
+    const denied = await guardFeatureApi(req, "investments", "investments:research");
+    if (denied) return denied;
     const id = (await params).id;
     await requireOwnedInvestmentCase(user.id, id);
     const body = (await req.json()) as { content?: unknown; note?: unknown };

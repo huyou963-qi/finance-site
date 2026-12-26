@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { industrySlug } from "@/lib/equity/gicsIndustryCatalog";
 import { useTr } from "@/i18n/TextProvider";

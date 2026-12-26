@@ -3,7 +3,9 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import Link from "next/link";
+import { useLocale } from "next-intl";
+import { Link } from "@/i18n/navigation";
+import { localizeHref } from "@/i18n/locales";
 import { useMacroDrawings } from "@/hooks/useMacroDrawings";
 import { useMacroPageSync } from "@/hooks/useMacroPageSync";
 import { useMacroCatalog } from "@/hooks/useMacroCatalog";
@@ -149,6 +151,7 @@ import {
   type MacroSelectedListItem,
 } from "@/lib/macroSelectedList";
 import { useTr } from "@/i18n/TextProvider";
+import { useViewerAccess } from "@/components/ViewerAccessProvider";
 import { useDataLabel } from "@/i18n/useDataLabel";
 
 type MainTab = "selected" | "charts" | "templates";
@@ -179,6 +182,7 @@ type MdsIndicatorAttrs = {
 
 export function MacroSection() {
   const tr = useTr();
+  const locale = useLocale();
   const tx = useTr();
   const pickLabel = useDataLabel();
   const router = useRouter();
@@ -370,7 +374,13 @@ export function MacroSection() {
     | { kind: "custom"; templates: MacroChartTemplate[] }
     | null
   >(null);
+  const sharedViewer = useViewerAccess();
+  const isSignedIn = sharedViewer ? Boolean(sharedViewer.user) : true;
   useEffect(() => {
+    if (sharedViewer) {
+      setIsAdmin(sharedViewer.user?.role === "admin");
+      return;
+    }
     let cancelled = false;
     fetch("/api/auth/me", { cache: "no-store" })
       .then(async (r) => {
@@ -387,7 +397,7 @@ export function MacroSection() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [sharedViewer]);
 
   useEffect(() => {
     let cancelled = false;
@@ -503,11 +513,11 @@ export function MacroSection() {
     setDerivedCalcs([]);
     setActiveTemplateId(null);
     setMainTab("selected");
-    router.replace("/macro", { scroll: false });
-  }, [prefsHydrated, router, searchParams]);
+    router.replace(localizeHref("/macro", locale), { scroll: false });
+  }, [prefsHydrated, router, searchParams, locale]);
 
   useEffect(() => {
-    if (!prefsHydrated) return;
+    if (!prefsHydrated || !isSignedIn) return;
     const prefs: MacroChartPrefs = {
       version: 2,
       layoutMode,
@@ -557,6 +567,7 @@ export function MacroSection() {
     };
   }, [
     prefsHydrated,
+    isSignedIn,
     layoutMode,
     orderedSelectedKeys,
     selectedListItems,

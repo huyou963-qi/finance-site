@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { guardFeatureApi } from "@/lib/access/featureAccess";
 import { getUserByRequest } from "@/lib/auth";
+import { isInternalError, safeClientErrorMessage } from "@/lib/http/appError";
+import { logApiError } from "@/lib/observability/logger";
 import { buildInvestmentCaseFile, investmentCaseFilename } from "@/lib/investmentCaseFile";
 import { getInvestmentCaseDetail } from "@/lib/investments";
 
@@ -7,6 +10,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   try {
     const user = await getUserByRequest(req);
     if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
+    const denied = await guardFeatureApi(req, "investments", "investments:export");
+    if (denied) return denied;
 
     const detail = await getInvestmentCaseDetail(user.id, (await params).id);
     const exportedAt = new Date();
@@ -19,7 +24,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       },
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "投资案例导出失败";
-    return NextResponse.json({ error: message }, { status: 400 });
+    if (isInternalError(error)) logApiError("investments:export", req, "GET failed", error);
+    return NextResponse.json(
+      { error: safeClientErrorMessage(error, "投资案例导出失败", { allowPlainErrorMessage: true }) },
+      { status: isInternalError(error) ? 500 : 400 },
+    );
   }
 }

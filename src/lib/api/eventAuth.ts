@@ -5,7 +5,7 @@ import {
   requireAdmin as requireCanonicalAdmin,
   adminErrorResponse,
 } from "@/lib/auth/requireAdmin";
-import { isAppError } from "@/lib/http/appError";
+import { isAppError, isInternalError, safeClientErrorMessage } from "@/lib/http/appError";
 
 export async function requireUser(req: NextRequest) {
   const user = await getUserByRequest(req);
@@ -28,11 +28,14 @@ export async function requireAdmin(req: NextRequest) {
   }
 }
 
-export function apiErrorResponse(e: unknown, fallback = "未知错误") {
+export function apiErrorResponse(e: unknown, fallback = "请求处理失败") {
   if (isAppError(e)) {
     return { msg: e.expose ? e.message : fallback, status: e.status };
   }
-  const msg = e instanceof Error ? e.message : fallback;
+  if (isInternalError(e)) {
+    return { msg: fallback, status: 500 };
+  }
+  const msg = safeClientErrorMessage(e, fallback, { allowPlainErrorMessage: true });
   const status = msg.includes("请先登录") || msg.includes("未登录")
     ? 401
     : msg.includes("管理员") || msg.includes("权限")

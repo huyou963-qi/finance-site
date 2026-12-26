@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { buildTtmPePayload } from "@/lib/data/fmpTtmPe";
+import { isInternalError, safeClientErrorMessage } from "@/lib/http/appError";
+import { logApiError } from "@/lib/observability/logger";
 
 /**
  * GET /api/data/ttm-pe?symbol=AAPL
@@ -25,11 +27,17 @@ export async function GET(req: NextRequest) {
       attribution: payload.attribution,
     });
   } catch (e) {
-    const message = e instanceof Error ? e.message : "未知错误";
+    const rawMessage = e instanceof Error ? e.message : "未知错误";
+    const internal = isInternalError(e);
     const client =
-      message.includes("缺少") ||
-      message.includes("未返回") ||
-      message.includes("不足");
-    return NextResponse.json({ error: message }, { status: client ? 400 : 502 });
+      !internal &&
+      (rawMessage.includes("缺少") ||
+        rawMessage.includes("未返回") ||
+        rawMessage.includes("不足"));
+    if (!client) logApiError("data:ttm-pe", req, "GET failed", e, { symbol });
+    return NextResponse.json(
+      { error: safeClientErrorMessage(e, "TTM PE 暂时无法计算", { allowPlainErrorMessage: client }) },
+      { status: client ? 400 : 502 },
+    );
   }
 }

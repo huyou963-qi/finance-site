@@ -27,6 +27,7 @@
  */
 
 import { prisma } from "@/lib/prisma";
+import { createBoundedCache, estimateJsonBytes } from "@/lib/observability/boundedCache";
 import { isoToDay } from "@/lib/quant/backtest";
 import { periodEnd, resolveLagDays } from "@/lib/data/macroAsOf";
 
@@ -1341,25 +1342,27 @@ function changeSeries(rows: readonly NowcastPoint[], horizonDays: number, kind: 
 async function loadNowcastIndicators(asOfDate: string): Promise<RegimeNowcastIndicator[]> {
   const definitions = REGIME_NOWCAST_INDICATORS;
   const sourceCodes = [...new Set(definitions.flatMap((item) => item.sourceCodes))];
-  const instruments = await prisma.instrument.findMany({
-    where: { code: { in: sourceCodes } },
-    select: { id: true, code: true },
-  });
-  const instrumentByCode = new Map(instruments.map((item) => [item.code, item]));
   const rowsByCode = new Map<string, NowcastPoint[]>();
-  await Promise.all(sourceCodes.map(async (code) => {
-    const instrument = instrumentByCode.get(code);
-    const rows = instrument ? await prisma.macroObservation.findMany({
-      where: {
-        instrumentId: instrument.id,
-        obsDate: { lte: new Date(`${asOfDate}T00:00:00.000Z`) },
-      },
-      orderBy: { obsDate: "desc" },
-      take: 1100,
-      select: { obsDate: true, value: true },
-    }) : [];
-    rowsByCode.set(code, rows.reverse());
-  }));
+  for (const code of sourceCodes) rowsByCode.set(code, []);
+
+  // 单条 LATERAL 查询按 instrument 取最近 1100 个观测点，避免 N 条并发 findMany 挤占连接池
+  const rawRows = await prisma.$queryRaw<{ code: string; obs_date: Date; value: number }[]>`
+    SELECT i.code, o.obs_date, o.value
+    FROM mds.instrument i
+    CROSS JOIN LATERAL (
+      SELECT obs_date, value
+      FROM mds.macro_observation
+      WHERE instrument_id = i.id
+        AND obs_date <= ${new Date(`${asOfDate}T00:00:00.000Z`)}::date
+      ORDER BY obs_date DESC
+      LIMIT 1100
+    ) o
+    WHERE i.code = ANY(${sourceCodes}::text[])
+    ORDER BY i.code ASC, o.obs_date ASC
+  `;
+  for (const row of rawRows) {
+    rowsByCode.get(row.code)?.push({ obsDate: row.obs_date, value: row.value });
+  }
 
   return definitions.map((definition): RegimeNowcastIndicator => {
     const rows = seriesForDefinition(definition, rowsByCode);
@@ -1425,15 +1428,37 @@ async function computeCurrentOfficialRegime(
   return points.at(-1) ?? null;
 }
 
+const regimeNowcastCache = createBoundedCache<MacroRegimeNowcast>({
+  name: "quant:macro-regime-nowcast",
+  maxEntries: 8,
+  ttlMs: 10 * 60_000,
+  maxBytes: 4 * 1024 * 1024,
+  sizeOf: estimateJsonBytes,
+});
+
+export function clearMacroRegimeNowcastCache(): void {
+  regimeNowcastCache.clear();
+}
+
 /**
  * 周度市场交易背景：月度 MacroRegime 是正式事实锚；本函数只读 canonical market facts，
  * 对 1 周/4 周变化做历史稳健标准化。周度分类器不覆盖月度分类器，且两层都不在请求时写库。
+ * 内置有界缓存 + single-flight 去重，避免并发请求重复重算 30 年历史滞回序列。
  */
 export async function getMacroRegimeNowcast(options: {
   asOf?: Date;
+  force?: boolean;
 } = {}): Promise<MacroRegimeNowcast> {
   const asOf = options.asOf ?? new Date();
   const asOfDate = isoDay(asOf);
+  return regimeNowcastCache.getOrCompute(
+    asOfDate,
+    () => computeMacroRegimeNowcast(asOfDate),
+    { bypassCache: options.force },
+  );
+}
+
+async function computeMacroRegimeNowcast(asOfDate: string): Promise<MacroRegimeNowcast> {
   const generatedAt = new Date().toISOString();
   const [stored, indicators] = await Promise.all([
     listStoredRegimes(),

@@ -10,7 +10,7 @@ import { logApiError } from "@/lib/observability/logger";
 
 const headers = { "Cache-Control": "private, no-store" };
 
-type Guard = { userId: string } | { res: NextResponse };
+type Guard = { userId: string; access: Awaited<ReturnType<typeof requireProUser>> } | { res: NextResponse };
 
 async function guard(req: NextRequest, write: boolean): Promise<Guard> {
   if (write) {
@@ -23,7 +23,7 @@ async function guard(req: NextRequest, write: boolean): Promise<Guard> {
   }
   try {
     const access = await requireProUser(req);
-    return { userId: access.id };
+    return { userId: access.id, access };
   } catch (e) {
     const { body, status } = proErrorResponse(e);
     return { res: NextResponse.json(body, { status, headers }) };
@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
   if ("res" in g) return g.res;
   try {
     const templates = await listStockDataTemplates(g.userId);
-    const showCharts = templates.some((template) => template.charts) && await canUseStockDataCharts(req);
+    const showCharts = templates.some((template) => template.charts) && await canUseStockDataCharts(req, g.access);
     return NextResponse.json({
       templates: showCharts ? templates : templates.map(({ charts: _charts, ...template }) => template),
     }, { headers });
@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: msg }, { status: 400, headers });
   }
   try {
-    if (input.charts && !await canUseStockDataCharts(req)) {
+    if (input.charts && !await canUseStockDataCharts(req, g.access)) {
       return NextResponse.json({ error: "股票图表暂未开放" }, { status: 403, headers });
     }
     const { template, overwritten } = await saveStockDataTemplate(g.userId, input, "upsert");

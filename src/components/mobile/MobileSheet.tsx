@@ -23,11 +23,20 @@ export function MobileSheet({ open, onClose, title, children, footer, size = "au
   const tr = useTr();
   useEffect(() => {
     if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    const prevActive = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+      if (prevActive && document.contains(prevActive)) {
+        prevActive.focus({ preventScroll: true });
+      }
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -72,8 +81,18 @@ export function MobileSheet({ open, onClose, title, children, footer, size = "au
             </button>
           </div>
         ) : null}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
-        {footer ? <div className="shrink-0 border-t border-fs-border px-4 py-3">{footer}</div> : null}
+        <div
+          className={`min-h-0 flex-1 overflow-y-auto overscroll-contain ${
+            footer ? "" : "pb-[env(safe-area-inset-bottom)]"
+          }`}
+        >
+          {children}
+        </div>
+        {footer ? (
+          <div className="shrink-0 border-t border-fs-border px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+            {footer}
+          </div>
+        ) : null}
       </div>
     </div>,
     document.body,

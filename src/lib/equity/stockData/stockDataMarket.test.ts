@@ -15,7 +15,8 @@ import {
   toTechSeries,
 } from "./marketResolve";
 import { resolvePeerReturnDates } from "@/lib/researchMcp/stockMarket";
-import { planMarketData } from "./query";
+import { createSingleFlight, planMarketData } from "./query";
+import { viewerFromAccessUser } from "@/lib/access/featureAccess";
 import { parseColumns, StockDataRequestError } from "./request";
 import { resolveRow } from "./resolve";
 import { parseTemplateInput, readStoredColumns, systemTemplates } from "./templates";
@@ -472,5 +473,62 @@ test("valuation: evToSales and pToFfo follow PIT EV, 4-quarter continuity, and s
     { today: "2026-08-15", benchmark: null },
   );
   assert.equal(noDaResolver.valuation("pToFfo", { asOf: { kind: "date", date: "2026-08-15" } }).s, "noValue");
+});
+
+test("createSingleFlight deduplicates concurrent calls per key and clears after resolve or reject", async () => {
+  const sf = createSingleFlight<number>();
+  let calls = 0;
+  let release!: (v: number) => void;
+  const loader = () => {
+    calls++;
+    return new Promise<number>((resolve) => {
+      release = resolve;
+    });
+  };
+  const p1 = sf.run("k1", loader);
+  const p2 = sf.run("k1", loader);
+  assert.equal(calls, 1);
+  assert.equal(sf.size(), 1);
+  release(42);
+  assert.deepEqual(await Promise.all([p1, p2]), [42, 42]);
+  assert.equal(sf.size(), 0);
+
+  // Rejection clears in-flight so subsequent retries execute cleanly
+  let attempts = 0;
+  await assert.rejects(
+    sf.run("k2", async () => {
+      attempts++;
+      throw new Error("boom");
+    }),
+    /boom/,
+  );
+  assert.equal(sf.size(), 0);
+  const retryVal = await sf.run("k2", async () => {
+    attempts++;
+    return 7;
+  });
+  assert.equal(retryVal, 7);
+  assert.equal(attempts, 2);
+});
+
+test("viewerFromAccessUser maps admin, pro, free and guest accurately without DB calls", () => {
+  const future = new Date(Date.now() + 86_400_000);
+  const past = new Date(Date.now() - 86_400_000);
+  assert.deepEqual(
+    viewerFromAccessUser({ role: "admin", plan: "free", planExpiresAt: null, trialEndsAt: null }),
+    { role: "admin", hasProAccess: true, trialEnded: false },
+  );
+  assert.deepEqual(
+    viewerFromAccessUser({ role: "user", plan: "pro", planExpiresAt: future, trialEndsAt: past }),
+    { role: "user", hasProAccess: true, trialEnded: true },
+  );
+  assert.deepEqual(
+    viewerFromAccessUser({ role: "user", plan: "free", planExpiresAt: null, trialEndsAt: past }),
+    { role: "user", hasProAccess: false, trialEnded: true },
+  );
+  assert.deepEqual(
+    viewerFromAccessUser(null, true),
+    { role: null, hasProAccess: false, guestTrialExpired: true },
+  );
 });
 

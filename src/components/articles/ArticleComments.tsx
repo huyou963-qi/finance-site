@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ARTICLE_COMMENT_MAX_LENGTH } from "@/lib/articles/articleCommentSchema";
 import { useTr } from "@/i18n/TextProvider";

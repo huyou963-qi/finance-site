@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { getAccessUserByToken, SESSION_COOKIE_NAME } from "@/lib/auth";

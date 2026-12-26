@@ -51,6 +51,7 @@ model User {
   suspendedAt     DateTime? @map("suspended_at")
   suspensionReason String?  @map("suspension_reason") @db.VarChar(500)
   adminTotpSecret String?   @map("admin_totp_secret") @db.Text
+  adminTotpLastStep Int?    @map("admin_totp_last_step")
   /// standard=普通用户，pro=付费 Pro 用户
   plan            String    @default("standard")
   /// Pro 付费到期时间；过期后视为 standard（试用另见 trialEndsAt）
@@ -95,6 +96,7 @@ model User {
   articleAssets       ArticleAsset[] @relation("ArticleAssetUploader")
   articleComments     ArticleComment[] @relation("ArticleCommentAuthor")
 
+  @@index([email])
   @@index([status, createdAt])
   @@index([role, createdAt])
   @@index([plan, planExpiresAt])
@@ -343,6 +345,7 @@ model Session {
   expiresAt DateTime
 
   @@index([userId])
+  @@index([expiresAt])
   @@schema("public")
 }
 
@@ -424,6 +427,7 @@ model PendingRegistration {
 
   @@index([email])
   @@index([phone])
+  @@index([expiresAt])
   @@schema("public")
 }
 
@@ -686,7 +690,6 @@ model UsageDailyAgg {
   updatedAt    DateTime @updatedAt @map("updated_at")
 
   @@unique([date, audience, featureId])
-  @@index([date])
   @@map("usage_daily_agg")
   @@schema("public")
 }
@@ -705,7 +708,6 @@ model UsageArticleDailyAgg {
   updatedAt    DateTime @updatedAt @map("updated_at")
 
   @@unique([date, audience, articleSlug])
-  @@index([date])
   @@index([articleSlug, date])
   @@map("usage_article_daily_agg")
   @@schema("public")
@@ -869,7 +871,6 @@ model CompanyOperatingBrief {
 
   @@unique([symbol, periodMonth])
   @@index([periodMonth(sort: Desc)])
-  @@index([symbol])
   @@map("company_operating_brief")
   @@schema("public")
 }
@@ -965,7 +966,6 @@ model MacroObservation {
   value        Float
 
   @@unique([instrumentId, obsDate])
-  @@index([instrumentId, obsDate])
   @@schema("mds")
 }
 
@@ -1038,7 +1038,6 @@ model Bar {
   volume       Float      @default(0)
 
   @@unique([instrumentId, timeframe, openedAt])
-  @@index([instrumentId, timeframe, openedAt])
   @@schema("mds")
 }
 
@@ -1196,7 +1195,6 @@ model ReleasePackageMember {
 
   @@unique([packageId, instrumentId])
   @@unique([instrumentId])
-  @@index([packageId])
   @@map("release_package_member")
   @@schema("mds")
 }
@@ -1373,7 +1371,6 @@ model EquityFundamentalSnapshot {
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
   @@unique([symbol, period])
-  @@index([symbol])
   @@index([asOf])
   @@index([symbol, periodType, asOf])
   @@map("equity_fundamental_snapshot")
@@ -1489,7 +1486,6 @@ model EquitySplit {
   createdAt   DateTime @default(now()) @map("created_at")
 
   @@unique([symbol, exDate])
-  @@index([symbol, exDate])
   @@map("equity_split")
   @@schema("mds")
 }
@@ -1668,7 +1664,6 @@ model BacktestNav {
   benchNav Float?      @map("bench_nav")
 
   @@unique([runId, date])
-  @@index([runId, date])
   @@map("backtest_nav")
   @@schema("mds")
 }
@@ -1717,7 +1712,6 @@ model MacroRegime {
   updatedAt       DateTime @updatedAt @map("updated_at")
 
   @@unique([date])
-  @@index([date])
   @@map("macro_regime")
   @@schema("mds")
 }

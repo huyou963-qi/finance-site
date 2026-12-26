@@ -4,6 +4,8 @@ import { getUserByRequest } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { saveErrorReportImages, type IncomingImage } from "@/lib/errorReports/attachments";
 import { safeClientErrorMessage } from "@/lib/http/appError";
+import { requireSameOrigin, sameOriginErrorResponse } from "@/lib/http/sameOrigin";
+import { extractClientIp } from "@/lib/http/securityPolicy";
 import { logApiError } from "@/lib/observability/logger";
 import { notifyErrorReport } from "@/lib/errorReports/notify";
 import { allowRateLimit } from "@/lib/errorReports/rateLimit";
@@ -22,11 +24,10 @@ import {
 
 export const runtime = "nodejs";
 
-function clientIp(req: NextRequest): string {
-  const xf = req.headers.get("x-forwarded-for");
-  if (xf) return xf.split(",")[0]?.trim() || "unknown";
-  return req.headers.get("x-real-ip")?.trim() || "unknown";
-}
+const IP_TOTAL_RATE_LIMIT_MAX = 12;
+const IP_TOTAL_RATE_LIMIT_WINDOW_MS = 5 * 60_000;
+const IP_IMAGE_RATE_LIMIT_MAX = 4;
+const IP_IMAGE_RATE_LIMIT_WINDOW_MS = 10 * 60_000;
 
 function clip(s: string | undefined | null, max: number): string | undefined {
   if (s == null) return undefined;
@@ -103,7 +104,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "message 与 pageUrl 必填" }, withRequestId({ status: 400 }));
     }
 
-    const ip = clientIp(req);
+    const ip = extractClientIp(req);
+    if (!allowRateLimit(`error-report:ip:${ip}`, IP_TOTAL_RATE_LIMIT_MAX, IP_TOTAL_RATE_LIMIT_WINDOW_MS)) {
+      return NextResponse.json({ error: "上报过于频繁，请稍后再试" }, withRequestId({ status: 429 }));
+    }
     const rateKey = `${ip}|${body.source}|${message.slice(0, 120)}`;
     if (!allowRateLimit(rateKey, 3, 5 * 60_000)) {
       return NextResponse.json({ error: "上报过于频繁，请稍后再试" }, withRequestId({ status: 429 }));
@@ -117,6 +121,20 @@ export async function POST(req: NextRequest) {
         { error: e instanceof Error ? e.message : "图片不合法" },
         withRequestId({ status: 400 }),
       );
+    }
+    if (incomingImages && incomingImages.length > 0) {
+      try {
+        requireSameOrigin(req);
+      } catch (e) {
+        const originErr = sameOriginErrorResponse(e);
+        if (originErr) {
+          return NextResponse.json({ error: originErr.error }, withRequestId({ status: originErr.status }));
+        }
+        throw e;
+      }
+      if (!allowRateLimit(`error-report:img:${ip}`, IP_IMAGE_RATE_LIMIT_MAX, IP_IMAGE_RATE_LIMIT_WINDOW_MS)) {
+        return NextResponse.json({ error: "图片上报过于频繁，请稍后再试" }, withRequestId({ status: 429 }));
+      }
     }
 
     const me = await getUserByRequest(req).catch(() => null);

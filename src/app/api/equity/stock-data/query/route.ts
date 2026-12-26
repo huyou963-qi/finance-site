@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { proErrorResponse, requireProUser } from "@/lib/auth/requirePro";
+import { guardInstitutionsApi } from "@/lib/equity/institutional/apiGuard";
 import { requireSameOrigin, sameOriginErrorResponse } from "@/lib/http/sameOrigin";
 import { parseColumns, parseSymbols, StockDataRequestError } from "@/lib/equity/stockData/request";
 import { queryStockData } from "@/lib/equity/stockData/query";
@@ -30,6 +31,13 @@ export async function POST(req: NextRequest) {
   try {
     const { symbols, ignored } = parseSymbols(body?.symbols);
     const columns = parseColumns(body?.columns);
+    if (columns.some((c) => c.indicatorId.startsWith("inst."))) {
+      const denied = await guardInstitutionsApi(req, "stock-data:query");
+      if (denied) {
+        denied.headers.set("Cache-Control", headers["Cache-Control"]);
+        return denied;
+      }
+    }
     const result = symbols.length
       ? await queryStockData(symbols, columns, ignored)
       : { rows: [], ignored, generatedAt: new Date().toISOString() };

@@ -213,14 +213,15 @@ export const yahooKlineProvider: KlineMarketDataProvider = {
     try {
       if (isDailyBacked(req.interval)) {
         // 日/周/月线：按窗口/分页在 DB 裁剪后再复权（后复权仅额外取最早一根作锚点）
-        const pageLimit = req.limit > 0 ? req.limit : KLINE_PAGE_SIZE;
+        const pageLimit = Math.min(2000, Math.max(1, Math.floor(req.limit > 0 ? req.limit : KLINE_PAGE_SIZE)));
         const isWeek = req.interval === "1w";
         const isMonth = req.interval === "1M";
-        const dailyLimit = isMonth
+        const rawDailyLimit = isMonth
           ? pageLimit * 32 + 31
           : isWeek
             ? pageLimit * 8 + 7
             : pageLimit;
+        const dailyLimit = Math.min(10_000, rawDailyLimit);
         const { beforeTimeSec, fromTimeSec, toTimeSec } = req.window;
 
         const barQuery: Parameters<typeof getAdjustedDailyBars>[1] = {

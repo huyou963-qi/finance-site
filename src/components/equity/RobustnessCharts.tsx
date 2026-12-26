@@ -7,8 +7,9 @@
  * 参数扫描热力图用 HTML 表格（见 client，diverging 红↔蓝），非 echarts。
  */
 
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import * as echarts from "echarts/core";
+import { useECharts } from "@/hooks/useECharts";
 import { LineChart } from "echarts/charts";
 import {
   GridComponent,
@@ -40,17 +41,7 @@ const AXIS_LINE = "#383835";
 
 function useChart(option: echarts.EChartsCoreOption, height: number) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!ref.current) return;
-    const chart = echarts.init(ref.current, undefined, { renderer: "canvas" });
-    chart.setOption(option);
-    const onResize = () => chart.resize();
-    window.addEventListener("resize", onResize);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      chart.dispose();
-    };
-  }, [option]);
+  useECharts(ref, echarts, option, { renderer: "canvas" });
   return <div ref={ref} style={{ width: "100%", height }} />;
 }
 

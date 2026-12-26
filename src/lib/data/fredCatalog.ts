@@ -882,61 +882,90 @@ export async function buildBaseCatalogCountries(): Promise<UnifiedCatalogCountry
   return withoutDeleted.map((country) => consolidatePriceIndexCpi(country));
 }
 
+const LAYOUT_CHECK_TTL_MS = 30_000;
+let layoutCheckedAt = 0;
+let catalogBuildInFlight: Promise<CatalogCache> | null = null;
+
 export async function getFredCatalogCached(): Promise<CatalogCache> {
-  // 布局可能由独立的 data:rebuild 脚本进程写入；比对 DB 时间戳使常驻 Web
-  // 进程无需重启也能立刻看到新目录。
+  const now = Date.now();
+  // 热路径 30s 内直接复用内存缓存，省掉每次 /api/data/macro 请求的 DB RTT
+  if (
+    catalogCache &&
+    now - catalogCache.builtAt < CACHE_TTL_MS &&
+    now - layoutCheckedAt < LAYOUT_CHECK_TTL_MS
+  ) {
+    return catalogCache;
+  }
+
+  // 超过 30s 检查一次 DB 布局时间戳，使常驻 Web 进程无需重启即可感知 data:rebuild 变更
   const layoutRow = await prisma.macroCatalogLayout.findUnique({
     where: { id: "default" },
     select: { updatedAt: true },
   });
   const layoutUpdatedAt = layoutRow?.updatedAt.getTime() ?? null;
+  layoutCheckedAt = Date.now();
+
   if (
     catalogCache &&
-    Date.now() - catalogCache.builtAt < CACHE_TTL_MS &&
+    layoutCheckedAt - catalogCache.builtAt < CACHE_TTL_MS &&
     catalogCache.layoutUpdatedAt === layoutUpdatedAt
   ) {
     return catalogCache;
   }
-  const baseCountries = await buildBaseCatalogCountries();
-  const layout = await loadMacroCatalogLayout();
-  const laidOut = layout ? applyCatalogLayout(baseCountries, layout) : baseCountries;
-  // 收尾：美国 CPI 统一「同比」呈现 + 合并为单一 CPI 子层。必须在布局之后，
-  // 否则存量布局按原始基键匹配不到 ::yoy 变体。
-  const countries = presentUsCpiAsYoy(laidOut);
-  const allowlist = new Set<string>();
-  const addToAllowlist = (key: string) => {
-    allowlist.add(key);
-    // 目录若以变体形态（如 fred:CPIAUCSL::yoy）呈现，仍要放行其原始基键
-    // fred:CPIAUCSL，否则请求原始指数（分项环比表、模板 ::mom 等）会被拦截。
-    const base = fredCatalogBaseKey(key);
-    if (base !== key) allowlist.add(base);
-  };
-  for (const country of countries) {
-    for (const category of country.categories) {
-      for (const item of category.items) {
-        addToAllowlist(item.key);
-      }
-      for (const sg of category.subgroups ?? []) {
-        for (const item of sg.items) {
+
+  // Single-flight：并发冷启动或布局更新瞬间合并为单次目录重建，防 DB 尖刺
+  if (catalogBuildInFlight) return catalogBuildInFlight;
+
+  catalogBuildInFlight = (async () => {
+    const baseCountries = await buildBaseCatalogCountries();
+    const layout = await loadMacroCatalogLayout();
+    const laidOut = layout ? applyCatalogLayout(baseCountries, layout) : baseCountries;
+    // 收尾：美国 CPI 统一「同比」呈现 + 合并为单一 CPI 子层。必须在布局之后，
+    // 否则存量布局按原始基键匹配不到 ::yoy 变体。
+    const countries = presentUsCpiAsYoy(laidOut);
+    const allowlist = new Set<string>();
+    const addToAllowlist = (key: string) => {
+      allowlist.add(key);
+      // 目录若以变体形态（如 fred:CPIAUCSL::yoy）呈现，仍要放行其原始基键
+      // fred:CPIAUCSL，否则请求原始指数（分项环比表、模板 ::mom 等）会被拦截。
+      const base = fredCatalogBaseKey(key);
+      if (base !== key) allowlist.add(base);
+    };
+    for (const country of countries) {
+      for (const category of country.categories) {
+        for (const item of category.items) {
           addToAllowlist(item.key);
+        }
+        for (const sg of category.subgroups ?? []) {
+          for (const item of sg.items) {
+            addToAllowlist(item.key);
+          }
         }
       }
     }
-  }
-  const pending = await loadPendingSearchAllowlist();
-  for (const key of pending.keys) addToAllowlist(key);
-  catalogCache = {
-    countries,
-    allowlist,
-    labelExtras: pending.labels,
-    builtAt: Date.now(),
-    layoutUpdatedAt,
-  };
-  return catalogCache;
+    const pending = await loadPendingSearchAllowlist();
+    for (const key of pending.keys) addToAllowlist(key);
+    const builtAt = Date.now();
+    catalogCache = {
+      countries,
+      allowlist,
+      labelExtras: pending.labels,
+      builtAt,
+      layoutUpdatedAt,
+    };
+    layoutCheckedAt = builtAt;
+    return catalogCache;
+  })().finally(() => {
+    catalogBuildInFlight = null;
+  });
+
+  return catalogBuildInFlight;
 }
 
 export function clearFredCatalogCache(): void {
   catalogCache = null;
+  layoutCheckedAt = 0;
+  catalogBuildInFlight = null;
 }
 
 export function fredCatalogBaseKey(key: string): string {

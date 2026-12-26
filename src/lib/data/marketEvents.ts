@@ -6,6 +6,7 @@ import type {
   Prisma,
 } from "@prisma/client";
 import { readEventPresentation, withEventPresentation, type EventPresentation } from "./eventPresentation";
+import { staticEventImage } from "./eventTimelineMedia";
 import { prisma } from "@/lib/prisma";
 import { MACRO_COUNTRIES } from "@/lib/data/macroCatalog";
 import {
@@ -63,6 +64,8 @@ export type MarketEventDto = EventPresentation & {
   sourceKind: string | null;
   externalId: string | null;
   sourceUrl: string | null;
+  /** 服务端预解析的静态/主题配图 URL（免除客户端打入 83 KB 静态图库目录） */
+  imageUrl?: string | null;
   isPublic: boolean;
   createdById: string;
   createdByUsername?: string;
@@ -159,6 +162,11 @@ function toDto(
     sourceKind: row.sourceKind,
     externalId: row.externalId,
     sourceUrl: row.sourceUrl,
+    imageUrl: staticEventImage({
+      content: row.content,
+      externalId: row.externalId,
+      title: row.title,
+    }),
     isPublic: row.isPublic,
     createdById: row.createdById,
     createdByUsername: row.createdBy?.username,

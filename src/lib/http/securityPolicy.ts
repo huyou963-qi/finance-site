@@ -22,6 +22,9 @@ export function applyBaselineSecurityHeaders(headers: Headers): void {
       headers.set(name, value);
     }
   }
+  if (process.env.NODE_ENV === "production" && !headers.has("Strict-Transport-Security")) {
+    headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
 }
 
 /**

@@ -156,15 +156,51 @@ async function writeCoverage(
   });
 }
 
+type SyncSymbolResult = { barCount: number; splitCount: number; source: string };
+type InFlightSyncEntry = { full: boolean; promise: Promise<SyncSymbolResult | null> };
+
+const inFlightSymbolSync = new Map<string, InFlightSyncEntry>();
+
 /**
  * 拉取并落库。首次（未 fullHistory）取 range=max 全量；之后按 period1 增量拉尾部并拼接。
  * 返回 null 表示远端确认无此标的。
+ * 按 symbol 做进程内 single-flight 去重，避免并发冷回补打爆 Yahoo 或引发 PG upsert 死锁。
  */
 export async function syncSymbolFromRemote(
   symbol: string,
   opts: { full?: boolean; sinceSec?: number; expectedSplits?: readonly YahooSplit[] } = {},
-): Promise<{ barCount: number; splitCount: number; source: string } | null> {
+): Promise<SyncSymbolResult | null> {
   const sym = normalizeSymbol(symbol);
+  if (!sym) return null;
+  const wantFull = Boolean(opts.full || opts.sinceSec == null);
+
+  const existing = inFlightSymbolSync.get(sym);
+  if (existing) {
+    if (!wantFull || existing.full) {
+      return existing.promise;
+    }
+    // 已有 tail 在飞而当前显式需要 full：先等 tail 结束再串行执行 full，避免同标的并发写事务死锁
+    await existing.promise.catch(() => {});
+  }
+
+  const recheck = inFlightSymbolSync.get(sym);
+  if (recheck && (!wantFull || recheck.full)) {
+    return recheck.promise;
+  }
+
+  const promise = runSyncSymbolFromRemote(sym, opts).finally(() => {
+    if (inFlightSymbolSync.get(sym)?.promise === promise) {
+      inFlightSymbolSync.delete(sym);
+    }
+  });
+  inFlightSymbolSync.set(sym, { full: wantFull, promise });
+  return promise;
+}
+
+async function runSyncSymbolFromRemote(
+  sym: string,
+  opts: { full?: boolean; sinceSec?: number; expectedSplits?: readonly YahooSplit[] } = {},
+): Promise<SyncSymbolResult | null> {
   try {
     const wantFull = opts.full || opts.sinceSec == null;
     const nowSec = Math.floor(Date.now() / 1000);
@@ -186,7 +222,7 @@ export async function syncSymbolFromRemote(
         select: { exDate: true, ratio: true },
       });
       if (chart.splits.some(s => !known.some(k => k.exDate.toISOString().slice(0, 10) === s.exDate && k.ratio === s.ratio))) {
-        return syncSymbolFromRemote(sym, { full: true, expectedSplits: chart.splits });
+        return runSyncSymbolFromRemote(sym, { full: true, expectedSplits: chart.splits });
       }
     }
     if (chart.bars.length === 0) {

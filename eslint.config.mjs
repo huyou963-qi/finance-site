@@ -16,6 +16,7 @@ const eslintConfig = [
       ".data/**",
       ".next.corrupt-*/**",
       ".codex-artifacts/**",
+      "work/**",
       "node_modules/**",
       "dist/**",
       "out/**",
@@ -24,6 +25,32 @@ const eslintConfig = [
     ],
   },
   ...compat.extends("next/core-web-vitals"),
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: [
+      "src/i18n/navigation.tsx",
+      "src/components/analytics/BaiduPageView.tsx",
+      "**/*.test.{ts,tsx}",
+    ],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "next/link",
+              message: "请使用 `@/i18n/navigation` 的 `Link` 以保持英文站 `/en` 前缀。",
+            },
+            {
+              name: "next/navigation",
+              importNames: ["usePathname"],
+              message: "请使用 `@/i18n/navigation` 的 `useLocalePathname()` 以忽略 `/en` 前缀。",
+            },
+          ],
+        },
+      ],
+    },
+  },
 ];
 
 export default eslintConfig;

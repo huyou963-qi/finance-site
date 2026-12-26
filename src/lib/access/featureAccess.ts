@@ -1,12 +1,14 @@
 import { cookies } from "next/headers";
 import { cache as reactCache } from "react";
-import type { NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { logApiError } from "@/lib/observability/logger";
 import {
   SESSION_COOKIE_NAME,
+  getAccessUserByRequest,
   getAccessUserByToken,
-  getUserAccessRecord,
-  getUserByRequest,
+  getHeaderSessionSnapshot,
+  type HeaderAuthUser,
 } from "@/lib/auth";
 import { userHasProAccess } from "@/lib/billing/access";
 import type { Role } from "@/lib/auth/types";
@@ -71,14 +73,26 @@ function guestExpiredFromCookie(raw: string | undefined | null): boolean {
   return isGuestTrialExpired(parseGuestStartedAt(raw));
 }
 
+export type AccessUserLike = {
+  role: Role;
+  plan: string;
+  planExpiresAt: Date | null;
+  trialEndsAt: Date | null;
+};
+
 function toViewer(
-  access: { role: Role; plan: string; planExpiresAt: Date | null; trialEndsAt: Date | null } | null,
+  access: AccessUserLike | null,
   guestTrialExpired = false,
 ): FeatureViewer {
   if (!access) return { role: null, hasProAccess: false, guestTrialExpired };
   const hasProAccess = userHasProAccess(access);
   const trialEnded = Boolean(access.trialEndsAt && access.trialEndsAt.getTime() <= Date.now());
   return { role: access.role === "admin" ? "admin" : "user", hasProAccess, trialEnded };
+}
+
+/** 复用已查询的用户权限记录构造 FeatureViewer，避免同一接口内重复查库。 */
+export function viewerFromAccessUser(access: AccessUserLike | null, guestTrialExpired = false): FeatureViewer {
+  return toViewer(access, guestTrialExpired);
 }
 
 /** 服务端组件 / 页面守卫用：从 cookie 解析访问者身份。 */
@@ -90,12 +104,12 @@ export const getViewerFromCookies = reactCache(async (): Promise<FeatureViewer> 
   return toViewer(access, guestTrialExpired);
 });
 
-/** Route Handler 用：从请求解析访问者身份。 */
+/** Route Handler 用：单查询解析访问者身份与套餐权限。 */
 export async function getViewerFromRequest(req: NextRequest): Promise<FeatureViewer> {
-  const me = await getUserByRequest(req);
-  const guestTrialExpired = guestExpiredFromCookie(req.cookies.get(GUEST_TRIAL_COOKIE)?.value);
-  if (!me) return { role: null, hasProAccess: false, guestTrialExpired };
-  const access = await getUserAccessRecord(me.id);
+  const [access, guestTrialExpired] = [
+    await getAccessUserByRequest(req),
+    guestExpiredFromCookie(req.cookies.get(GUEST_TRIAL_COOKIE)?.value),
+  ];
   return toViewer(access, guestTrialExpired);
 }
 
@@ -117,6 +131,44 @@ export async function checkFeatureAccess(featureId: string): Promise<FeatureGate
   return { allowed: state === "allowed", released: featureRuleFor(policy, featureId)?.status === "released", state, viewer };
 }
 
+/** 根布局服务端一次性解析当前访问者账号与功能导航策略，通过 ViewerAccessProvider 注入客户端。 */
+export const getInitialViewerAccessFromCookies = reactCache(async (): Promise<{
+  user: HeaderAuthUser | null;
+  features: string[];
+  locked: string[];
+  loaded: boolean;
+}> => {
+  const jar = await cookies();
+  const token = jar.get(SESSION_COOKIE_NAME)?.value ?? null;
+  const guestTrialExpired = guestExpiredFromCookie(jar.get(GUEST_TRIAL_COOKIE)?.value);
+  try {
+    const [{ authUser, access }, policy] = await Promise.all([
+      getHeaderSessionSnapshot(token),
+      loadFeatureAccessPolicy(),
+    ]);
+    const viewer = toViewer(access, guestTrialExpired);
+    const map = viewerFeatureMap(policy, viewer);
+    return {
+      user: authUser,
+      features: [...map.listed],
+      locked: [...map.locked],
+      loaded: true,
+    };
+  } catch {
+    const fallbackMap = viewerFeatureMap(defaultFeatureAccessPolicy(), {
+      role: null,
+      hasProAccess: false,
+      guestTrialExpired,
+    });
+    return {
+      user: null,
+      features: [...fallbackMap.listed],
+      locked: [...fallbackMap.locked],
+      loaded: false,
+    };
+  }
+});
+
 /** 当前访问者的导航入口（listed）与需要 Pro 的入口（locked）。 */
 export async function featureMapForRequest(req: NextRequest): Promise<ViewerFeatureMap> {
   const [policy, viewer] = await Promise.all([
@@ -124,4 +176,30 @@ export async function featureMapForRequest(req: NextRequest): Promise<ViewerFeat
     getViewerFromRequest(req),
   ]);
   return viewerFeatureMap(policy, viewer);
+}
+
+/**
+ * 统一 API 功能门禁（fail-closed：策略读取失败返回 503，未开放或无权限返回 403）。
+ * 用于确保 IN_DEVELOPMENT / Pro 专属功能的后端接口与前端页面门禁一致。
+ */
+export async function guardFeatureApi(
+  req: NextRequest,
+  featureId: string,
+  logTag: string,
+  deniedMessage = "该功能暂未开放或需要相应权限",
+): Promise<NextResponse | null> {
+  try {
+    const [policy, viewer] = await Promise.all([
+      loadFeatureAccessPolicy(),
+      getViewerFromRequest(req),
+    ]);
+    const state = resolveFeatureAccess(policy, featureId, viewer);
+    if (state !== "allowed") {
+      return NextResponse.json({ error: deniedMessage, code: state }, { status: 403 });
+    }
+    return null;
+  } catch (e) {
+    logApiError(logTag, req, "feature access check failed", e instanceof Error ? e.name : "error");
+    return NextResponse.json({ error: "权限服务暂时不可用" }, { status: 503 });
+  }
 }

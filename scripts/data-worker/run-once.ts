@@ -8,6 +8,7 @@
  */
 import { loadEnvConfig } from "@next/env";
 import { FetchRunStatus, PrismaClient, SchedulerInvocationStatus } from "@prisma/client";
+import { Client as PgClient } from "pg";
 import {
   listDueSubscriptions,
   runDataSubscription,
@@ -48,10 +49,67 @@ function workerJobName(sourceId: string | undefined, excludeSourceIds: string[])
   return "data:worker";
 }
 
+/**
+ * 申请会话级 PostgreSQL Advisory Lock（使用独立 pg.Client 连接保证会话固定），
+ * 防止 5 分钟 cron 重叠启动同类 worker 导致重复抓取与写冲突；进程意外退出时 PG 自动释放锁。
+ */
+async function acquireWorkerAdvisoryLock(job: string): Promise<(() => Promise<void>) | null> {
+  const connectionString = process.env.DATABASE_URL?.trim();
+  if (!connectionString) return async () => {};
+  const lockKey = `finance-site:worker:${job}`;
+  const client = new PgClient({ connectionString });
+  await client.connect();
+  try {
+    const res = await client.query<{ locked: boolean }>(
+      "SELECT pg_try_advisory_lock(hashtext($1)) AS locked",
+      [lockKey],
+    );
+    if (!res.rows[0]?.locked) {
+      await client.end().catch(() => {});
+      return null;
+    }
+    return async () => {
+      try {
+        await client.query("SELECT pg_advisory_unlock(hashtext($1))", [lockKey]);
+      } catch {
+        // 连接已断时 PG 自动释放会话锁
+      } finally {
+        await client.end().catch(() => {});
+      }
+    };
+  } catch (err) {
+    await client.end().catch(() => {});
+    throw err;
+  }
+}
+
 async function main() {
   const { force, limit, sourceId, excludeSourceIds } = parseArgs();
   const startedAt = new Date();
   const job = workerJobName(sourceId, excludeSourceIds);
+  const releaseLock = await acquireWorkerAdvisoryLock(job);
+  if (!releaseLock) {
+    console.log(
+      `[data:worker] SKIP ${startedAt.toISOString()} pid=${process.pid} job=${job} 已有同类 worker 正在运行`,
+    );
+    return;
+  }
+  try {
+    await runWorkerBody({ force, limit, sourceId, excludeSourceIds, startedAt, job });
+  } finally {
+    await releaseLock();
+  }
+}
+
+async function runWorkerBody(params: {
+  force: boolean;
+  limit: number;
+  sourceId: string | undefined;
+  excludeSourceIds: string[];
+  startedAt: Date;
+  job: string;
+}) {
+  const { force, limit, sourceId, excludeSourceIds, startedAt, job } = params;
   console.log(
     `[data:worker] START ${startedAt.toISOString()} pid=${process.pid} job=${job} force=${force} limit=${limit} source=${sourceId ?? "all"} exclude=${excludeSourceIds.join(",") || "none"}`,
   );

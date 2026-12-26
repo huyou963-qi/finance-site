@@ -9,7 +9,7 @@ import {
   eventPreviewContent,
   extractEventSection,
 } from "@/lib/data/eventContentDisplay";
-import { resolveEventTimelineImage, staticEventImage } from "@/lib/data/eventTimelineMedia";
+import { resolveClientEventFallbackImage } from "@/lib/data/eventTimelineClientMedia";
 import { useTr } from "@/i18n/TextProvider";
 
 /** 浅色底的重要性标签（桌面 EventImportanceBadge 沿用深色主题配色） */
@@ -37,7 +37,7 @@ function EventThumb({ event, eraTag }: { event: MarketEventDto; eraTag: string |
   const tr = useTr();
   const ref = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
-  const [imageUrl, setImageUrl] = useState<string | null>(() => staticEventImage(event));
+  const [imageUrl, setImageUrl] = useState<string | null>(() => event.imageUrl ?? null);
   const [broken, setBroken] = useState(false);
 
   // 事件可能上千条：只在接近视口时才去解析维基缩略图
@@ -57,12 +57,11 @@ function EventThumb({ event, eraTag }: { event: MarketEventDto; eraTag: string |
   useEffect(() => {
     if (!near || imageUrl) return;
     const ac = new AbortController();
-    resolveEventTimelineImage(
+    resolveClientEventFallbackImage(
       {
-        content: event.content,
+        imageUrl: event.imageUrl,
         title: event.title,
         sourceUrl: event.sourceUrl,
-        externalId: event.externalId,
         eraTag,
       },
       ac.signal,
@@ -72,7 +71,7 @@ function EventThumb({ event, eraTag }: { event: MarketEventDto; eraTag: string |
       })
       .catch(() => {});
     return () => ac.abort();
-  }, [near, imageUrl, event.content, event.title, event.sourceUrl, event.externalId, eraTag]);
+  }, [near, imageUrl, event.imageUrl, event.title, event.sourceUrl, eraTag]);
 
   return (
     <div

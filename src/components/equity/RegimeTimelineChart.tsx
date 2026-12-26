@@ -6,8 +6,9 @@
  * NBER 衰退月用底部标记条对照（recession=1）。
  */
 
-import { useEffect, useRef } from "react";
+import { useMemo, useRef } from "react";
 import * as echarts from "echarts/core";
+import { useECharts } from "@/hooks/useECharts";
 import { LineChart } from "echarts/charts";
 import {
   GridComponent,
@@ -63,9 +64,7 @@ function regimeBands(points: RegimePoint[]) {
 export function RegimeTimelineChart({ points }: { points: RegimePoint[] }) {
   const tr = useTr();
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!ref.current) return;
-    const chart = echarts.init(ref.current, undefined, { renderer: "canvas" });
+  const option = useMemo<echarts.EChartsCoreOption>(() => {
     const dates = points.map((p) => p.date);
     const bands = regimeBands(points);
     const markAreaData = bands.map((b) => [
@@ -76,7 +75,7 @@ export function RegimeTimelineChart({ points }: { points: RegimePoint[] }) {
       { xAxis: b.end },
     ]);
 
-    const option: echarts.EChartsCoreOption = {
+    return {
       backgroundColor: "transparent",
       animation: false,
       color: [GROWTH_LINE, INFL_LINE],
@@ -174,13 +173,7 @@ export function RegimeTimelineChart({ points }: { points: RegimePoint[] }) {
         },
       ],
     };
-    chart.setOption(option);
-    const onResize = () => chart.resize();
-    window.addEventListener("resize", onResize);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      chart.dispose();
-    };
   }, [points, tr]);
+  useECharts(ref, echarts, option, { renderer: "canvas" });
   return <div ref={ref} style={{ width: "100%", height: 340 }} />;
 }

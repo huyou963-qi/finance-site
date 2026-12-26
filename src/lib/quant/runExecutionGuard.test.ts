@@ -95,3 +95,26 @@ test("flushActiveOnShutdown passes active run IDs per kind to registered flusher
   gate2.resolve();
   await Promise.all([p1, p2]);
 });
+
+test("runTask limits concurrency, returns task value, and rejects when queue is saturated", async () => {
+  const coordinator = new QuantRunCoordinator(1);
+  const gate = deferred();
+
+  const p1 = coordinator.runTask("factor-research", "fr-1", async () => {
+    await gate.promise;
+    return "first";
+  });
+  const p2 = coordinator.runTask("factor-research", "fr-2", async () => "second", { maxQueued: 1 });
+
+  // Queue already holds 1 item (fr-2), so a third task exceeds maxQueued=1
+  await assert.rejects(
+    () => coordinator.runTask("factor-research", "fr-3", async () => "third", { maxQueued: 1 }),
+    (err: unknown) => {
+      const e = err as { status?: number; code?: string };
+      return e.status === 429 && e.code === "QUANT_QUEUE_BUSY";
+    },
+  );
+
+  gate.resolve();
+  assert.deepEqual(await Promise.all([p1, p2]), ["first", "second"]);
+});

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { guardFeatureApi } from "@/lib/access/featureAccess";
 import { getUserByRequest } from "@/lib/auth";
 import { isInternalError, safeClientErrorMessage } from "@/lib/http/appError";
 import { logApiError } from "@/lib/observability/logger";
@@ -8,6 +9,7 @@ import { ACTION_TYPES, optionalDate, optionalNumber, optionalText, requireOwnedI
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const user = await getUserByRequest(req); if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
+    const denied = await guardFeatureApi(req, "investments", "investments:actions"); if (denied) return denied;
     const id = (await params).id; const investmentCase = await requireOwnedInvestmentCase(user.id, id);
     const body = (await req.json()) as Record<string, unknown>;
     const actionType = requiredText(body.actionType, "动作类型", 24).toUpperCase();

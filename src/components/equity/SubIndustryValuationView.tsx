@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useLocale } from "next-intl";
 import { Link } from "@/i18n/navigation";
@@ -118,6 +118,10 @@ export function SubIndustryValuationView() {
   const [snapshotsCache, setSnapshotsCache] = useState<Record<string, Record<string, Record<string, number | null>>>>({});
   const [snapshotLoadingCode, setSnapshotLoadingCode] = useState<string | null>(null);
 
+  const initialIndustryParam = params.get("industry");
+  const initialIndustryRef = useRef(initialIndustryParam);
+  initialIndustryRef.current = initialIndustryParam;
+
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -132,7 +136,7 @@ export function SubIndustryValuationView() {
         if (controller.signal.aborted) return;
         setOverview(payload);
         const allInds = payload.sectors.flatMap((s) => s.industries);
-        const requested = params.get("industry");
+        const requested = initialIndustryRef.current;
         const hit = (requested ? allInds.find((i) => i.code === requested) : null)
           ?? allInds.find((i) => i.code === "453010")
           ?? allInds[0];
@@ -151,7 +155,7 @@ export function SubIndustryValuationView() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [retrySeq, params, tr]);
+  }, [retrySeq, tr]);
 
   // 判断某个三级行业是否命中当前的估值原型筛选（含其下属四级子行业覆盖）
   const industryMatchesFilter = useCallback(

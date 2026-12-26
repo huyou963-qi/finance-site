@@ -41,6 +41,7 @@ import {
 } from "./personal";
 import { personalReadScope, personalWriteScope, researchScope, researchScopeChallenge, workspaceReadScope, type ResearchScope, type ResearchFeature, type ResearchPrincipal } from "./oauth";
 import { createLogger } from "@/lib/observability/logger";
+import { createBoundedCache } from "@/lib/observability/boundedCache";
 import { executeWithResearchBudget, getResearchUsage, ResearchBudgetError } from "./usage";
 import { fiscalAlignmentAdminInput, fiscalAlignmentInput, prepareFiscalAlignment } from "./quarterAlignment";
 import { prepareResearchChart, researchChartInput } from "./researchChartPng";
@@ -256,10 +257,29 @@ function result(payload: Record<string, unknown>, isError = false, image?: Buffe
   };
 }
 
+const staticToolJsonSchemaCache = new WeakMap<z.ZodObject, Record<string, unknown>>();
+const dynamicToolJsonSchemaCache = createBoundedCache<Record<string, unknown>>({
+  name: "research-mcp:tool-json-schema",
+  maxEntries: 256,
+  ttlMs: 24 * 60 * 60_000,
+});
+
+function cachedToolInputJsonSchema(cacheKey: string, schema: z.ZodObject): Record<string, unknown> {
+  const byRef = staticToolJsonSchemaCache.get(schema);
+  if (byRef) return byRef;
+  const byKey = dynamicToolJsonSchemaCache.get(cacheKey);
+  if (byKey) return byKey;
+  const converted = z.toJSONSchema(schema, { io: "input" }) as Record<string, unknown>;
+  staticToolJsonSchemaCache.set(schema, converted);
+  dynamicToolJsonSchemaCache.set(cacheKey, converted);
+  return converted;
+}
+
 export function createResearchMcpServer(user: ResearchPrincipal, options?: ResearchMcpServerOptions) {
   const server = new McpServer({ name: "gekkotech-research", version: "1.2.0" });
   const descriptors: Record<string, unknown>[] = [];
   const isAdminPrincipal = user.role === "admin";
+  const featureFingerprint = [...user.enabledFeatures].sort().join(",");
 
   function emitAudit(record: ResearchMcpAuditRecord) {
     options?.onAudit?.(record);
@@ -281,7 +301,15 @@ export function createResearchMcpServer(user: ResearchPrincipal, options?: Resea
     const requiredScopes = scope === researchScope ? [researchScope] : [researchScope, scope];
     const securitySchemes = [{ type: "oauth2", scopes: requiredScopes }];
     const meta = { securitySchemes };
-    descriptors.push({ name, description, inputSchema: z.toJSONSchema(schema, { io: "input" }), annotations, securitySchemes, _meta: meta });
+    const schemaCacheKey = `${name}:${isAdminPrincipal ? "admin" : "user"}:${featureFingerprint}`;
+    descriptors.push({
+      name,
+      description,
+      inputSchema: cachedToolInputJsonSchema(schemaCacheKey, schema),
+      annotations,
+      securitySchemes,
+      _meta: meta,
+    });
     server.registerTool(name, { description, inputSchema: schema as z.ZodObject, annotations, _meta: meta }, async (args: Record<string, unknown>) => {
       const startedAtMs = Date.now();
       const calledAt = new Date(startedAtMs).toISOString();

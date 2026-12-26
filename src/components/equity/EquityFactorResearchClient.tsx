@@ -6,7 +6,7 @@
  * + 因子相关热力图。不用 useSearchParams（Phase 2 陷阱 1）：入口参数从 window.location 读。
  */
 
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   FACTOR_DEFS,

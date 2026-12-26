@@ -379,10 +379,10 @@ export const UnifiedMacroSidebar = memo(function UnifiedMacroSidebar({
       setExternalLoading(false);
       return;
     }
-    let cancelled = false;
+    const ac = new AbortController();
     setExternalLoading(true);
     const url = `/api/data/indicator-search?q=${encodeURIComponent(debouncedQuery)}&limit=20`;
-    fetch(url)
+    fetch(url, { signal: ac.signal })
       .then(async (r) => {
         const j = (await r.json().catch(() => ({}))) as {
           local?: {
@@ -402,7 +402,7 @@ export const UnifiedMacroSidebar = memo(function UnifiedMacroSidebar({
         return j;
       })
       .then((j) => {
-        if (cancelled) return;
+        if (ac.signal.aborted) return;
         setExternalHits(Array.isArray(j.external) ? j.external : []);
         const pending = (Array.isArray(j.local) ? j.local : [])
           .filter(
@@ -424,16 +424,16 @@ export const UnifiedMacroSidebar = memo(function UnifiedMacroSidebar({
         setExternalNote(j.externalNote ?? null);
       })
       .catch((e) => {
-        if (cancelled) return;
+        if (ac.signal.aborted) return;
         setExternalHits([]);
         setPendingLocalHits([]);
         setExternalNote(e instanceof Error ? e.message : tr("外部搜索失败"));
       })
       .finally(() => {
-        if (!cancelled) setExternalLoading(false);
+        if (!ac.signal.aborted) setExternalLoading(false);
       });
     return () => {
-      cancelled = true;
+      ac.abort();
     };
   }, [debouncedQuery, tr]);
 

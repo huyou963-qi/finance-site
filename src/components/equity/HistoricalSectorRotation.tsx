@@ -1,7 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useLocale } from "next-intl";
+import { useLocalePathname } from "@/i18n/navigation";
+import { localizeHref } from "@/i18n/locales";
 import { SectorNavChart } from "@/components/equity/SectorCharts";
 import { SectorStageTransmissionPanel } from "@/components/equity/SectorStageTransmissionPanel";
 import { GICS_SECTOR_DEFS } from "@/lib/equity/gicsCatalog";
@@ -179,8 +182,9 @@ function derivePeriodData(
 /** 草图布局：上方可选行业主图，下方为横向滚动的细颗粒历史阶段研究卡。 */
 export function HistoricalSectorRotation() {
   const tr = useTr();
+  const locale = useLocale();
   const router = useRouter();
-  const pathname = usePathname();
+  const pathname = useLocalePathname();
   const searchParams = useSearchParams();
   const [selectedId, setSelectedId] = useState<string | null>(() =>
     validStageId(searchParams.get("stage")) ?? DEFAULT_STAGE_ID,
@@ -222,9 +226,10 @@ export function HistoricalSectorRotation() {
         else params.set(key, value);
       }
       const query = params.toString();
-      router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+      const target = localizeHref(query ? `${pathname}?${query}` : pathname, locale);
+      router.replace(target, { scroll: false });
     },
-    [pathname, router, searchParams],
+    [locale, pathname, router, searchParams],
   );
 
   const selectStage = useCallback(

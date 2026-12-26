@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { usePathname } from "next/navigation";
+import { useLocalePathname } from "@/i18n/navigation";
 import { FEATURE_CATALOG } from "@/lib/access/featureCatalog";
+import { useViewerAccess } from "@/components/ViewerAccessProvider";
 
-/** 首屏乐观值：按目录默认「已上线」的集合，避免导航在取回策略前空白闪烁。 */
+/** 首屏乐观值：按目录默认「已上线」的集合，避免脱离 Provider 时空白闪烁。 */
 const OPTIMISTIC_LISTED = new Set(
   FEATURE_CATALOG.filter((f) => f.defaults.status === "released").map((f) => f.id),
 );
@@ -24,26 +25,29 @@ export type VisibleFeatures = {
 };
 
 /**
- * 拉取当前访问者的导航入口（`/api/access/features`）。
- * 导航类组件用它过滤入口；真正的拦截在服务端 `FeatureGate` / `checkFeatureAccess`。
+ * 读取当前访问者的导航入口。
+ * 在 RootLayout 的 ViewerAccessProvider 内直接零请求共享服务端初值；
+ * 若在独立测试/预览页脱离 Provider 渲染，则自动回退拉取 `/api/access/features`。
  */
 export function useVisibleFeatures(): VisibleFeatures {
-  const pathname = usePathname();
-  const [state, setState] = useState<{
+  const shared = useViewerAccess();
+  const pathname = useLocalePathname();
+  const [fallbackState, setFallbackState] = useState<{
     listed: Set<string>;
     locked: Set<string>;
     loaded: boolean;
   }>({ listed: OPTIMISTIC_LISTED, locked: OPTIMISTIC_LOCKED, loaded: false });
 
   useEffect(() => {
-    let alive = true;
-    fetch("/api/access/features", { cache: "no-store" })
+    if (shared) return;
+    const ac = new AbortController();
+    fetch("/api/access/features", { cache: "no-store", signal: ac.signal })
       .then(async (r) =>
         r.ok ? ((await r.json()) as { features?: string[]; locked?: string[] }) : null,
       )
       .then((j) => {
-        if (alive && j?.features) {
-          setState({
+        if (!ac.signal.aborted && j?.features) {
+          setFallbackState({
             listed: new Set(j.features),
             locked: new Set(j.locked ?? []),
             loaded: true,
@@ -51,14 +55,20 @@ export function useVisibleFeatures(): VisibleFeatures {
         }
       })
       .catch(() => {});
-    return () => {
-      alive = false;
+    return () => ac.abort();
+  }, [shared, pathname]);
+
+  if (shared) {
+    return {
+      loaded: shared.featuresLoaded,
+      can: (featureId: string) => shared.listed.has(featureId),
+      locked: (featureId: string) => shared.locked.has(featureId),
     };
-  }, [pathname]);
+  }
 
   return {
-    loaded: state.loaded,
-    can: (featureId: string) => state.listed.has(featureId),
-    locked: (featureId: string) => state.locked.has(featureId),
+    loaded: fallbackState.loaded,
+    can: (featureId: string) => fallbackState.listed.has(featureId),
+    locked: (featureId: string) => fallbackState.locked.has(featureId),
   };
 }

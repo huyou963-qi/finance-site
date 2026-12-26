@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { localizeHref } from "@/i18n/locales";
 import { Link, useLocalePathname } from "@/i18n/navigation";
+import { useViewerAccess } from "@/components/ViewerAccessProvider";
 
 export type AuthUser = {
   id: string;
@@ -222,30 +223,37 @@ export function UserAccountMenu() {
   const t = useTranslations("account");
   const locale = useLocale();
   const pathname = useLocalePathname();
+  const sharedViewer = useViewerAccess();
   const [open, setOpen] = useState(false);
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [fallbackUser, setFallbackUser] = useState<AuthUser | null>(null);
+  const [fallbackLoaded, setFallbackLoaded] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  const loadUser = useCallback(async () => {
+  const loadUser = useCallback(async (signal?: AbortSignal) => {
     try {
-      const res = await fetch("/api/auth/me", { cache: "no-store" });
+      const res = await fetch("/api/auth/me", { cache: "no-store", signal });
       if (!res.ok) {
-        setUser(null);
+        setFallbackUser(null);
         return;
       }
       const j = (await res.json()) as { user?: AuthUser };
-      setUser(j.user ?? null);
+      setFallbackUser(j.user ?? null);
     } catch {
-      setUser(null);
+      if (!signal?.aborted) setFallbackUser(null);
     } finally {
-      setLoaded(true);
+      if (!signal?.aborted) setFallbackLoaded(true);
     }
   }, []);
 
   useEffect(() => {
-    loadUser().catch(() => {});
-  }, [pathname, loadUser]);
+    if (sharedViewer) return;
+    const ac = new AbortController();
+    loadUser(ac.signal).catch(() => {});
+    return () => ac.abort();
+  }, [sharedViewer, pathname, loadUser]);
+
+  const user = sharedViewer ? sharedViewer.user : fallbackUser;
+  const loaded = sharedViewer ? sharedViewer.userLoaded : fallbackLoaded;
 
   useEffect(() => {
     setOpen(false);

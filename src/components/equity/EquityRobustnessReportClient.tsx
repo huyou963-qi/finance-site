@@ -10,7 +10,7 @@
  * 结果类型 import type 自 robustnessData（编译期擦除，不把 prisma 带进 client bundle）。
  */
 
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { useCallback, useEffect, useState } from "react";
 import {
   IsOosNavChart,

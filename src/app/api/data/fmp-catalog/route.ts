@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getFredCatalogCached } from "@/lib/data/fredCatalog";
+import { safeClientErrorMessage } from "@/lib/http/appError";
+import { logApiError } from "@/lib/observability/logger";
 
 /**
  * GET /api/data/fmp-catalog
@@ -29,7 +31,10 @@ export async function GET(req: NextRequest) {
       { headers: { ETag: etag, "Cache-Control": "private, no-cache" } },
     );
   } catch (e) {
-    const message = e instanceof Error ? e.message : "未知错误";
-    return NextResponse.json({ error: message }, { status: 502 });
+    logApiError("data:fmp-catalog", req, "GET failed", e);
+    return NextResponse.json(
+      { error: safeClientErrorMessage(e, "宏观目录加载失败") },
+      { status: 502 },
+    );
   }
 }

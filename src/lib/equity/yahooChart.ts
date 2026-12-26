@@ -122,6 +122,21 @@ export type YahooFetchOpts = {
 /** 取全量日线历史的区间参数（period1=0 → 上市首日） */
 export const FULL_HISTORY_PERIOD1 = 0;
 
+const YAHOO_CHART_HOSTS = [
+  "query1.finance.yahoo.com",
+  "query2.finance.yahoo.com",
+] as const;
+
+const YAHOO_MAX_ATTEMPTS = 3;
+
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || (status >= 500 && status <= 599);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function fetchChart(symbol: string, opts: YahooFetchOpts): Promise<RawChart> {
   const sym = symbol.trim().toUpperCase();
   const interval = opts.interval ?? "1d";
@@ -133,32 +148,59 @@ async function fetchChart(symbol: string, opts: YahooFetchOpts): Promise<RawChar
     params.set("range", opts.range ?? "1y");
   }
 
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?${params}`;
-  const res = await fetch(url, {
-    cache: "no-store",
-    headers: { "User-Agent": YAHOO_UA, Accept: "application/json" },
-    // 懒回补同步阻塞页面加载，网络卡住不能无限等——快速失败走既有空态兜底
-    signal: AbortSignal.timeout(10_000),
-  });
-  const text = await res.text().catch(() => "");
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < YAHOO_MAX_ATTEMPTS; attempt += 1) {
+    const host = YAHOO_CHART_HOSTS[attempt % YAHOO_CHART_HOSTS.length]!;
+    const url = `https://${host}/v8/finance/chart/${encodeURIComponent(sym)}?${params}`;
+    try {
+      const res = await fetch(url, {
+        cache: "no-store",
+        headers: { "User-Agent": YAHOO_UA, Accept: "application/json" },
+        // 懒回补同步阻塞页面加载，网络卡住不能无限等——快速失败并轮换主机重试
+        signal: AbortSignal.timeout(10_000),
+      });
+      const text = await res.text().catch(() => "");
 
-  if (res.status === 404) throw new YahooSymbolNotFoundError(sym);
-  if (!res.ok) {
-    throw new Error(`Yahoo ${sym} HTTP ${res.status} ${text.slice(0, 120)}`);
-  }
+      if (res.status === 404) throw new YahooSymbolNotFoundError(sym);
+      if (!res.ok) {
+        const err = new Error(`Yahoo ${sym} HTTP ${res.status} ${text.slice(0, 120)}`);
+        if (isRetryableStatus(res.status) && attempt + 1 < YAHOO_MAX_ATTEMPTS) {
+          lastError = err;
+          await sleep(250 * 2 ** attempt + Math.floor(Math.random() * 150));
+          continue;
+        }
+        throw err;
+      }
 
-  let json: RawChart;
-  try {
-    json = JSON.parse(text) as RawChart;
-  } catch {
-    throw new Error(`Yahoo ${sym} 返回非 JSON`);
+      let json: RawChart;
+      try {
+        json = JSON.parse(text) as RawChart;
+      } catch {
+        throw new Error(`Yahoo ${sym} 返回非 JSON`);
+      }
+      const code = json.chart?.error?.code;
+      if (code === "Not Found") throw new YahooSymbolNotFoundError(sym);
+      if (code) {
+        throw new Error(`Yahoo ${sym} ${code}: ${json.chart?.error?.description ?? ""}`);
+      }
+      return json;
+    } catch (err) {
+      if (err instanceof YahooSymbolNotFoundError) throw err;
+      lastError = err;
+      const isNetworkOrTimeout =
+        err instanceof Error &&
+        (err.name === "TimeoutError" ||
+          err.name === "AbortError" ||
+          err.name === "TypeError" ||
+          /fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN/i.test(err.message));
+      if (isNetworkOrTimeout && attempt + 1 < YAHOO_MAX_ATTEMPTS) {
+        await sleep(250 * 2 ** attempt + Math.floor(Math.random() * 150));
+        continue;
+      }
+      throw err;
+    }
   }
-  const code = json.chart?.error?.code;
-  if (code === "Not Found") throw new YahooSymbolNotFoundError(sym);
-  if (code) {
-    throw new Error(`Yahoo ${sym} ${code}: ${json.chart?.error?.description ?? ""}`);
-  }
-  return json;
+  throw lastError instanceof Error ? lastError : new Error(`Yahoo ${sym} 请求失败`);
 }
 
 function parseSplits(raw: RawResult): YahooSplit[] {

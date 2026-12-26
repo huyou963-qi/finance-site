@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
 type InvestmentRow = {

@@ -16,14 +16,15 @@ export async function POST(req: NextRequest) {
     const info = sameOriginErrorResponse(error);
     return NextResponse.json({ error: info?.error ?? "请求来源不正确" }, { status: info?.status ?? 403, headers });
   }
+  let access: Awaited<ReturnType<typeof requireProUser>>;
   try {
-    await requireProUser(req);
+    access = await requireProUser(req);
   } catch (error) {
     const { body, status } = proErrorResponse(error);
     return NextResponse.json(body, { status, headers });
   }
   try {
-    if (!await canUseStockDataCharts(req)) {
+    if (!await canUseStockDataCharts(req, access)) {
       return NextResponse.json({ error: "股票图表暂未开放" }, { status: 403, headers });
     }
     let input: ReturnType<typeof readStockChartQuery>;

@@ -256,3 +256,64 @@ export function chartWithMetric(chart: StockChart, primary: StockChartMetric): S
   return validStockChart(withDefaultFrequency) ? withDefaultFrequency
     : { ...withDefaultFrequency, mode: "snapshot", style: "bar", rebase: false };
 }
+
+/**
+ * 判断该图表结果是否可按单只股票独立缓存与增量合并：
+ * - 非日频历史图、且无跨标的共同基期归一化（rebase / index100）时，
+ *   categories 仅由图表配置与时间窗口决定，每只股票的序列彼此独立。
+ */
+export function canCacheStockChartPerSymbol(
+  chart: Pick<StockChart, "mode" | "frequency" | "rebase" | "primary" | "secondary">,
+): boolean {
+  return (
+    chart.mode === "history" &&
+    chart.frequency !== "day" &&
+    !chart.rebase &&
+    chart.primary.transform !== "index100" &&
+    chart.secondary?.transform !== "index100"
+  );
+}
+
+export function categoriesEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/** 将服务端返回的图表序列按 symbol 建索引（包含无数据标的的空数组，防止重复回源） */
+export function indexChartSeriesBySymbol(
+  symbols: readonly string[],
+  result: StockChartResult,
+): Map<string, StockChartSeries[]> {
+  const out = new Map<string, StockChartSeries[]>();
+  for (const symbol of symbols) out.set(symbol, []);
+  for (const item of result.series) {
+    if (!item.symbol) continue;
+    const list = out.get(item.symbol) ?? [];
+    list.push(item);
+    out.set(item.symbol, list);
+  }
+  return out;
+}
+
+/** 按与 queryStockChart 一致的顺序（先全部 left 再全部 right，各自按 symbols 顺序）拼装缓存结果 */
+export function mergeCachedStockChartResult(
+  categories: string[],
+  generatedAt: string,
+  symbols: readonly string[],
+  seriesBySymbol: ReadonlyMap<string, readonly StockChartSeries[]>,
+): StockChartResult {
+  const left: StockChartSeries[] = [];
+  const right: StockChartSeries[] = [];
+  for (const symbol of symbols) {
+    const items = seriesBySymbol.get(symbol);
+    if (!items) continue;
+    for (const item of items) {
+      if (item.axis === "right") right.push(item);
+      else left.push(item);
+    }
+  }
+  return { categories, series: [...left, ...right], generatedAt };
+}

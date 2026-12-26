@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import * as echarts from "echarts/core";
+import { useECharts } from "@/hooks/useECharts";
 import { BarChart, LineChart } from "echarts/charts";
 import { GridComponent, LegendComponent, TooltipComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
@@ -12,23 +13,7 @@ echarts.use([BarChart, LineChart, GridComponent, LegendComponent, TooltipCompone
 
 function useEChart(option: Record<string, unknown> | null, height: number) {
   const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || !option) return;
-    const chart = echarts.init(el);
-    chart.setOption(option);
-    const onResize = () => chart.resize();
-    window.addEventListener("resize", onResize);
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => chart.resize()) : null;
-    ro?.observe(el);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      ro?.disconnect();
-      chart.dispose();
-    };
-  }, [option]);
-
+  useECharts(ref, echarts, option);
   return <div ref={ref} style={{ height, width: "100%" }} />;
 }
 

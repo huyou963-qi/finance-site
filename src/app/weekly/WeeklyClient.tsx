@@ -12,7 +12,7 @@ import {
   IconChevronLeft,
   IconChevronRight,
 } from "@/components/mobile/mobileIcons";
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { PreviewUsage } from "@/components/research/PreviewUsage";
 import { useTr } from "@/i18n/TextProvider";
 

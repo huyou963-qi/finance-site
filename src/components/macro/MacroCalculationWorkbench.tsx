@@ -138,7 +138,7 @@ function StepEditor({
         <span className="flex h-6 w-6 items-center justify-center rounded-full bg-fs-accent-soft text-xs font-semibold text-fs-accent-text">
           {index + 1}
         </span>
-        <span className="flex-1 text-[13px] font-semibold text-fs-text">{tr(title)}</span>
+        <span className="flex-1 text-[13px] font-semibold text-fs-text">{title}</span>
         <button type="button" disabled={index === 0} onClick={() => onMove(-1)} className="h-7 px-2 text-xs text-fs-muted disabled:opacity-25">↑</button>
         <button type="button" disabled={index === total - 1} onClick={() => onMove(1)} className="h-7 px-2 text-xs text-fs-muted disabled:opacity-25">↓</button>
         <button type="button" onClick={onRemove} className="h-7 px-2 text-xs text-red-600">{tr("删除")}</button>

@@ -7,7 +7,7 @@
  * 不用 useSearchParams，故不包 Suspense（Phase 2 陷阱 1：内嵌 preview 会卡 fallback）。
  */
 
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { NavChart, TurnoverChart, type NavPoint } from "@/components/equity/BacktestCharts";
 import { useTr } from "@/i18n/TextProvider";

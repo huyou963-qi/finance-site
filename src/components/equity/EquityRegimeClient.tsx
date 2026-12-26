@@ -6,7 +6,7 @@
  * GICS 行业次期收益热力图。数据源 GET /api/equity/regime。不用 useSearchParams。
  */
 
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { useEffect, useMemo, useState } from "react";
 import {
   RegimeTimelineChart,

@@ -42,7 +42,15 @@ import {
   stockChartUnit,
   type StockChartDisplayOptions,
 } from "@/lib/equity/stockData/chartOption";
-import { chartWithMetric, type StockChartResult } from "@/lib/equity/stockData/chartSeries";
+import {
+  canCacheStockChartPerSymbol,
+  categoriesEqual,
+  chartWithMetric,
+  indexChartSeriesBySymbol,
+  mergeCachedStockChartResult,
+  type StockChartResult,
+  type StockChartSeries,
+} from "@/lib/equity/stockData/chartSeries";
 import type { ColumnSpec } from "@/lib/equity/stockData/types";
 import type { PickedStock } from "./StockPoolPanel";
 import {
@@ -320,16 +328,29 @@ function StockChartCard({
 }) {
   const tr = useTr();
   const fallbackError = tr("图表取数失败，请稍后重试");
-  const [snapshot, setSnapshot] = useState<{ key: string; data?: StockChartResult; error?: string } | null>(null);
+  const [snapshot, setSnapshot] = useState<{
+    key: string;
+    specKey: string;
+    data?: StockChartResult;
+    error?: string;
+    pending?: boolean;
+  } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [chartReadyRev, setChartReadyRev] = useState(0);
   const chartInstanceRef = useRef<EChartsType | null>(null);
+  const symbolCacheRef = useRef<{
+    specKey: string;
+    categories: string[];
+    generatedAt: string;
+    bySymbol: Map<string, StockChartSeries[]>;
+  } | null>(null);
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
 
   // Local presentation/axis/title settings never rerun a market-data query.
-  const request = JSON.stringify({
-    symbols,
-    years: chart.years ?? years,
-    chart: {
+  const effectiveYears = chart.years ?? years;
+  const normalizedChart = useMemo(
+    () => ({
       ...chart,
       title: undefined,
       colors: undefined,
@@ -339,35 +360,142 @@ function StockChartCard({
       yMax: undefined,
       yLog: undefined,
       showEndLabel: undefined,
-      style: chart.mode === "history" ? "line" : "bar",
-    },
-  });
+      style: chart.mode === "history" ? ("line" as const) : ("bar" as const),
+    }),
+    [chart],
+  );
+  const specKey = useMemo(
+    () => JSON.stringify({ years: effectiveYears, chart: normalizedChart }),
+    [effectiveYears, normalizedChart],
+  );
+  const symbolsKey = symbols.join(",");
+  const requestKey = `${specKey}\0${symbolsKey}`;
+  const canIncremental = canCacheStockChartPerSymbol(chart);
 
   useEffect(() => {
     if (!symbols.length) return;
+    const requestedSymbols = symbolsKey.split(",").filter(Boolean);
     const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await fetch("/api/equity/stock-data/charts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: request,
-          signal: controller.signal,
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const fetchChart = async (targetSymbols: string[]): Promise<{ ok: boolean; payload: StockChartResult & { error?: string } }> => {
+      const response = await fetch("/api/equity/stock-data/charts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ symbols: targetSymbols, years: effectiveYears, chart: normalizedChart }),
+        signal: controller.signal,
+      });
+      const payload = (await response.json()) as StockChartResult & { error?: string };
+      return { ok: response.ok, payload };
+    };
+
+    if (canIncremental) {
+      const cache = symbolCacheRef.current?.specKey === specKey ? symbolCacheRef.current : null;
+      const missing = cache ? requestedSymbols.filter((s) => !cache.bySymbol.has(s)) : requestedSymbols;
+
+      if (cache && missing.length === 0) {
+        setSnapshot({
+          key: requestKey,
+          specKey,
+          data: mergeCachedStockChartResult(cache.categories, cache.generatedAt, requestedSymbols, cache.bySymbol),
+          pending: false,
         });
-        const payload = await response.json();
+        return () => controller.abort();
+      }
+
+      if (cache && missing.length < requestedSymbols.length) {
+        const cachedSymbols = requestedSymbols.filter((s) => cache.bySymbol.has(s));
+        setSnapshot({
+          key: requestKey,
+          specKey,
+          data: mergeCachedStockChartResult(cache.categories, cache.generatedAt, cachedSymbols, cache.bySymbol),
+          pending: true,
+        });
+      }
+
+      void (async () => {
+        try {
+          const { ok, payload } = await fetchChart(missing);
+          if (controller.signal.aborted) return;
+          if (!ok) {
+            setSnapshot({ key: requestKey, specKey, error: payload.error || fallbackError, pending: false });
+            return;
+          }
+          const existing = symbolCacheRef.current?.specKey === specKey ? symbolCacheRef.current : null;
+          if (existing && categoriesEqual(existing.categories, payload.categories)) {
+            for (const [sym, list] of indexChartSeriesBySymbol(missing, payload)) {
+              existing.bySymbol.set(sym, list);
+            }
+            existing.generatedAt = payload.generatedAt;
+            setSnapshot({
+              key: requestKey,
+              specKey,
+              data: mergeCachedStockChartResult(existing.categories, existing.generatedAt, requestedSymbols, existing.bySymbol),
+              pending: false,
+            });
+            return;
+          }
+          if (missing.length === requestedSymbols.length) {
+            symbolCacheRef.current = {
+              specKey,
+              categories: payload.categories,
+              generatedAt: payload.generatedAt,
+              bySymbol: indexChartSeriesBySymbol(requestedSymbols, payload),
+            };
+            setSnapshot({ key: requestKey, specKey, data: payload, pending: false });
+            return;
+          }
+          // Categories shifted (e.g., crossed a day/quarter boundary): refetch full symbol set cleanly.
+          const full = await fetchChart(requestedSymbols);
+          if (controller.signal.aborted) return;
+          if (!full.ok) {
+            setSnapshot({ key: requestKey, specKey, error: full.payload.error || fallbackError, pending: false });
+            return;
+          }
+          symbolCacheRef.current = {
+            specKey,
+            categories: full.payload.categories,
+            generatedAt: full.payload.generatedAt,
+            bySymbol: indexChartSeriesBySymbol(requestedSymbols, full.payload),
+          };
+          setSnapshot({ key: requestKey, specKey, data: full.payload, pending: false });
+        } catch {
+          if (!controller.signal.aborted) setSnapshot({ key: requestKey, specKey, error: fallbackError, pending: false });
+        }
+      })();
+      return () => controller.abort();
+    }
+
+    // Non-incremental charts (snapshot / day / rebase / index100): debounce rapid symbol toggles on an already-loaded card.
+    const sameSpecLoaded = snapshotRef.current?.specKey === specKey && Boolean(snapshotRef.current?.data);
+    const run = async () => {
+      try {
+        const { ok, payload } = await fetchChart(requestedSymbols);
         if (controller.signal.aborted) return;
         setSnapshot(
-          response.ok ? { key: request, data: payload } : { key: request, error: payload.error || fallbackError },
+          ok
+            ? { key: requestKey, specKey, data: payload, pending: false }
+            : { key: requestKey, specKey, error: payload.error || fallbackError, pending: false },
         );
       } catch {
-        if (!controller.signal.aborted) setSnapshot({ key: request, error: fallbackError });
+        if (!controller.signal.aborted) setSnapshot({ key: requestKey, specKey, error: fallbackError, pending: false });
       }
-    })();
-    return () => controller.abort();
-  }, [request, symbols.length, attempt, fallbackError]);
+    };
+    if (sameSpecLoaded) {
+      timer = setTimeout(() => void run(), 150);
+    } else {
+      void run();
+    }
+    return () => {
+      if (timer) clearTimeout(timer);
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- specKey/symbolsKey capture chart+years+symbols
+  }, [requestKey, specKey, symbolsKey, symbols.length, canIncremental, attempt, fallbackError]);
 
-  const current = snapshot?.key === request ? snapshot : null;
+  const current = snapshot?.key === requestKey ? snapshot : null;
   const rawResult = current?.data;
+  const isUpdatingPartial = Boolean(current?.pending && rawResult);
 
   useEffect(() => {
     if (chart.mode !== "history" || !rawResult?.categories.length) {
@@ -450,7 +578,12 @@ function StockChartCard({
       }
     >
       {option && hasValues ? (
-        <div className="h-full min-h-0 w-full" role="img" aria-label={title + " · " + symbols.join("、")}>
+        <div
+          className={`h-full min-h-0 w-full transition-opacity ${isUpdatingPartial ? "opacity-80" : ""}`}
+          role="img"
+          aria-busy={isUpdatingPartial || undefined}
+          aria-label={title + " · " + symbols.join("、")}
+        >
           <ReactEChartsCore
             echarts={macroEcharts}
             option={option}
@@ -474,6 +607,7 @@ function StockChartCard({
               className="min-h-8 rounded-md border border-fs-border bg-fs-bg px-2.5 text-xs text-fs-text hover:bg-fs-elevated"
               onClick={(e) => {
                 e.stopPropagation();
+                symbolCacheRef.current = null;
                 setSnapshot(null);
                 setAttempt((n) => n + 1);
               }}

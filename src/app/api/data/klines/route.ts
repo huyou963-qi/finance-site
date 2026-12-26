@@ -15,6 +15,10 @@ import type { KlineFetchWindowOptions } from "@/lib/data/types";
 import { resolveEastmoneyInstrument } from "@/lib/data/eastmoneySymbols";
 import { normalizeTickerSymbol } from "@/lib/data/tickerSymbolNormalize";
 import { findMarketInstrument } from "@/lib/data/marketInstruments";
+import { isInternalError, safeClientErrorMessage } from "@/lib/http/appError";
+import { logApiError } from "@/lib/observability/logger";
+
+const MAX_KLINE_LIMIT = 2000;
 
 /**
  * GET /api/data/klines?symbol=AAPL&interval=1d&limit=300
@@ -30,7 +34,12 @@ export async function GET(req: NextRequest) {
   const sym = normalizeTickerSymbol(sp.get("symbol") ?? "") || "AAPL";
   const resolvedSource = findMarketInstrument(sym)?.fredSeriesId ? "fred" : resolveEastmoneyInstrument(sym) ? "eastmoney" : source;
   const interval = sp.get("interval") ?? "1d";
-  const limit = Number(sp.get("limit") ?? "300");
+  const limitRaw = sp.get("limit");
+  const limitParsed = limitRaw == null || limitRaw === "" ? 300 : Number(limitRaw);
+  if (!Number.isFinite(limitParsed) || limitParsed < 1) {
+    return NextResponse.json({ error: "limit 须为正整数" }, { status: 400 });
+  }
+  const limit = Math.min(MAX_KLINE_LIMIT, Math.floor(limitParsed));
   const adjustment = parsePriceAdjustmentMode(sp.get("adjust"));
 
   const beforeRaw = sp.get("before");
@@ -126,22 +135,29 @@ export async function GET(req: NextRequest) {
       ...(payload.cache ? { "X-Kline-Checked-At": payload.cache.checkedAt } : {}),
     } });
   } catch (e) {
-    const message = e instanceof Error ? e.message : "未知错误";
+    const rawMessage = e instanceof Error ? e.message : "未知错误";
+    const internal = isInternalError(e);
     const clientError =
-      message.includes("无效") ||
-      message.includes("不支持") ||
-      message.includes("时间范围过大") ||
-      message.includes("未找到") ||
-      message.includes("不能为空");
-    klineDebugLog("api", "route.error", { source: resolvedSource, sym, interval, message });
+      !internal &&
+      (rawMessage.includes("无效") ||
+        rawMessage.includes("不支持") ||
+        rawMessage.includes("时间范围过大") ||
+        rawMessage.includes("未找到") ||
+        rawMessage.includes("不能为空"));
+    klineDebugLog("api", "route.error", { source: resolvedSource, sym, interval, message: rawMessage });
+    if (!clientError) {
+      logApiError("data:klines", req, "GET failed", e, { source: resolvedSource, sym, interval });
+    }
 
     const body: {
       error: string;
       klineDebugTrace?: ReturnType<typeof drainKlineServerDebugRing>;
-    } = { error: message };
+    } = {
+      error: safeClientErrorMessage(e, "K 线数据获取失败", { allowPlainErrorMessage: !internal }),
+    };
     if (isKlineDebugEnabled()) {
       body.klineDebugTrace = drainKlineServerDebugRing();
     }
-    return NextResponse.json(body, { status: clientError ? 400 : 502 });
+    return NextResponse.json(body, { status: clientError ? 400 : internal ? 500 : 502 });
   }
 }

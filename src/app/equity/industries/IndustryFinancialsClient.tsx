@@ -11,15 +11,18 @@ import { SITE } from "@/lib/siteTheme";
 import type { FinancialBasis, FinancialMember, FinancialMetric, MembershipBasis } from "@/lib/equity/industryFinancials";
 import type { IndustryFinancialResponse } from "@/lib/equity/industryFinancialsStore";
 import { readIndustryFinancialResponse } from "@/lib/equity/industryFinancialResponse";
-import { SubIndustryValuationView } from "@/components/equity/SubIndustryValuationView";
 import { useTr } from "@/i18n/TextProvider";
 import { identityTr, type Tr } from "@/i18n/text";
 
 type IndustryPageView = "etf-financials" | "valuation";
 
 const Chart = dynamic(() => import("@/components/equity/IndustryFinancialChart").then(module => module.IndustryFinancialChart), {
-  ssr: false, loading: () => <div className="flex h-56 items-center justify-center text-xs text-fs-muted">加载图表…</div>,
+  ssr: false, loading: () => <div className="flex h-56 items-center justify-center text-xs text-fs-muted">…</div>,
 });
+const SubIndustryValuationView = dynamic(
+  () => import("@/components/equity/SubIndustryValuationView").then(module => module.SubIndustryValuationView),
+  { ssr: false, loading: () => <div className="flex h-64 items-center justify-center text-xs text-fs-muted">…</div> },
+);
 const control = "min-h-11 w-full min-w-0 rounded-md border border-fs-border bg-fs-bg px-3 text-base text-fs-text outline-none focus-visible:ring-2 focus-visible:ring-fs-accent sm:text-sm";
 const amount = (value: number | null) => value == null ? "—" : (value / 1e9).toLocaleString("zh-CN", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const pct = (value: number | null, sign = false) => value == null ? "—" : `${sign && value > 0 ? "+" : ""}${(value * 100).toFixed(1)}%`;

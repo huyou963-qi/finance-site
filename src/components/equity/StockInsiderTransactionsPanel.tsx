@@ -1,13 +1,14 @@
 "use client";
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 
 /**
  * 个股「内部人交易」面板（Form 4 Table I）：逐笔明细表 + 月度净买卖趋势图。
  * 与 13F 机构持仓、空头持仓并列，构成资金侧三角验证的第三块拼图。
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as echarts from "echarts/core";
+import { useECharts } from "@/hooks/useECharts";
 import { BarChart } from "echarts/charts";
 import { GridComponent, TooltipComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
@@ -71,10 +72,9 @@ function codeBadgeClass(code: string): string {
 function NetTrendChart({ monthly }: { monthly: InsiderMonthlyNet[] }) {
   const tr = useTr();
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!ref.current || !monthly.length) return;
-    const chart = echarts.init(ref.current);
-    chart.setOption({
+  const option = useMemo<echarts.EChartsCoreOption | null>(() => {
+    if (!monthly.length) return null;
+    return {
       backgroundColor: "transparent",
       tooltip: {
         trigger: "axis",
@@ -103,14 +103,9 @@ function NetTrendChart({ monthly }: { monthly: InsiderMonthlyNet[] }) {
           })),
         },
       ],
-    });
-    const onResize = () => chart.resize();
-    window.addEventListener("resize", onResize);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      chart.dispose();
     };
   }, [monthly, tr]);
+  useECharts(ref, echarts, option);
   return <div ref={ref} style={{ height: 200, width: "100%" }} />;
 }
 

@@ -15,7 +15,14 @@ import { loadAdequatePeriods, loadFundingPeriods } from "@/lib/quant/fundingData
 import { MIN_FILER_COVERAGE, type PeriodAgg } from "@/lib/quant/fundingFactors";
 import type { InsiderMonthAgg } from "@/lib/quant/insiderFactors";
 import { loadInsiderMonths } from "@/lib/quant/insiderFactorsData";
-import { buildPitRows, type PitEquityRow } from "@/lib/quant/pitCrossSection";
+import {
+  buildPitRowsFromBases,
+  loadClosesAsOfBatch,
+  loadPitSymbolBases,
+  type PitDateRequest,
+  type PitEquityRow,
+  type PitSymbolBase,
+} from "@/lib/quant/pitCrossSection";
 import { getIndicator, normalizeParams } from "./indicatorRegistry";
 import {
   LATEST_PIT_KEY,
@@ -28,7 +35,7 @@ import {
   shiftMonths,
 } from "./marketResolve";
 import { earliestYearNeeded, resolveRow, type SymbolInput } from "./resolve";
-import type { ColumnSpec, StockDataResponse } from "./types";
+import type { ColumnSpec, StockDataResponse, StockDataRow } from "./types";
 
 /** 股票数据页取数时远端回补日线的软预算（毫秒） */
 const ENSURE_BARS_BUDGET_MS = 8_000;
@@ -179,12 +186,239 @@ type MarketData = {
   adequate13fPeriods?: Set<string>;
 };
 
+/** 进程内并发去重器：相同 key 的在飞异步任务只执行一次，结束后自动清理（含异常场景）。 */
+export function createSingleFlight<T>() {
+  const inFlight = new Map<string, Promise<T>>();
+  return {
+    run(key: string, loader: () => Promise<T>): Promise<T> {
+      const existing = inFlight.get(key);
+      if (existing) return existing;
+      const promise = loader().finally(() => {
+        if (inFlight.get(key) === promise) inFlight.delete(key);
+      });
+      inFlight.set(key, promise);
+      return promise;
+    },
+    size: () => inFlight.size,
+  };
+}
+
+async function runReadOnlyTx<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+      await tx.$executeRaw`SET LOCAL statement_timeout = '8000'`;
+      return fn(tx);
+    },
+    { maxWait: 2000, timeout: 15000 },
+  );
+}
+
+function withDb<T>(dbOnly: boolean, fn: (db: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  return dbOnly ? runReadOnlyTx(fn) : fn(prisma);
+}
+
+type SecurityDbRow = {
+  symbol: string;
+  name: string | null;
+  gicsSector: string | null;
+  gicsIndustryGroup: string | null;
+  gicsIndustry: string | null;
+  gicsSubIndustry: string | null;
+  marketCap: number | null;
+  website: string | null;
+};
+
+const SECURITY_CACHE_TTL_MS = 10 * 60_000;
+const securityCache = createBoundedCache<{ row: SecurityDbRow | null }>({
+  name: "equity:stock-data-security",
+  maxEntries: 2_000,
+  ttlMs: SECURITY_CACHE_TTL_MS,
+  maxBytes: 4 * 1024 * 1024,
+  sizeOf: estimateJsonBytes,
+});
+const securitySingleFlight = createSingleFlight<Map<string, SecurityDbRow | null>>();
+
+async function loadSecuritiesCached(lookup: readonly string[], dbOnly: boolean): Promise<SecurityDbRow[]> {
+  const out: SecurityDbRow[] = [];
+  const missing: string[] = [];
+  for (const sym of lookup) {
+    const hit = securityCache.get(sym);
+    if (hit !== undefined) {
+      if (hit.row) out.push(hit.row);
+    } else {
+      missing.push(sym);
+    }
+  }
+  if (missing.length > 0) {
+    const key = `${dbOnly ? "ro" : "rw"}:${[...missing].sort().join(",")}`;
+    const loaded = await securitySingleFlight.run(key, () =>
+      withDb(dbOnly, async (db) => {
+        const rows = await db.equitySecurity.findMany({
+          where: { symbol: { in: missing } },
+          select: {
+            symbol: true, name: true, gicsSector: true, gicsIndustryGroup: true, gicsIndustry: true,
+            gicsSubIndustry: true, marketCap: true, website: true,
+          },
+        });
+        const bySymbol = new Map<string, SecurityDbRow | null>(missing.map((s) => [s, null]));
+        for (const r of rows) bySymbol.set(r.symbol, r);
+        return bySymbol;
+      }),
+    );
+    for (const sym of missing) {
+      const row = loaded.get(sym) ?? null;
+      securityCache.set(sym, { row });
+      if (row) out.push(row);
+    }
+  }
+  return out;
+}
+
+const QUARTERLY_CACHE_TTL_MS = 5 * 60_000;
+const quarterlyCache = createBoundedCache<QuarterSnapshotRow[]>({
+  name: "equity:stock-data-quarterly",
+  maxEntries: 600,
+  ttlMs: QUARTERLY_CACHE_TTL_MS,
+  maxBytes: 32 * 1024 * 1024,
+  sizeOf: estimateJsonBytes,
+});
+const quarterlySingleFlight = createSingleFlight<Map<string, QuarterSnapshotRow[]>>();
+
+async function loadQuarterlyCached(
+  lookup: readonly string[],
+  since: string,
+  dbOnly: boolean,
+): Promise<Map<string, QuarterSnapshotRow[]>> {
+  const bySymbol = new Map<string, QuarterSnapshotRow[]>();
+  const missing: string[] = [];
+  for (const sym of lookup) {
+    const hit = quarterlyCache.get(sym);
+    if (hit !== undefined) bySymbol.set(sym, hit);
+    else missing.push(sym);
+  }
+  if (missing.length > 0) {
+    const key = `${dbOnly ? "ro" : "rw"}:${[...missing].sort().join(",")}`;
+    const loaded = await quarterlySingleFlight.run(key, () =>
+      withDb(dbOnly, (db) => getQuarterlyFundamentalsBatch(missing, {}, db)),
+    );
+    for (const sym of missing) {
+      const rows = loaded.get(sym) ?? [];
+      quarterlyCache.set(sym, rows);
+      bySymbol.set(sym, rows);
+    }
+  }
+  const filtered = new Map<string, QuarterSnapshotRow[]>();
+  for (const [sym, rows] of bySymbol) {
+    const kept = rows.filter((r) => r.fiscalDate >= since);
+    if (kept.length) filtered.set(sym, kept);
+  }
+  return filtered;
+}
+
+const PIT_BASE_CACHE_TTL_MS = 5 * 60_000;
+const PIT_BASE_CACHE_MAX = 600;
+const PIT_BASE_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+const pitBaseCache = createBoundedCache<PitSymbolBase>({
+  name: "equity:stock-data-pit-base",
+  maxEntries: PIT_BASE_CACHE_MAX,
+  ttlMs: PIT_BASE_CACHE_TTL_MS,
+  maxBytes: PIT_BASE_CACHE_MAX_BYTES,
+  sizeOf: estimateJsonBytes,
+});
+const pitBaseSingleFlight = createSingleFlight<Map<string, PitSymbolBase>>();
+
+async function loadPitBasesCached(
+  lookup: readonly string[],
+  dbOnly: boolean,
+): Promise<Map<string, PitSymbolBase>> {
+  const bases = new Map<string, PitSymbolBase>();
+  const missing: string[] = [];
+  for (const sym of lookup) {
+    const hit = pitBaseCache.get(sym);
+    if (hit !== undefined) bases.set(sym, hit);
+    else missing.push(sym);
+  }
+  if (missing.length > 0) {
+    const key = `${dbOnly ? "ro" : "rw"}:${[...missing].sort().join(",")}`;
+    const loaded = await pitBaseSingleFlight.run(key, () =>
+      withDb(dbOnly, (db) => loadPitSymbolBases(missing, db)),
+    );
+    for (const sym of missing) {
+      const base = loaded.get(sym) ?? { quarters: [], lateSplitFactor: 1 };
+      pitBaseCache.set(sym, base);
+      bases.set(sym, base);
+    }
+  }
+  return bases;
+}
+
+type SymbolClosesRecord = Record<string, { close: number; date: string }>;
+const PIT_CLOSES_CACHE_TTL_MS = 2 * 60_000;
+const pitClosesCache = createBoundedCache<SymbolClosesRecord>({
+  name: "equity:stock-data-pit-closes",
+  maxEntries: 600,
+  ttlMs: PIT_CLOSES_CACHE_TTL_MS,
+  maxBytes: 12 * 1024 * 1024,
+  sizeOf: estimateJsonBytes,
+});
+const pitClosesSingleFlight = createSingleFlight<Map<string, Map<string, { close: number; date: string }>>>();
+
+async function loadPitClosesCached(
+  lookup: readonly string[],
+  dates: readonly string[],
+  dbOnly: boolean,
+): Promise<Map<string, Map<string, { close: number; date: string }>>> {
+  const uniqueDates = [...new Set(dates)].sort();
+  const byDate = new Map<string, Map<string, { close: number; date: string }>>();
+  if (!lookup.length || !uniqueDates.length) return byDate;
+  const datesKey = uniqueDates.join(",");
+  const missing: string[] = [];
+  for (const sym of lookup) {
+    const hit = pitClosesCache.get(`${sym}\0${datesKey}`);
+    if (hit !== undefined) {
+      for (const [d, entry] of Object.entries(hit)) {
+        let inner = byDate.get(d);
+        if (!inner) {
+          inner = new Map();
+          byDate.set(d, inner);
+        }
+        inner.set(sym, entry);
+      }
+    } else {
+      missing.push(sym);
+    }
+  }
+  if (missing.length > 0) {
+    const key = `${dbOnly ? "ro" : "rw"}:${[...missing].sort().join(",")}\0${datesKey}`;
+    const loaded = await pitClosesSingleFlight.run(key, () =>
+      withDb(dbOnly, (db) => loadClosesAsOfBatch(missing, uniqueDates, db)),
+    );
+    const perSymbol = new Map<string, SymbolClosesRecord>(missing.map((s) => [s, {}]));
+    for (const [d, inner] of loaded) {
+      let target = byDate.get(d);
+      if (!target) {
+        target = new Map();
+        byDate.set(d, target);
+      }
+      for (const [sym, entry] of inner) {
+        target.set(sym, entry);
+        const rec = perSymbol.get(sym);
+        if (rec) rec[d] = entry;
+      }
+    }
+    for (const [sym, rec] of perSymbol) {
+      pitClosesCache.set(`${sym}\0${datesKey}`, rec);
+    }
+  }
+  return byDate;
+}
+
 async function loadMarketData(
   plan: MarketPlan,
   lookup: string[],
   today: string,
   dbOnly: boolean,
-  db: Prisma.TransactionClient,
 ): Promise<MarketData> {
   const barSymbols = plan.needsBenchmark ? [...new Set([...lookup, BENCHMARK_SYMBOL])] : lookup;
   // 估值/行情/技术列：网页端尽量补齐日线缺口（MCP 按需回补已在事务外完成），再只读库
@@ -201,29 +435,59 @@ async function loadMarketData(
     ? shiftMonths([...plan.institutionalDates].sort()[0]!, -18)
     : null;
   const latestQuerySymbols = plan.needsLatestBars ? [...new Set([...barSymbols, BENCHMARK_SYMBOL])] : [];
-  const [barSets, latestBars, pitSets, latestPitRows, insiderMap, institutionalMap, adequate13fPeriods] = await Promise.all([
-    plan.windows.length
-      ? Promise.all(plan.windows.map((w) => getRawDailyBarWindowsDbOnly({
-          symbols: barSymbols, from: new Date(`${w.from}T00:00:00.000Z`), to: new Date(`${w.to}T00:00:00.000Z`),
-        }, db)))
-      : Promise.resolve([] as Awaited<ReturnType<typeof getRawDailyBarWindowsDbOnly>>[]),
-    latestQuerySymbols.length
-      ? getLatestRawDailyBarsDbOnly(latestQuerySymbols, db)
-      : Promise.resolve(new Map<string, RawDailyBar>()),
-    Promise.all(plan.pitDates.map((d) => buildPitRows(lookup, d, { minPlausibleMarketCap: MIN_MARKET_CAP }, db))),
-    plan.needsLatestPit
-      ? buildPitRows(lookup, today, { minPlausibleMarketCap: MIN_MARKET_CAP, staleDays: Number.POSITIVE_INFINITY }, db)
-      : Promise.resolve([] as PitEquityRow[]),
-    plan.insiderDates.length
-      ? loadInsiderMonths(lookup, insiderMinMonth ?? undefined, db)
-      : Promise.resolve(new Map<string, InsiderMonthAgg[]>()),
-    plan.institutionalDates.length
-      ? loadFundingPeriods(lookup, instMinPeriod ?? undefined, db)
-      : Promise.resolve(new Map<string, PeriodAgg[]>()),
-    plan.institutionalDates.length
-      ? loadAdequate13fPeriodsFast(db)
-      : Promise.resolve<Set<string> | undefined>(undefined),
+  const pitRequests: PitDateRequest[] = [
+    ...plan.pitDates.map((d) => ({ key: d, date: d })),
+    ...(plan.needsLatestPit
+      ? [{ key: LATEST_PIT_KEY, date: today, staleDays: Number.POSITIVE_INFINITY }]
+      : []),
+  ];
+  const needsExtraDb =
+    plan.windows.length > 0 ||
+    latestQuerySymbols.length > 0 ||
+    plan.insiderDates.length > 0 ||
+    plan.institutionalDates.length > 0;
+
+  const [pitResult, extra] = await Promise.all([
+    pitRequests.length
+      ? Promise.all([
+          loadPitBasesCached(lookup, dbOnly),
+          loadPitClosesCached(lookup, pitRequests.map((r) => r.date), dbOnly),
+        ]).then(([bases, closesByDate]) =>
+          buildPitRowsFromBases(lookup, pitRequests, bases, closesByDate, { minPlausibleMarketCap: MIN_MARKET_CAP }),
+        )
+      : Promise.resolve(new Map<string, Map<string, PitEquityRow>>()),
+    needsExtraDb
+      ? withDb(dbOnly, async (db) => {
+          const [barSets, latestBars, insiderMap, institutionalMap, adequate13fPeriods] = await Promise.all([
+            plan.windows.length
+              ? Promise.all(plan.windows.map((w) => getRawDailyBarWindowsDbOnly({
+                  symbols: barSymbols, from: new Date(`${w.from}T00:00:00.000Z`), to: new Date(`${w.to}T00:00:00.000Z`),
+                }, db)))
+              : Promise.resolve([] as Awaited<ReturnType<typeof getRawDailyBarWindowsDbOnly>>[]),
+            latestQuerySymbols.length
+              ? getLatestRawDailyBarsDbOnly(latestQuerySymbols, db)
+              : Promise.resolve(new Map<string, RawDailyBar>()),
+            plan.insiderDates.length
+              ? loadInsiderMonths(lookup, insiderMinMonth ?? undefined, db)
+              : Promise.resolve(new Map<string, InsiderMonthAgg[]>()),
+            plan.institutionalDates.length
+              ? loadFundingPeriods(lookup, instMinPeriod ?? undefined, db)
+              : Promise.resolve(new Map<string, PeriodAgg[]>()),
+            plan.institutionalDates.length
+              ? loadAdequate13fPeriodsFast(db)
+              : Promise.resolve<Set<string> | undefined>(undefined),
+          ]);
+          return { barSets, latestBars, insiderMap, institutionalMap, adequate13fPeriods };
+        })
+      : Promise.resolve({
+          barSets: [] as Awaited<ReturnType<typeof getRawDailyBarWindowsDbOnly>>[],
+          latestBars: new Map<string, RawDailyBar>(),
+          insiderMap: new Map<string, InsiderMonthAgg[]>(),
+          institutionalMap: new Map<string, PeriodAgg[]>(),
+          adequate13fPeriods: undefined as Set<string> | undefined,
+        }),
   ]);
+  const { barSets, latestBars, insiderMap, institutionalMap, adequate13fPeriods } = extra;
   const bars = new Map<string, RawDailyBar[]>();
   let splits = new Map<string, SplitEvent[]>();
   for (const set of barSets) {
@@ -241,25 +505,12 @@ async function loadMarketData(
   }
   // 各窗口互不重叠，按时间拼接后仍是升序
   for (const list of bars.values()) list.sort((a, b) => a.time - b.time);
-  const pit = new Map<string, Map<string, PitEquityRow>>();
-  plan.pitDates.forEach((d, i) => {
-    for (const row of pitSets[i]!) {
-      const byDate = pit.get(row.symbol) ?? new Map<string, PitEquityRow>();
-      byDate.set(d, row);
-      pit.set(row.symbol, byDate);
-    }
-  });
-  for (const row of latestPitRows) {
-    const byDate = pit.get(row.symbol) ?? new Map<string, PitEquityRow>();
-    byDate.set(LATEST_PIT_KEY, row);
-    pit.set(row.symbol, byDate);
-  }
   const spyLatest = latestBars.get(BENCHMARK_SYMBOL) ?? bars.get(BENCHMARK_SYMBOL)?.at(-1) ?? null;
   const benchmarkLatestDate = spyLatest ? new Date(spyLatest.time * 1000).toISOString().slice(0, 10) : null;
   return {
     bars,
     splits,
-    pit,
+    pit: pitResult,
     benchmark: plan.needsBenchmark ? benchmarkReturns(bars.get(BENCHMARK_SYMBOL)) : null,
     benchmarkLatestDate,
     insider: insiderMap,
@@ -268,24 +519,20 @@ async function loadMarketData(
   };
 }
 
+type CachedSymbolResult =
+  | { kind: "row"; row: StockDataRow; generatedAt: string }
+  | { kind: "ignored"; generatedAt: string };
+
 const CACHE_TTL_MS = 10 * 60_000;
-const CACHE_MAX = 200;
-const CACHE_MAX_BYTES = 16 * 1024 * 1024;
-const queryCache = createBoundedCache<StockDataResponse>({
-  name: "equity:stock-data-query",
-  maxEntries: CACHE_MAX,
+const SYMBOL_CACHE_MAX = 4_000;
+const SYMBOL_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const symbolRowCache = createBoundedCache<CachedSymbolResult>({
+  name: "equity:stock-data-symbol-row",
+  maxEntries: SYMBOL_CACHE_MAX,
   ttlMs: CACHE_TTL_MS,
-  maxBytes: CACHE_MAX_BYTES,
+  maxBytes: SYMBOL_CACHE_MAX_BYTES,
   sizeOf: estimateJsonBytes,
 });
-
-function cacheGet(key: string): StockDataResponse | null {
-  return queryCache.get(key) ?? null;
-}
-
-function cacheSet(key: string, value: StockDataResponse) {
-  queryCache.set(key, value);
-}
 
 /**
  * 上市目录首次下载要几秒（之后进程内缓存 24 小时）。最多等 1.5 秒，没等到就先不用它，
@@ -307,18 +554,42 @@ export async function queryStockData(
   options: { dbOnly?: boolean; refreshStaleBars?: boolean; refreshBudgetMs?: number } = {},
 ): Promise<StockDataResponse> {
   const dbOnly = options.dbOnly === true;
-  const key = JSON.stringify([dbOnly, symbols, columns]);
-  const cached = cacheGet(key);
-  if (cached) return { ...cached, ignored: [...preIgnored, ...cached.ignored] };
+  const today = new Date().toISOString().slice(0, 10);
+  const colKey = JSON.stringify([dbOnly, today, columns]);
 
-  // MCP 方案 A：对滞后标的在开启只读事务前做一次短超时（默认 2.5s）尾部增量回补，超时自动降级读库
+  const hits = new Map<string, CachedSymbolResult>();
+  const missing: string[] = [];
+  const missingSeen = new Set<string>();
+  for (const sym of symbols) {
+    const entry = symbolRowCache.get(`${sym}\0${colKey}`);
+    if (entry) {
+      hits.set(sym, entry);
+    } else if (!missingSeen.has(sym)) {
+      missingSeen.add(sym);
+      missing.push(sym);
+    }
+  }
+
+  if (missing.length === 0) {
+    const rows: StockDataRow[] = [];
+    const ignored: string[] = [...preIgnored];
+    let generatedAt = new Date().toISOString();
+    for (const sym of symbols) {
+      const hit = hits.get(sym)!;
+      generatedAt = hit.generatedAt;
+      if (hit.kind === "row") rows.push(hit.row);
+      else ignored.push(sym);
+    }
+    return { rows, ignored, generatedAt };
+  }
+
+  // MCP 方案 A：仅对未命中缓存的滞后标的在开启只读事务前做短超时（默认 2.5s）尾部增量回补，超时自动降级读库
   if (dbOnly && options.refreshStaleBars && process.env.NODE_ENV !== "test") {
-    const today = new Date().toISOString().slice(0, 10);
     const plan = planMarketData(columns, today);
     if (plan?.needsBars) {
       const refreshSymbols = [
         ...new Set([
-          ...symbols.flatMap(variants),
+          ...missing.flatMap(variants),
           ...(plan.needsBenchmark || plan.needsLatestBars ? [BENCHMARK_SYMBOL] : []),
         ]),
       ];
@@ -329,27 +600,45 @@ export async function queryStockData(
     }
   }
 
-  const read = (db: Prisma.TransactionClient) => readStockData(symbols, columns, dbOnly, db);
-  const { value, cacheable } = dbOnly
-    ? await prisma.$transaction(async tx => {
-        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-        await tx.$executeRaw`SET LOCAL statement_timeout = '8000'`;
-        return read(tx);
-      }, { maxWait: 2000, timeout: 15000 })
-    : await read(prisma);
-  if (cacheable) cacheSet(key, value);
-  return { ...value, ignored: [...preIgnored, ...value.ignored] };
+  const { value, cacheable } = await readStockData(missing, columns, dbOnly, today);
+
+  const freshRows = new Map(value.rows.map((r) => [r.symbol, r]));
+  const freshIgnored = new Set(value.ignored);
+  if (cacheable) {
+    for (const sym of missing) {
+      const row = freshRows.get(sym);
+      if (row) {
+        symbolRowCache.set(`${sym}\0${colKey}`, { kind: "row", row, generatedAt: value.generatedAt });
+      } else if (freshIgnored.has(sym)) {
+        symbolRowCache.set(`${sym}\0${colKey}`, { kind: "ignored", generatedAt: value.generatedAt });
+      }
+    }
+  }
+
+  const rows: StockDataRow[] = [];
+  const ignored: string[] = [...preIgnored];
+  for (const sym of symbols) {
+    const hit = hits.get(sym);
+    if (hit) {
+      if (hit.kind === "row") rows.push(hit.row);
+      else ignored.push(sym);
+    } else {
+      const row = freshRows.get(sym);
+      if (row) rows.push(row);
+      else if (freshIgnored.has(sym)) ignored.push(sym);
+    }
+  }
+  return { rows, ignored, generatedAt: value.generatedAt };
 }
 
 async function readStockData(
   symbols: readonly string[],
   columns: readonly ColumnSpec[],
   dbOnly: boolean,
-  db: Prisma.TransactionClient,
+  today: string,
 ) {
   const lookup = [...new Set(symbols.flatMap(variants))];
   const since = `${earliestYearNeeded(columns, new Date().getUTCFullYear())}-01-01`;
-  const today = new Date().toISOString().slice(0, 10);
   const needsFundamentals = columns.some((c) => {
     const src = getIndicator(c.indicatorId)?.source;
     if (!src) return false;
@@ -358,16 +647,10 @@ async function readStockData(
   });
   const plan = planMarketData(columns, today);
   const [securities, directory, fundamentalsRaw, market] = await Promise.all([
-    db.equitySecurity.findMany({
-      where: { symbol: { in: lookup } },
-      select: {
-        symbol: true, name: true, gicsSector: true, gicsIndustryGroup: true, gicsIndustry: true,
-        gicsSubIndustry: true, marketCap: true, website: true,
-      },
-    }),
+    loadSecuritiesCached(lookup, dbOnly),
     dbOnly ? Promise.resolve(null) : directoryWithin(DIRECTORY_WAIT_MS),
-    needsFundamentals ? getQuarterlyFundamentalsBatch(lookup, { since }, db) : Promise.resolve(new Map<string, QuarterSnapshotRow[]>()),
-    plan ? loadMarketData(plan, lookup, today, dbOnly, db) : Promise.resolve(null),
+    needsFundamentals ? loadQuarterlyCached(lookup, since, dbOnly) : Promise.resolve(new Map<string, QuarterSnapshotRow[]>()),
+    plan ? loadMarketData(plan, lookup, today, dbOnly) : Promise.resolve(null),
   ]);
   const norm = (s: string) => s.toUpperCase().replace(".", "-");
   const secBy = new Map(securities.map((s) => [norm(s.symbol), s]));

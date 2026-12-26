@@ -18,6 +18,7 @@ function parseIds(raw: string | null): string[] {
 /** 从 mds.MacroObservation 组装与 FRED 相同结构的 payload（按日期并集对齐）。 */
 export async function fetchMdsMacroFromRequest(
   instrumentsParam: string | null,
+  window?: { from?: string; to?: string },
 ): Promise<MacroPayload> {
   const ids = parseIds(instrumentsParam);
   if (ids.length === 0) {
@@ -37,8 +38,15 @@ export async function fetchMdsMacroFromRequest(
     (a, b) => (orderMap.get(a.id) ?? 0) - (orderMap.get(b.id) ?? 0),
   );
 
+  const obsDateFilter: { gte?: Date; lte?: Date } = {};
+  if (window?.from) obsDateFilter.gte = new Date(`${window.from}T00:00:00.000Z`);
+  if (window?.to) obsDateFilter.lte = new Date(`${window.to}T00:00:00.000Z`);
+
   const obs = await prisma.macroObservation.findMany({
-    where: { instrumentId: { in: insts.map((i) => i.id) } },
+    where: {
+      instrumentId: { in: insts.map((i) => i.id) },
+      ...(obsDateFilter.gte || obsDateFilter.lte ? { obsDate: obsDateFilter } : {}),
+    },
     orderBy: { obsDate: "asc" },
     select: { instrumentId: true, obsDate: true, value: true },
   });

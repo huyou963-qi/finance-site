@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { guardFeatureApi } from "@/lib/access/featureAccess";
 import { getUserByRequest } from "@/lib/auth";
 import { isInternalError, safeClientErrorMessage } from "@/lib/http/appError";
 import { logApiError } from "@/lib/observability/logger";
@@ -9,6 +10,8 @@ export async function GET(req: NextRequest) {
   try {
     const user = await getUserByRequest(req);
     if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
+    const denied = await guardFeatureApi(req, "investments", "investments");
+    if (denied) return denied;
     return NextResponse.json({ cases: await listInvestmentCases(user.id) });
   } catch (e) {
     logApiError("investments", req, "GET failed", e);
@@ -20,6 +23,8 @@ export async function POST(req: NextRequest) {
   try {
     const user = await getUserByRequest(req);
     if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
+    const denied = await guardFeatureApi(req, "investments", "investments");
+    if (denied) return denied;
     const body = (await req.json()) as Record<string, unknown>;
     const style = typeof body.style === "string" && INVESTMENT_STYLES.includes(body.style as never) ? body.style : "long_term";
     const status = typeof body.status === "string" && INVESTMENT_STATUSES.includes(body.status as never) ? body.status : "research";

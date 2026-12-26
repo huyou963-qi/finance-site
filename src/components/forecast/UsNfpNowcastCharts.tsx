@@ -4,8 +4,9 @@
  * 美国非农预测页图表：回测（首发实际柱 + 模型线 + ADP 点）、SPF 季度对照。
  * echarts/core 树摇导入，浅色站点配色；单位千人。
  */
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
 import * as echarts from "echarts/core";
+import { useECharts } from "@/hooks/useECharts";
 import { BarChart, LineChart, ScatterChart } from "echarts/charts";
 import { DataZoomComponent, GridComponent, LegendComponent, TooltipComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
@@ -23,17 +24,7 @@ export const SPF_LINE = "#9b59b6";
 
 function useChart(option: echarts.EChartsCoreOption, height: number) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!ref.current) return;
-    const chart = echarts.init(ref.current, undefined, { renderer: "canvas" });
-    chart.setOption(option);
-    const ro = new ResizeObserver(() => chart.resize());
-    ro.observe(ref.current);
-    return () => {
-      ro.disconnect();
-      chart.dispose();
-    };
-  }, [option]);
+  useECharts(ref, echarts, option, { renderer: "canvas" });
   return <div ref={ref} style={{ width: "100%", height }} />;
 }
 

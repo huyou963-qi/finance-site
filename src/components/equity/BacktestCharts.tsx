@@ -8,8 +8,9 @@
  * 颜色取 dataviz 参考实例暗色步进；暗色表面 #1a1a19 系上下文既有约定。
  */
 
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import * as echarts from "echarts/core";
+import { useECharts } from "@/hooks/useECharts";
 import { LineChart, BarChart } from "echarts/charts";
 import {
   GridComponent,
@@ -40,17 +41,7 @@ const AXIS_LINE = "#383835";
 
 function useChart(option: echarts.EChartsCoreOption, height: number) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!ref.current) return;
-    const chart = echarts.init(ref.current, undefined, { renderer: "canvas" });
-    chart.setOption(option);
-    const onResize = () => chart.resize();
-    window.addEventListener("resize", onResize);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      chart.dispose();
-    };
-  }, [option]);
+  useECharts(ref, echarts, option, { renderer: "canvas" });
   return <div ref={ref} style={{ width: "100%", height }} />;
 }
 

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { guardFeatureApi } from "@/lib/access/featureAccess";
 import { apiErrorResponse } from "@/lib/api/eventAuth";
 import { requireProUser, proErrorResponse } from "@/lib/auth/requirePro";
 import { FACTOR_DEFS } from "@/lib/quant/factorRegistry";
@@ -25,16 +26,21 @@ export async function GET() {
 
 const MAX_FACTORS = 8;
 
-/** 执行因子研究；需 Pro / 试用 */
+/** 执行因子研究；需 Pro / 试用 + 功能门禁 + 并发协调保护 */
 export async function POST(req: NextRequest) {
   try {
+    const denied = await guardFeatureApi(req, "quant-factor-research", "equity:factor-research");
+    if (denied) return denied;
     await requireProUser(req);
-    const body = (await req.json()) as {
+    const body = (await req.json().catch(() => null)) as {
       factorKeys?: unknown;
       start?: string | null;
       end?: string | null;
       quantiles?: number;
-    };
+    } | null;
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "请求体格式不正确" }, { status: 400 });
+    }
     const keys = Array.isArray(body.factorKeys)
       ? body.factorKeys.filter((k): k is string => typeof k === "string")
       : [];

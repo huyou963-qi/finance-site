@@ -7,7 +7,7 @@
  * - 保存的 ScreenerConfig JSON 是 Phase 3 回测输入，字段结构与 screener.ts 同源。
  */
 
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -243,19 +243,23 @@ export function EquityScreenerClient() {
 
   useEffect(() => {
     if (!restored) return;
-    try {
-      sessionStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          config,
-          result,
-          sort: { col: sortCol, desc: sortDesc },
-        } satisfies PersistedState),
-      );
-    } catch {
-      // sessionStorage 满/禁用时静默降级
-    }
-  }, [restored, config, result, sortCol, sortDesc]);
+    // 防抖持久化配置与排序态，不再同步序列化整张大选股结果表阻塞主线程或撑爆 sessionStorage
+    const timer = window.setTimeout(() => {
+      try {
+        sessionStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            config,
+            result: null,
+            sort: { col: sortCol, desc: sortDesc },
+          } satisfies PersistedState),
+        );
+      } catch {
+        // sessionStorage 满/禁用时静默降级
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [restored, config, sortCol, sortDesc]);
 
   const latestDate = dates.length ? dates[dates.length - 1]! : null;
   const effectiveDate = config.date ?? latestDate;

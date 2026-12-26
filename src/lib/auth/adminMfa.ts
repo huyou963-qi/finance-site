@@ -44,20 +44,51 @@ function decodeBase32(secret: string): Buffer {
   return Buffer.from(bytes);
 }
 
-export function totpCode(secret: string, timeMs = Date.now()): string {
+export function totpCodeForStep(secret: string, step: number): string {
   const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(timeMs / 30_000)));
+  counter.writeBigUInt64BE(BigInt(step));
   const digest = crypto.createHmac("sha1", decodeBase32(secret)).update(counter).digest();
   const offset = digest[digest.length - 1] & 15;
   return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 }
 
-export function verifyTotp(secret: string, code: string, timeMs = Date.now()): boolean {
-  if (!/^\d{6}$/.test(code)) return false;
+export function totpCode(secret: string, timeMs = Date.now()): string {
+  return totpCodeForStep(secret, Math.floor(timeMs / 30_000));
+}
+
+/**
+ * 校验 6 位 TOTP 并返回命中的 30 秒时间步长；未匹配或 <= lastUsedStep（防重放）时返回 null。
+ */
+export function verifyTotpStep(
+  secret: string,
+  code: string,
+  timeMs = Date.now(),
+  lastUsedStep?: number | null,
+): number | null {
+  if (!/^\d{6}$/.test(code)) return null;
   const received = Buffer.from(code);
-  return [-1, 0, 1].some((step) =>
-    crypto.timingSafeEqual(received, Buffer.from(totpCode(secret, timeMs + step * 30_000))),
-  );
+  const currentStep = Math.floor(timeMs / 30_000);
+  let matchedStep: number | null = null;
+  for (const offset of [-1, 0, 1]) {
+    const candidateStep = currentStep + offset;
+    if (candidateStep < 0) continue;
+    const expected = Buffer.from(totpCodeForStep(secret, candidateStep));
+    if (crypto.timingSafeEqual(received, expected)) {
+      matchedStep = candidateStep;
+    }
+  }
+  if (matchedStep === null) return null;
+  if (typeof lastUsedStep === "number" && matchedStep <= lastUsedStep) return null;
+  return matchedStep;
+}
+
+export function verifyTotp(
+  secret: string,
+  code: string,
+  timeMs = Date.now(),
+  lastUsedStep?: number | null,
+): boolean {
+  return verifyTotpStep(secret, code, timeMs, lastUsedStep) !== null;
 }
 
 export function encryptTotpSecret(secret: string): string {

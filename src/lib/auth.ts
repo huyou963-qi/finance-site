@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getMemberUsage } from "@/lib/billing/memberUsage";
 import { accessSummary, isPaidProActive, userHasProAccess } from "@/lib/billing/access";
 import { TRIAL_DAYS } from "@/lib/billing/pricing";
-import { decryptTotpSecret, encryptTotpSecret, newTotpSecret, verifyTotp } from "@/lib/auth/adminMfa";
+import { decryptTotpSecret, encryptTotpSecret, newTotpSecret, verifyTotpStep } from "@/lib/auth/adminMfa";
 import { checkLoginThrottle, clearLoginFailures, recordLoginFailure } from "@/lib/auth/loginThrottle";
 import { profilePhoneRequired, type SignupChannel } from "@/lib/auth/phonePolicy";
 import {
@@ -60,8 +60,84 @@ function safeEqHex(aHex: string, bHex: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
+const TOKEN_HASH_PREFIX = "sha256:";
+const IP_LOGIN_MAX_ATTEMPTS = 20;
+const IP_LOGIN_WINDOW_MS = 15 * 60_000;
+
 function hashRecoveryToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+/** 数据库仅持久化 SHA-256 哈希；带前缀区分旧版明文 token，支持零中断双读迁移。 */
+export function storedTokenKey(rawToken: string): string {
+  return `${TOKEN_HASH_PREFIX}${hashRecoveryToken(rawToken)}`;
+}
+
+async function findSessionByRawToken(rawToken: string) {
+  const hashed = await prisma.session.findUnique({
+    where: { token: storedTokenKey(rawToken) },
+    include: { user: true },
+  });
+  if (hashed) return hashed;
+  return prisma.session.findUnique({
+    where: { token: rawToken },
+    include: { user: true },
+  });
+}
+
+function toAccessRecord(user: {
+  id: string;
+  username: string;
+  role: string;
+  status: string;
+  adminTotpSecret: string | null;
+  plan: string;
+  planExpiresAt: Date | null;
+  trialEndsAt: Date | null;
+  creditBalance: number;
+} | null | undefined) {
+  if (!user || user.status !== "active" || (isStaffRole(user.role) && !user.adminTotpSecret)) return null;
+  return {
+    id: user.id,
+    username: user.username,
+    role: user.role as Role,
+    plan: parseUserPlan(user.plan),
+    planExpiresAt: user.planExpiresAt,
+    trialEndsAt: user.trialEndsAt,
+    creditBalance: user.creditBalance,
+  };
+}
+
+async function findPendingRegistrationByRawToken(rawToken: string) {
+  const hashed = await prisma.pendingRegistration.findUnique({
+    where: { token: storedTokenKey(rawToken) },
+  });
+  if (hashed) return hashed;
+  return prisma.pendingRegistration.findUnique({ where: { token: rawToken } });
+}
+
+function ipThrottleKey(clientIp?: string | null): string | null {
+  const ip = clientIp?.trim();
+  if (!ip || ip === "unknown") return null;
+  return `ip:${ip}`;
+}
+
+async function consumeAdminTotpStep(
+  userId: string,
+  secretEncrypted: string,
+  code: string,
+  lastUsedStep: number | null,
+): Promise<boolean> {
+  const step = verifyTotpStep(decryptTotpSecret(secretEncrypted), code, Date.now(), lastUsedStep);
+  if (step === null) return false;
+  const updated = await prisma.user.updateMany({
+    where: {
+      id: userId,
+      OR: [{ adminTotpLastStep: null }, { adminTotpLastStep: { lt: step } }],
+    },
+    data: { adminTotpLastStep: step },
+  });
+  return updated.count === 1;
 }
 
 function makeCookie(token: string, expiresAt: string): string {
@@ -73,13 +149,19 @@ function makeCookie(token: string, expiresAt: string): string {
 }
 
 export function clearCookie(): string {
-  return `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+  return `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${process.env.NODE_ENV === "production" ? "; Secure" : ""}`;
 }
+
+let adminSeedEnsured = false;
 
 /** If DB has no users yet, create the initial admin (same behavior as former empty auth.json). */
 async function ensureAdminSeed(): Promise<void> {
+  if (adminSeedEnsured) return;
   const count = await prisma.user.count();
-  if (count > 0) return;
+  if (count > 0) {
+    adminSeedEnsured = true;
+    return;
+  }
   const adminUser = process.env.ADMIN_USERNAME?.trim() || "admin";
   const adminPass = process.env.ADMIN_PASSWORD?.trim();
   if (!adminPass || adminPass.length < 12) {
@@ -96,6 +178,7 @@ async function ensureAdminSeed(): Promise<void> {
       createdAt: new Date(),
     },
   });
+  adminSeedEnsured = true;
 }
 
 function validateUsername(username: string) {
@@ -310,7 +393,7 @@ export async function requestRegistrationVerification(
 
   await prisma.pendingRegistration.create({
     data: {
-      token,
+      token: storedTokenKey(token),
       username,
       email,
       phone: phone ?? NO_PENDING_PHONE,
@@ -336,7 +419,7 @@ export async function verifyRegistrationToken(
     where: { expiresAt: { lt: new Date() } },
   });
 
-  const row = await prisma.pendingRegistration.findUnique({ where: { token: t } });
+  const row = await findPendingRegistrationByRawToken(t);
   if (!row) {
     throw new Error("验证链接已失效，请重新注册");
   }
@@ -347,7 +430,7 @@ export async function verifyRegistrationToken(
     where: { username: { equals: row.username, mode: "insensitive" } },
   });
   if (existsName) {
-    await prisma.pendingRegistration.delete({ where: { token: t } });
+    await prisma.pendingRegistration.delete({ where: { token: row.token } });
     throw new Error("用户名已存在，请更换后重试");
   }
 
@@ -355,7 +438,7 @@ export async function verifyRegistrationToken(
     where: { email: { equals: row.email, mode: "insensitive" } },
   });
   if (existsEmail) {
-    await prisma.pendingRegistration.delete({ where: { token: t } });
+    await prisma.pendingRegistration.delete({ where: { token: row.token } });
     throw new Error("邮箱已被注册，请更换后重试");
   }
 
@@ -363,7 +446,7 @@ export async function verifyRegistrationToken(
   if (pendingPhone) {
     const existsPhone = await prisma.user.findFirst({ where: { phone: pendingPhone } });
     if (existsPhone) {
-      await prisma.pendingRegistration.delete({ where: { token: t } });
+      await prisma.pendingRegistration.delete({ where: { token: row.token } });
       throw new Error("手机号已被注册，请更换后重试");
     }
   }
@@ -385,7 +468,7 @@ export async function verifyRegistrationToken(
         createdAt: new Date(),
       },
     });
-    await tx.pendingRegistration.delete({ where: { token: t } });
+    await tx.pendingRegistration.delete({ where: { token: row.token } });
     return u;
   });
 
@@ -403,13 +486,16 @@ export async function loginUser(
   identifierRaw: string,
   passwordRaw: string,
   totpCodeRaw = "",
+  clientIp?: string,
 ): Promise<
   | { kind: "signed-in"; cookie: string; user: { id: string; username: string; role: Role } }
   | { kind: "mfa-required" }
   | { kind: "mfa-setup"; setupToken: string; secret: string; uri: string }
 > {
   const identifier = identifierRaw.trim();
+  const ipKey = ipThrottleKey(clientIp);
   await ensureAdminSeed();
+  if (ipKey) await checkLoginThrottle(ipKey);
   await checkLoginThrottle(identifier);
 
   await prisma.session.deleteMany({
@@ -439,8 +525,12 @@ export async function loginUser(
       safeEqHex(hashPassword(passwordRaw, candidate.passSalt), candidate.passHash),
   );
   if (!user) {
+    if (ipKey) {
+      await recordLoginFailure(ipKey, { maxAttempts: IP_LOGIN_MAX_ATTEMPTS, windowMs: IP_LOGIN_WINDOW_MS });
+    }
     await recordLoginFailure(identifier);
     for (const candidate of candidates) await recordLoginFailure(candidate.id);
+    if (ipKey) await checkLoginThrottle(ipKey);
     await checkLoginThrottle(identifier);
     for (const candidate of candidates) await checkLoginThrottle(candidate.id);
     if (candidates.length > 0 && candidates.every((candidate) => !userHasPassword(candidate))) {
@@ -450,8 +540,12 @@ export async function loginUser(
   }
 
   if (user.status !== "active") {
+    if (ipKey) {
+      await recordLoginFailure(ipKey, { maxAttempts: IP_LOGIN_MAX_ATTEMPTS, windowMs: IP_LOGIN_WINDOW_MS });
+    }
     await recordLoginFailure(identifier);
     await recordLoginFailure(user.id);
+    if (ipKey) await checkLoginThrottle(ipKey);
     await checkLoginThrottle(identifier);
     await checkLoginThrottle(user.id);
     throw new Error("账号或密码错误");
@@ -479,7 +573,7 @@ export async function loginUser(
     }
     if (!totpCodeRaw) return { kind: "mfa-required" };
     const code = totpCodeRaw.trim().toUpperCase();
-    let verified = verifyTotp(decryptTotpSecret(user.adminTotpSecret), code);
+    let verified = await consumeAdminTotpStep(user.id, user.adminTotpSecret, code, user.adminTotpLastStep);
     let recoveryUsed = false;
     if (!verified && /^[A-F0-9]{16}$/.test(code)) {
       const used = await prisma.adminMfaRecoveryCode.deleteMany({
@@ -489,8 +583,12 @@ export async function loginUser(
       recoveryUsed = verified;
     }
     if (!verified) {
+      if (ipKey) {
+        await recordLoginFailure(ipKey, { maxAttempts: IP_LOGIN_MAX_ATTEMPTS, windowMs: IP_LOGIN_WINDOW_MS });
+      }
       await recordLoginFailure(identifier);
       await recordLoginFailure(user.id);
+      if (ipKey) await checkLoginThrottle(ipKey);
       await checkLoginThrottle(identifier);
       await checkLoginThrottle(user.id);
       throw new Error("账号、密码或验证码错误");
@@ -525,7 +623,8 @@ export async function completeAdminMfaSetup(tokenRaw: string, codeRaw: string) {
     throw new Error("设置会话已过期，请重新登录");
   }
   await checkLoginThrottle(challenge.userId);
-  if (!verifyTotp(decryptTotpSecret(challenge.secret), codeRaw.trim())) {
+  const verifiedStep = verifyTotpStep(decryptTotpSecret(challenge.secret), codeRaw.trim());
+  if (verifiedStep === null) {
     await recordLoginFailure(challenge.userId);
     await checkLoginThrottle(challenge.userId);
     throw new Error("验证码错误，请核对验证器时间后重试");
@@ -538,7 +637,7 @@ export async function completeAdminMfaSetup(tokenRaw: string, codeRaw: string) {
     if (consumed.count !== 1) throw new Error("设置会话已过期，请重新登录");
     const enabled = await tx.user.updateMany({
       where: { id: challenge.userId, role: { in: ["admin", ...STAFF_ROLES] }, status: "active", adminTotpSecret: null },
-      data: { adminTotpSecret: challenge.secret },
+      data: { adminTotpSecret: challenge.secret, adminTotpLastStep: verifiedStep },
     });
     if (enabled.count !== 1) throw new Error("管理员双重验证已经绑定");
     await tx.adminMfaRecoveryCode.createMany({ data: recoveryCodes.map((code) => ({ userId: challenge.userId, codeHash: hashRecoveryToken(code) })) });
@@ -573,7 +672,11 @@ export async function verifyAdminCredentials(userId: string, password: string, c
   if (!user || !isStaffRole(user.role) || user.status !== "active" || !user.adminTotpSecret) {
     throw new Error("无管理员权限");
   }
-  if (!safeEqHex(hashPassword(password, user.passSalt), user.passHash) || !verifyTotp(decryptTotpSecret(user.adminTotpSecret), code.trim())) {
+  const passwordOk = safeEqHex(hashPassword(password, user.passSalt), user.passHash);
+  const totpOk = passwordOk
+    ? await consumeAdminTotpStep(user.id, user.adminTotpSecret, code.trim(), user.adminTotpLastStep)
+    : false;
+  if (!passwordOk || !totpOk) {
     await recordLoginFailure(userId);
     throw new Error("管理员密码或验证码错误");
   }
@@ -655,7 +758,7 @@ export async function createSessionCookie(userId: string, method = "password_log
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
   const token = crypto.randomBytes(32).toString("hex");
   await prisma.$transaction([
-    prisma.session.create({ data: { token, userId, createdAt: new Date(), expiresAt } }),
+    prisma.session.create({ data: { token: storedTokenKey(token), userId, createdAt: new Date(), expiresAt } }),
     prisma.user.update({ where: { id: userId }, data: { lastLoginAt: new Date() } }),
     prisma.accountAuthEvent.create({ data: { userId, kind: method } }),
   ]);
@@ -781,7 +884,7 @@ export async function unbindWechatFromUser(userId: string): Promise<void> {
 }
 
 export async function logoutByToken(token: string): Promise<void> {
-  await prisma.session.deleteMany({ where: { token } });
+  await prisma.session.deleteMany({ where: { token: { in: [storedTokenKey(token), token] } } });
 }
 
 export async function getUserByRequest(req: NextRequest): Promise<{
@@ -791,12 +894,14 @@ export async function getUserByRequest(req: NextRequest): Promise<{
 } | null> {
   const token = req.cookies.get(COOKIE_NAME)?.value;
   if (!token) return null;
-  await ensureAdminSeed();
 
-  const session = await prisma.session.findUnique({ where: { token } });
+  const session = await findSessionByRawToken(token);
   if (!session || session.expiresAt.getTime() <= Date.now()) return null;
 
-  const user = await prisma.user.findUnique({ where: { id: session.userId } });
+  const user =
+    "user" in session && session.user
+      ? session.user
+      : await prisma.user.findUnique({ where: { id: session.userId } });
   if (!user || user.status !== "active" || (isStaffRole(user.role) && !user.adminTotpSecret)) return null;
   return { id: user.id, username: user.username, role: user.role as Role };
 }
@@ -997,16 +1102,7 @@ export async function updateUserAccount(
 
 export async function getUserAccessRecord(userId: string, db: Prisma.TransactionClient = prisma) {
   const user = await db.user.findUnique({ where: { id: userId } });
-  if (!user || user.status !== "active" || (isStaffRole(user.role) && !user.adminTotpSecret)) return null;
-  return {
-    id: user.id,
-    username: user.username,
-    role: user.role as Role,
-    plan: parseUserPlan(user.plan),
-    planExpiresAt: user.planExpiresAt,
-    trialEndsAt: user.trialEndsAt,
-    creditBalance: user.creditBalance,
-  };
+  return toAccessRecord(user);
 }
 
 /** cookie 名（供 next/headers 的服务端组件读取会话，避免各处硬编码） */
@@ -1018,9 +1114,57 @@ export const SESSION_COOKIE_NAME = COOKIE_NAME;
  */
 export async function getAccessUserByToken(token: string | null | undefined) {
   if (!token) return null;
-  const session = await prisma.session.findUnique({ where: { token } });
+  const session = await findSessionByRawToken(token);
   if (!session || session.expiresAt.getTime() <= Date.now()) return null;
+  if ("user" in session && session.user) {
+    return toAccessRecord(session.user);
+  }
   return getUserAccessRecord(session.userId);
+}
+
+/** Route Handler 单查询取会话与权限记录，避免先查 session 再重复两次查 user。 */
+export async function getAccessUserByRequest(req: NextRequest) {
+  return getAccessUserByToken(req.cookies.get(COOKIE_NAME)?.value);
+}
+
+export type HeaderAuthUser = {
+  id: string;
+  username: string;
+  email: string;
+  phone: string;
+  emailVerifiedAt: string;
+  role: Role;
+  plan: UserPlan;
+};
+
+/** 根布局单查询同时获取顶栏账号摘要与权限记录，消除客户端多处重复请求 /api/auth/me。 */
+export async function getHeaderSessionSnapshot(token: string | null | undefined): Promise<{
+  authUser: HeaderAuthUser | null;
+  access: NonNullable<ReturnType<typeof toAccessRecord>> | null;
+}> {
+  if (!token) return { authUser: null, access: null };
+  const session = await findSessionByRawToken(token);
+  if (!session || session.expiresAt.getTime() <= Date.now()) {
+    return { authUser: null, access: null };
+  }
+  const user =
+    "user" in session && session.user
+      ? session.user
+      : await prisma.user.findUnique({ where: { id: session.userId } });
+  const access = toAccessRecord(user);
+  if (!access || !user) return { authUser: null, access: null };
+  return {
+    authUser: {
+      id: user.id,
+      username: user.username,
+      email: user.email ?? "",
+      phone: user.phone ?? "",
+      emailVerifiedAt: user.emailVerifiedAt ? user.emailVerifiedAt.toISOString() : "",
+      role: access.role,
+      plan: access.plan,
+    },
+    access,
+  };
 }
 
 export function getSessionToken(req: NextRequest): string | null {

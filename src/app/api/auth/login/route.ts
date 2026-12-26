@@ -3,6 +3,7 @@ import { localizeServerMessage, requestLocale } from "@/i18n/serverMessages";
 import { loginUser } from "@/lib/auth";
 import { LoginThrottleError } from "@/lib/auth/loginThrottle";
 import { requireSameOrigin, sameOriginErrorResponse } from "@/lib/http/sameOrigin";
+import { extractClientIp } from "@/lib/http/securityPolicy";
 
 export async function POST(req: NextRequest) {
   const t = (message: string) => localizeServerMessage(message, requestLocale(req));
@@ -18,6 +19,7 @@ export async function POST(req: NextRequest) {
       body.identifier ?? body.username ?? "",
       body.password ?? "",
       body.totpCode ?? "",
+      extractClientIp(req),
     );
     if (result.kind === "mfa-required") return NextResponse.json({ mfaRequired: true });
     if (result.kind === "mfa-setup") {

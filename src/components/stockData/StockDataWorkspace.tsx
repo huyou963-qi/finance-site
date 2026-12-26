@@ -168,8 +168,20 @@ export function StockDataWorkspace() {
   const leftResize = useRef<{ startX: number; startW: number } | null>(null);
   const applySeq = useRef(0);
   const applyAbort = useRef<AbortController | null>(null);
+  const fetchAbort = useRef<AbortController | null>(null);
+  const leftResizeCleanup = useRef<(() => void) | null>(null);
   const poolHandled = useRef(false);
   const [applyingTemplate, setApplyingTemplate] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+      fetchAbort.current?.abort();
+      applyAbort.current?.abort();
+      leftResizeCleanup.current?.();
+      leftResizeCleanup.current = null;
+    };
+  }, []);
 
   const draftKey = fetchSignature(draft.stocks.map((s) => s.symbol), draft.columns);
   const stale = !!result && fetchedKey !== draftKey;
@@ -184,6 +196,9 @@ export function StockDataWorkspace() {
 
   const fetchData = useCallback(async (d: Draft) => {
     if (!d.stocks.length || !d.columns.length) return;
+    fetchAbort.current?.abort();
+    const ac = new AbortController();
+    fetchAbort.current = ac;
     setLoading(true);
     setError(null);
     try {
@@ -191,8 +206,10 @@ export function StockDataWorkspace() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ symbols: d.stocks.map((s) => s.symbol), columns: d.columns }),
+        signal: ac.signal,
       });
       const j = await r.json();
+      if (ac.signal.aborted) return;
       if (!r.ok) {
         setError({ text: j.error || tr("取数失败"), needsPro: j.code === "NEEDS_PRO" });
         return;
@@ -210,9 +227,11 @@ export function StockDataWorkspace() {
       setResult(res);
       setFetchedKey(fetchSignature(next.stocks.map((s) => s.symbol), next.columns));
     } catch {
-      setError({ text: tr("网络异常，请稍后重试") });
+      if (!ac.signal.aborted) {
+        setError({ text: tr("网络异常，请稍后重试") });
+      }
     } finally {
-      setLoading(false);
+      if (fetchAbort.current === ac) setLoading(false);
     }
   }, [tr]);
 
@@ -227,8 +246,16 @@ export function StockDataWorkspace() {
     const hasDeepLink = Boolean(search.get("pool")?.trim() || search.get("template")?.trim());
     if (!hasDeepLink && d.stocks.length && d.columns.length) void fetchData(d);
   }, [fetchData]);
-  useEffect(() => { if (restored) writeDraft(draft); }, [draft, restored]);
-  useEffect(() => { if (restored) writeLayoutPrefs(layout); }, [layout, restored]);
+  useEffect(() => {
+    if (!restored) return;
+    const t = window.setTimeout(() => writeDraft(draft), 300);
+    return () => window.clearTimeout(t);
+  }, [draft, restored]);
+  useEffect(() => {
+    if (!restored) return;
+    const t = window.setTimeout(() => writeLayoutPrefs(layout), 300);
+    return () => window.clearTimeout(t);
+  }, [layout, restored]);
 
   const canUseInstitutions = features.can("equity-institutions");
   const canUseIndustryValuation = features.can(INDUSTRY_VALUATION_FEATURE_ID);
@@ -402,19 +429,22 @@ export function StockDataWorkspace() {
 
   const startLeftResize = (e: ReactMouseEvent) => {
     e.preventDefault();
+    leftResizeCleanup.current?.();
     leftResize.current = { startX: e.clientX, startW: layout.leftWidthPx };
     const onMove = (ev: MouseEvent) => {
       const cur = leftResize.current;
       if (!cur) return;
       patchLayout({ leftWidthPx: clampLeftWidth(cur.startW + (ev.clientX - cur.startX)) });
     };
-    const onUp = () => {
+    const cleanup = () => {
       leftResize.current = null;
       window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("mouseup", cleanup);
+      if (leftResizeCleanup.current === cleanup) leftResizeCleanup.current = null;
     };
+    leftResizeCleanup.current = cleanup;
     window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("mouseup", cleanup);
   };
 
   const loadTemplates = useCallback(async () => {

@@ -4,32 +4,30 @@ import { useEffect, useState } from "react";
 import type { TimelineEventNode } from "@/components/events/horizontal-timeline/timelineLayout";
 import { EventImportanceBadge } from "@/components/events/EventImportanceBadge";
 import { formatEventOccurredAt } from "@/lib/data/marketEvents";
-import { resolveEventTimelineImage, staticEventImage } from "@/lib/data/eventTimelineMedia";
+import { resolveClientEventFallbackImage } from "@/lib/data/eventTimelineClientMedia";
 import { useTr } from "@/i18n/TextProvider";
 
-/** 时间轴卡片配图：先用静态图库/主题规则，缺失时再异步解析维基缩略图 */
+/** 时间轴卡片配图：优先使用服务端预解析的 imageUrl，缺失时再异步解析维基缩略图/时代占位 */
 export function useTimelineEventImage(node: TimelineEventNode | null): string | null {
   const event = node?.event ?? null;
   const eraTag = node?.eraTag ?? null;
-  const [imageUrl, setImageUrl] = useState<string | null>(() => (event ? staticEventImage(event) : null));
+  const [imageUrl, setImageUrl] = useState<string | null>(() => event?.imageUrl ?? null);
 
   useEffect(() => {
     if (!event) {
       setImageUrl(null);
       return;
     }
-    const known = staticEventImage(event);
-    if (known) {
-      setImageUrl(known);
+    if (event.imageUrl) {
+      setImageUrl(event.imageUrl);
       return;
     }
     const ac = new AbortController();
-    void resolveEventTimelineImage(
+    void resolveClientEventFallbackImage(
       {
-        content: event.content,
+        imageUrl: event.imageUrl,
         title: event.title,
         sourceUrl: event.sourceUrl,
-        externalId: event.externalId,
         eraTag,
       },
       ac.signal,

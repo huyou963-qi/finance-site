@@ -46,6 +46,11 @@ export interface BoundedCache<V> {
   readonly size: number;
   get(key: string): V | undefined;
   set(key: string, value: V, ttlMs?: number): boolean;
+  getOrCompute(
+    key: string,
+    loader: () => Promise<V>,
+    options?: { ttlMs?: number; bypassCache?: boolean },
+  ): Promise<V>;
   has(key: string): boolean;
   delete(key: string): boolean;
   clear(): void;
@@ -98,6 +103,7 @@ export function createBoundedCache<V>(options: BoundedCacheOptions<V>): BoundedC
   const now = options.now ?? Date.now;
 
   const entries = new Map<string, CacheEntry<V>>();
+  const inFlight = new Map<string, Promise<V>>();
   let totalBytes = 0;
   let hits = 0;
   let misses = 0;
@@ -151,6 +157,27 @@ export function createBoundedCache<V>(options: BoundedCacheOptions<V>): BoundedC
       entries.set(key, entry);
       hits += 1;
       return entry.value;
+    },
+    async getOrCompute(
+      key: string,
+      loader: () => Promise<V>,
+      computeOptions?: { ttlMs?: number; bypassCache?: boolean },
+    ): Promise<V> {
+      if (!computeOptions?.bypassCache) {
+        const cached = cache.get(key);
+        if (cached !== undefined) return cached;
+      }
+      const existingFlight = inFlight.get(key);
+      if (existingFlight) return existingFlight;
+      const promise = (async () => {
+        const value = await loader();
+        cache.set(key, value, computeOptions?.ttlMs);
+        return value;
+      })().finally(() => {
+        if (inFlight.get(key) === promise) inFlight.delete(key);
+      });
+      inFlight.set(key, promise);
+      return promise;
     },
     has(key: string): boolean {
       const entry = entries.get(key);
@@ -211,6 +238,7 @@ export function createBoundedCache<V>(options: BoundedCacheOptions<V>): BoundedC
     },
     clear(): void {
       entries.clear();
+      inFlight.clear();
       totalBytes = 0;
     },
     prune(atNow?: number): number {
