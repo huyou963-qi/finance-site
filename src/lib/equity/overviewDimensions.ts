@@ -14,6 +14,7 @@
 
 import type { QuarterFundamentalRow } from "./ttm";
 import { resolveQuarterEbit, resolveQuarterInterestBurden } from "./fundamentalRatios";
+import { resolveValuationShares, type SharesAnomaly } from "./sharesValidation";
 import { detectStatementProfile, type StatementLines, type StatementProfile } from "./statementTemplate";
 
 export type DimensionId = "growth" | "profitability" | "quality" | "cashflow" | "balance" | "efficiency";
@@ -57,6 +58,7 @@ export type OverviewQuarter = QuarterFundamentalRow & {
   grossMargin?: number | null;
   opMargin?: number | null;
   lines?: StatementLines;
+  sharesAnomaly?: SharesAnomaly | null;
 };
 
 /** Q/H = disclosed quarters/half-years; FY = full fiscal years. */
@@ -281,7 +283,7 @@ export function computeFfoPerShareTtm(
   const s = new QuarterSeries(quarters, frequency);
   return s.rows.map((q, i) => ({
     fiscalDate: q.fiscalDate,
-    ffoPerShareTtm: divPos(s.ttm(i, ffoOf), q.sharesOutstanding),
+    ffoPerShareTtm: divPos(s.ttm(i, ffoOf), resolveValuationShares(q).shares),
   }));
 }
 

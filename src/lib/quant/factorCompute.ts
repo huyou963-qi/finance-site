@@ -9,6 +9,7 @@
  *   sectorZscore 在 GICS sector 内同法（sector 用 EquitySecurity 现值近似，非 PIT）。
  */
 
+import { resolveQuarterGrossMargin, resolveQuarterOpMargin } from "@/lib/equity/fundamentalRatios";
 import { sanitizeRawDailyBars, type RawDailyBar } from "@/lib/equity/priceAdjustment";
 import { computeTtm } from "@/lib/equity/ttm";
 import type { PitEquityRow, PitQuarterRow } from "@/lib/quant/pitCrossSection";
@@ -305,8 +306,8 @@ export function computeFundamentalFactors(row: PitEquityRow, t: string): Record<
       ? ttm.netIncome / avgEquity
       : null,
   );
-  put("grossMargin", latest.grossMargin);
-  put("opMargin", latest.opMargin);
+  put("grossMargin", resolveQuarterGrossMargin(latest));
+  put("opMargin", resolveQuarterOpMargin(latest));
   put(
     "ocfToNetIncome",
     ttm?.ocf != null && ttm.netIncome != null && ttm.netIncome > 0

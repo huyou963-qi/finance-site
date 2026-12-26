@@ -5,6 +5,7 @@
  */
 
 import type { QuarterFundamentalRow } from "@/lib/equity/ttm";
+import { resolveValuationShares, type SharesAnomaly } from "./sharesValidation";
 import { aggregateStatementLines, type StatementLines } from "./statementTemplate";
 
 export type QuarterRatioPoint = {
@@ -75,7 +76,9 @@ function avgWindow(
 }
 
 /** 逐季比率序列（与输入等长，前 3 季 TTM 类指标为 null） */
-export function computeQuarterRatios(quarters: QuarterFundamentalRow[]): QuarterRatioPoint[] {
+export function computeQuarterRatios(
+  quarters: (QuarterFundamentalRow & { lines?: StatementLines; sharesAnomaly?: SharesAnomaly | null })[],
+): QuarterRatioPoint[] {
   const rows = [...quarters].sort((a, b) => a.fiscalDate.localeCompare(b.fiscalDate));
 
   return rows.map((r, i) => {
@@ -88,6 +91,7 @@ export function computeQuarterRatios(quarters: QuarterFundamentalRow[]): Quarter
     const avgAssets = avgWindow(rows, i, (x) => x.totalAssets);
     const fcfTtm = ocfTtm != null && capexTtm != null ? ocfTtm - capexTtm : null;
     const sharesPrev = i >= 4 ? rows[i - 4]!.sharesOutstanding : null;
+    const valShares = resolveValuationShares(r).shares;
 
     return {
       period: r.period,
@@ -107,12 +111,12 @@ export function computeQuarterRatios(quarters: QuarterFundamentalRow[]): Quarter
           ? (sharesPrev - r.sharesOutstanding) / sharesPrev
           : null,
       bvps:
-        r.sharesOutstanding != null && r.sharesOutstanding > 0
-          ? ratio(r.equity, r.sharesOutstanding)
+        valShares != null && valShares > 0
+          ? ratio(r.equity, valShares)
           : null,
       fcfPerShareTtm:
-        r.sharesOutstanding != null && r.sharesOutstanding > 0
-          ? ratio(fcfTtm, r.sharesOutstanding)
+        valShares != null && valShares > 0
+          ? ratio(fcfTtm, valShares)
           : null,
       epsTtm: sumWindow(rows, i, (x) => x.eps),
       ocfToNetIncome:
@@ -150,30 +154,80 @@ function finiteVal(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
+function isBankOrInsurerRow(row: Pick<QuarterWithMargins, "lines"> & { revenue?: number | null }): boolean {
+  const l = row.lines;
+  if (!l) return false;
+  if (
+    l.premiumsEarned != null ||
+    l.premiumsWritten != null ||
+    l.policyBenefits != null ||
+    l.claimReserves != null ||
+    l.policyholderDeposits != null
+  ) {
+    return true;
+  }
+  if (
+    (l.deposits != null || l.interestBearingDeposits != null) &&
+    (l.loansNet != null ||
+      l.loansGross != null ||
+      l.netInterestIncome != null ||
+      l.provisionCreditLosses != null ||
+      l.interestExpenseDeposits != null)
+  ) {
+    return true;
+  }
+  // 兼容极简银行测试或仅披露净利息收入的金融主体：正净利息收入占总营收 ≥ 20% 属金融主营收入
+  if (
+    l.netInterestIncome != null &&
+    l.netInterestIncome > 0 &&
+    row.revenue != null &&
+    row.revenue > 0 &&
+    l.netInterestIncome / row.revenue >= 0.2
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isReitRow(row: Pick<QuarterWithMargins, "lines">): boolean {
+  const l = row.lines;
+  return Boolean(l && (l.realEstateNet != null || l.realEstateAtCost != null || l.rentalRevenue != null));
+}
+
 /**
  * 单季利息负担（绝对值）：
  * - 一般企业取利润表 interestExpense；
  * - 住宅建筑商等按 ASC 835-20 将借款利息资本化计入存货的公司，利润表 interestExpense 常缺失或仅为极小残值，
- *   此时优先取标准 US-GAAP 披露的 interestIncurred（发生利息总额）以反映真实债务付息压力。
+ *   此时优先取标准 US-GAAP 披露的 interestIncurred（发生利息总额）以反映真实债务付息压力；
+ * - 非银行/券商/保险企业（如 REIT O/INVH、工业 ETN/COHR）将债务利息报在 InterestExpenseOperating 时回退采用。
  */
-export function resolveQuarterInterestBurden(row: Pick<QuarterWithMargins, "lines">): number | null {
+export function resolveQuarterInterestBurden(
+  row: Pick<QuarterWithMargins, "lines"> & { revenue?: number | null },
+): number | null {
   const expensed = finiteVal(row.lines?.interestExpense);
   const incurred = finiteVal(row.lines?.interestIncurred);
   if (incurred != null && Math.abs(incurred) > 0) {
     return expensed != null ? Math.max(Math.abs(expensed), Math.abs(incurred)) : Math.abs(incurred);
   }
-  return expensed != null ? Math.abs(expensed) : null;
+  if (expensed != null) return Math.abs(expensed);
+  if (!isBankOrInsurerRow(row)) {
+    const opInterest = finiteVal(row.lines?.interestExpenseOperating);
+    if (opInterest != null) return Math.abs(opInterest);
+  }
+  return null;
 }
 
 /**
  * 单季 EBIT（息税前利润，读时推导不落库）：
  * - 优先取直接披露的 operatingIncome（或 revenue × opMargin）；若公司按 ASC 835-20 资本化利息且在
  *   COGS 中摊销了 capitalizedInterestInCogs，加回该部分资本化利息摊销；
- * - 未列营业利润小计时，按 pretaxIncome + |interestExpense| + |capitalizedInterestInCogs| 推导
- *   （要求至少披露 interestExpense 或 interestIncurred 之一，避免把税前利润误充 EBIT）。
+ * - 未列营业利润小计时，按 pretaxIncome + |interestExpense| + |capitalizedInterestInCogs| 推导；
+ * - 非银行/保险/券商企业若仅以净额形式披露 InterestIncomeExpenseNet / InterestIncomeExpenseNonoperatingNet
+ *   （正=净利息收入，负=净利息支出），按 pretaxIncome − netInterest 推导（覆盖 NEM/NKE/EMR/NWS 等）；
+ * - REIT 属免税透传主体，未列税前利润且无所得税与终止经营时，以净利润（含少数股东）近似税前利润。
  */
 export function resolveQuarterEbit(
-  row: Pick<QuarterWithMargins, "revenue" | "opMargin" | "lines">,
+  row: Pick<QuarterWithMargins, "revenue" | "opMargin" | "lines"> & { netIncome?: number | null },
 ): number | null {
   const expensed = finiteVal(row.lines?.interestExpense);
   const incurred = finiteVal(row.lines?.interestIncurred);
@@ -184,15 +238,64 @@ export function resolveQuarterEbit(
   if (directOi != null) {
     return directOi + (incurred != null && capInCogs != null ? Math.abs(capInCogs) : 0);
   }
-  const pretax = finiteVal(row.lines?.pretaxIncome);
+  let pretax = finiteVal(row.lines?.pretaxIncome);
+  if (pretax == null && row.lines?.discontinuedOperations == null) {
+    const ni = finiteVal(row.lines?.netIncomeIncludingNci) ?? finiteVal(row.netIncome);
+    const tax = finiteVal(row.lines?.incomeTax);
+    if (ni != null && tax != null) pretax = ni + tax;
+    else if (ni != null && tax == null && isReitRow(row)) pretax = ni;
+  }
   if (pretax == null) return null;
-  if (expensed == null && incurred == null) return null;
-  return pretax + Math.abs(expensed ?? 0) + Math.abs(capInCogs ?? 0);
+  if (expensed != null || incurred != null) {
+    return pretax + Math.abs(expensed ?? 0) + Math.abs(capInCogs ?? 0);
+  }
+  if (!isBankOrInsurerRow(row)) {
+    const opInterest = finiteVal(row.lines?.interestExpenseOperating);
+    if (opInterest != null) return pretax + Math.abs(opInterest) + Math.abs(capInCogs ?? 0);
+    const netInt = finiteVal(row.lines?.netInterestIncome);
+    if (netInt != null) return pretax - netInt + Math.abs(capInCogs ?? 0);
+  }
+  return null;
+}
+
+/**
+ * 单季毛利率（读时解析）：优先存储值，其次 grossProfit / revenue，最后 (revenue − costOfRevenue) / revenue。
+ */
+export function resolveQuarterGrossMargin(
+  row: Pick<QuarterWithMargins, "revenue" | "grossMargin" | "lines">,
+): number | null {
+  if (row.grossMargin != null && Number.isFinite(row.grossMargin)) return row.grossMargin;
+  const revenue = finiteVal(row.revenue);
+  if (revenue == null || revenue <= 0) return null;
+  const gp = finiteVal(row.lines?.grossProfit);
+  if (gp != null) return finiteVal(gp / revenue);
+  const cost = finiteVal(row.lines?.costOfRevenue);
+  if (cost != null && cost >= 0) return finiteVal((revenue - cost) / revenue);
+  return null;
+}
+
+/**
+ * 单季营业利润率（读时解析）：
+ * - 优先取直接申报的 opMargin（或 lines.operatingIncome / revenue）；
+ * - 单步式利润表非金融公司（如 XOM/CVX/COP/IBM/BMY/HCA/ETN/NEM/NKE/EMR/ARE/BXP，未单列 OperatingIncomeLoss）
+ *   回退至 EBIT / revenue（排除银行/保险/券商，避免把金融机构净利息或保费口径混作营业利润率）。
+ */
+export function resolveQuarterOpMargin(
+  row: Pick<QuarterWithMargins, "revenue" | "opMargin" | "lines"> & { netIncome?: number | null },
+): number | null {
+  if (row.opMargin != null && Number.isFinite(row.opMargin)) return row.opMargin;
+  const revenue = finiteVal(row.revenue);
+  if (revenue == null || revenue <= 0) return null;
+  const directOi = finiteVal(row.lines?.operatingIncome);
+  if (directOi != null) return finiteVal(directOi / revenue);
+  if (isBankOrInsurerRow(row)) return null;
+  const ebit = resolveQuarterEbit(row);
+  return ebit != null ? finiteVal(ebit / revenue) : null;
 }
 
 /** 滚动 4 季利息保障倍数 = TTM EBIT / TTM 利息负担（缺披露或分母为 0 返回 null） */
 export function computeInterestCoverageTtm(
-  rows: readonly Pick<QuarterWithMargins, "revenue" | "opMargin" | "lines">[],
+  rows: readonly (Pick<QuarterWithMargins, "revenue" | "opMargin" | "lines"> & { netIncome?: number | null })[],
   end: number,
 ): number | null {
   if (end < 3 || end >= rows.length) return null;
@@ -212,7 +315,7 @@ export function computeInterestCoverageTtm(
 
 /** 滚动 4 季推导 EBITDA = TTM(EBIT + 折旧摊销)，要求连续 4 季（240–300 天），读时计算不落库 */
 export function computeDerivedEbitdaTtm(
-  rows: readonly Pick<QuarterWithMargins, "fiscalDate" | "revenue" | "opMargin" | "lines">[],
+  rows: readonly (Pick<QuarterWithMargins, "fiscalDate" | "revenue" | "opMargin" | "lines"> & { netIncome?: number | null })[],
   end: number,
 ): number | null {
   if (end < 3 || end >= rows.length) return null;
@@ -267,9 +370,12 @@ export function aggregateQuarterGroup(g: readonly QuarterWithMargins[]): FiscalY
     }
     return null;
   });
-  const opAmt = sumOrNull(g, (r) =>
-    r.opMargin != null && r.revenue != null ? r.opMargin * r.revenue : null,
-  );
+  const opAmt = sumOrNull(g, (r) => {
+    if (r.opMargin != null && r.revenue != null) return r.opMargin * r.revenue;
+    if (r.lines?.operatingIncome != null && Number.isFinite(r.lines.operatingIncome)) return r.lines.operatingIncome;
+    if (!isBankOrInsurerRow(r)) return resolveQuarterEbit(r);
+    return null;
+  });
   const ocf = sumOrNull(g, (r) => r.ocf);
   const capex = sumOrNull(g, (r) => r.capex);
   return {

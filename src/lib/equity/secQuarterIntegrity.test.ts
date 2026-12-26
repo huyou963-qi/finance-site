@@ -95,3 +95,71 @@ test("核实的前身保留自己的原始 accession，不从继任者借入比�
   assert.equal(row!.quarterSource?.cik, prior.cik);
   assert.equal(row!.lines?.inventory, undefined);
 });
+
+test("filingIndex 锚定主表期末，不被次年 1 月期后事项附注把原生 10-K 降格为非原生", () => {
+  const f10k23 = { accn: "0000313927-24-000010", filed: "2024-02-15", form: "10-K" };
+  const f10k24 = { accn: "0000313927-25-000012", filed: "2025-02-13", form: "10-K" };
+  const f10q23 = { accn: "0000313927-23-000009", filed: "2023-11-01", form: "10-Q" };
+  const f = {
+    cik: 313927,
+    facts: {
+      "us-gaap": {
+        Assets: usd(
+          { ...f10q23, end: "2023-09-30", val: 8_000_000_000 },
+          { ...f10k23, end: "2023-12-31", val: 8_200_000_000 },
+          { ...f10k24, end: "2023-12-31", val: 8_200_000_000 },
+          { ...f10k24, end: "2024-12-31", val: 8_500_000_000 },
+        ),
+        Revenues: usd(
+          { ...f10q23, start: "2023-01-01", end: "2023-09-30", val: 4_500_000_000 },
+          { ...f10k23, start: "2023-01-01", end: "2023-12-31", val: 6_000_000_000 },
+          { ...f10k24, start: "2023-01-01", end: "2023-12-31", val: 6_000_000_000 },
+          { ...f10k24, start: "2024-01-01", end: "2024-12-31", val: 6_400_000_000 },
+        ),
+        // 2023 10-K 附注含 2024-01-31 期后事项，不应把 2023 10-K 的 f.end 拉到 2024-01-31
+        PaymentsToAcquireBusinessesNetOfCashAcquired: usd(
+          { ...f10k23, start: "2024-01-01", end: "2024-01-31", val: 50_000_000 },
+        ),
+      },
+    },
+  };
+  const iso = isolateQuarterFacts(f, false);
+  assert.equal(iso.sources.get("2023-12-31")?.accession, f10k23.accn);
+  assert.equal(iso.sources.get("2023-12-31")?.filed, "2024-02-15");
+  const rows = extractQuarterlyFundamentals(f);
+  const q4 = rows.find(r => r.period === "2023Q4")!;
+  assert.equal(q4.firstReportedAt, "2024-02-15");
+  assert.equal(q4.revenue, 1_500_000_000);
+});
+
+test("隔离后通过只读对比列等价校验完成换 tag 历史拼接，且输出值仍严格来自各自原生申报", () => {
+  const q1 = { accn: "0001166691-23-000010", filed: "2023-04-28", form: "10-Q" };
+  const q2 = { accn: "0001166691-23-000020", filed: "2023-07-28", form: "10-Q" };
+  const q3 = { accn: "0001166691-24-000010", filed: "2024-04-26", form: "10-Q" };
+  const q4 = { accn: "0001166691-24-000020", filed: "2024-07-26", form: "10-Q" };
+  const f = {
+    cik: 1166691,
+    facts: {
+      "us-gaap": {
+        Revenues: usd(
+          { ...q1, start: "2023-01-01", end: "2023-03-31", val: 30_000_000_000 },
+          { ...q2, start: "2023-04-01", end: "2023-06-30", val: 31_000_000_000 },
+        ),
+        RevenueFromContractWithCustomerExcludingAssessedTax: usd(
+          // 2024 10-Q 对比列证明新旧营收标签完全同口径
+          { ...q3, start: "2023-01-01", end: "2023-03-31", val: 30_000_000_000 },
+          { ...q3, start: "2024-01-01", end: "2024-03-31", val: 30_500_000_000 },
+          { ...q4, start: "2023-04-01", end: "2023-06-30", val: 31_000_000_000 },
+          { ...q4, start: "2024-04-01", end: "2024-06-30", val: 31_200_000_000 },
+        ),
+      },
+    },
+  };
+  const rows = extractQuarterlyFundamentals(f);
+  assert.deepEqual(rows.map(r => [r.period, r.revenue, r.quarterSource?.accession]), [
+    ["2023Q1", 30_000_000_000, q1.accn],
+    ["2023Q2", 31_000_000_000, q2.accn],
+    ["2024Q1", 30_500_000_000, q3.accn],
+    ["2024Q2", 31_200_000_000, q4.accn],
+  ]);
+});

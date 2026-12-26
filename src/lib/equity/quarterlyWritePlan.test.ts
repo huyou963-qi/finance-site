@@ -138,3 +138,52 @@ test("a refresh cannot drop independently reported mezzanine equity and break th
   const revision = { ...bad, equity: 490 };
   assert.equal(planQuarterlyWrite([revision], [prior]).rows[0]!.totalAssets, 510);
 });
+
+test("refreshExisting：同主体核心锚点通过时补齐债务/科目、纠正旧股本与误推迟首报日并保留离线 capex；跨主体冲突则拦截", () => {
+  const qs = { issuer: 93410, cik: 93410, accession: "0000093410-25-000010", filed: "2025-05-08", form: "10-Q", end: "2025-03-31" };
+  const old = {
+    ...row("2025Q1", "2025-03-31", 46_000_000_000),
+    firstReportedAt: "2026-05-07", // 旧版被 comparative latestFiledAt 误推迟 1 年
+    totalAssets: 260_000_000_000,
+    totalLiabilities: 100_000_000_000,
+    equity: 160_000_000_000,
+    longTermDebt: null,
+    capex: 3_900_000_000, // 已补充的现金流 capex
+    sharesOutstanding: 2_442_676_580, // 旧版误入库的 Issued
+    lines: { pretaxIncome: 5_500_000_000 },
+  };
+  const incoming = {
+    ...row("2025Q1", "2025-03-31", 46_000_000_000),
+    firstReportedAt: "2025-05-08",
+    quarterSource: qs,
+    totalAssets: 260_000_000_000,
+    totalLiabilities: 100_000_000_000,
+    equity: 160_000_000_000,
+    longTermDebt: 32_800_000_000,
+    capex: null, // 源端缺 capex 时保留旧库已补充值
+    sharesOutstanding: 1_746_000_000,
+    lines: { pretaxIncome: 5_500_000_000, interestExpense: 210_000_000, depreciationAmortization: 4_120_000_000 },
+  };
+  const plan = planQuarterlyWrite([incoming], [old], { refreshExisting: true });
+  assert.equal(plan.quarantined.length, 0);
+  assert.equal(plan.rows.length, 1);
+  const updated = plan.rows[0]!;
+  assert.equal(updated.longTermDebt, 32_800_000_000);
+  assert.equal(updated.sharesOutstanding, 1_746_000_000);
+  assert.equal(updated.capex, 3_900_000_000);
+  assert.equal(updated.firstReportedAt, "2025-05-08");
+  assert.equal(updated.lines?.interestExpense, 210_000_000);
+
+  // 跨主体冲突（如 SPAC 壳公司 vs 经营前身）：总资产与营收不匹配，必须拦截
+  const otherEntity = {
+    ...incoming,
+    revenue: 10_000,
+    totalAssets: 500_000,
+    totalLiabilities: 200_000,
+    equity: 300_000,
+    longTermDebt: 50_000,
+  };
+  const blocked = planQuarterlyWrite([otherEntity], [old], { refreshExisting: true });
+  assert.equal(blocked.rows.length, 0);
+  assert.equal(blocked.quarantined[0]?.reason, "refresh-identity-mismatch");
+});

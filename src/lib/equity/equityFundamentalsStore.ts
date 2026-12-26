@@ -20,22 +20,27 @@ import { readSharesAnomaly, type SharesAnomaly } from "./sharesValidation";
 export async function upsertQuarterlyFundamentals(
   symbol: string,
   rows: SecQuarterlyFundamentals[],
-  opts: { fillMissing?: boolean; preserveExisting?: boolean; onQuarantine?: (accession: string, reason: string) => void } = {},
+  opts: { fillMissing?: boolean; preserveExisting?: boolean; refreshExisting?: boolean; onQuarantine?: (accession: string, reason: string) => void } = {},
 ): Promise<number> {
   if (!rows.length) return 0;
   const window = quarterlyWriteWindow(rows);
+  const preserveExisting = Boolean(opts.preserveExisting) && !opts.refreshExisting;
   const attempt = () => prisma.$transaction(async tx => {
     const security = await tx.equitySecurity.findUnique({ where: { symbol }, select: { cik: true } });
     if (!security?.cik || rows.some(r => !r.quarterSource || r.quarterSource.issuer !== Number(security.cik))) {
       throw Error(`SEC季度来源缺失或证券主体不符 ${symbol}`);
     }
     const existing = await tx.equityFundamentalSnapshot.findMany({
-      where: { symbol, periodType: "Q", period: opts.preserveExisting ? undefined : window },
+      where: { symbol, periodType: "Q", period: preserveExisting ? undefined : window },
       orderBy: { period: "desc" }, take: 103,
     });
-    if (!opts.preserveExisting && existing.length >= 103) throw new Error("既有季度记录超出有界迁移范围");
-    const plan = planQuarterlyWrite(rows, existing, opts.fillMissing, opts.preserveExisting);
-    const n = await writeQuarterRows(tx, symbol, plan.rows, opts.preserveExisting);
+    if (!preserveExisting && existing.length >= 103) throw new Error("既有季度记录超出有界迁移范围");
+    const plan = planQuarterlyWrite(rows, existing, {
+      fillMissing: opts.fillMissing,
+      preserveExisting,
+      refreshExisting: opts.refreshExisting,
+    });
+    const n = await writeQuarterRows(tx, symbol, plan.rows, preserveExisting);
     for (const old of plan.obsolete) {
       const removed = await tx.equityFundamentalSnapshot.deleteMany({ where: {
         symbol, periodType: "Q", period: old.period, fiscalDate: new Date(`${old.fiscalDate}T00:00:00Z`),

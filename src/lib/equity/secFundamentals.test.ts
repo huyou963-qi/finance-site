@@ -516,4 +516,201 @@ describe("secFundamentals", () => {
     assert.equal(q25.totalLiabilities, 1_673_300_000 - 1_067_700_000); // 由总资产−总权益推回，替换局部附注 1.8M
     assert.equal(q25.cash, null); // 超过总资产的异常现金置空
   });
+
+  it("支持 LongTermDebtAndCapitalLeaseObligations、InterestAndDebtExpense、分列折旧+无形资产摊销及股本候选回退", () => {
+    const dur = (start: string, end: string, val: number, form = "10-Q", filed = "2025-05-05", accn = "0001000001-25-000001") => ({
+      start, end, val, form, filed, accn,
+    });
+    const inst = (end: string, val: number, form = "10-Q", filed = "2025-05-05", accn = "0001000001-25-000001") => ({
+      end, val, form, filed, accn,
+    });
+    const facts = {
+      cik: 1000001,
+      facts: {
+        dei: {
+          // 模拟季后 M&A 增发导致封面 DEI 股本偏高 1.5x，但资产负债表 Issued - Treasury 正常
+          EntityCommonStockSharesOutstanding: {
+            units: { shares: [inst("2025-04-28", 1_500_000_000)] },
+          },
+        },
+        "us-gaap": {
+          Revenues: { units: { USD: [dur("2025-01-01", "2025-03-31", 15_000_000_000)] } },
+          NetIncomeLoss: { units: { USD: [dur("2025-01-01", "2025-03-31", 2_000_000_000)] } },
+          InterestAndDebtExpense: { units: { USD: [dur("2025-01-01", "2025-03-31", 180_000_000)] } },
+          Depreciation: { units: { USD: [dur("2025-01-01", "2025-03-31", 400_000_000)] } },
+          AmortizationOfIntangibleAssets: { units: { USD: [dur("2025-01-01", "2025-03-31", 600_000_000)] } },
+          LongTermDebtAndCapitalLeaseObligations: { units: { USD: [inst("2025-03-31", 22_000_000_000)] } },
+          CommonStockSharesOutstanding: { units: { shares: [inst("2025-03-31", 1_800_000_000)] } }, // 误标 Issued
+          CommonStockSharesIssued: { units: { shares: [inst("2025-03-31", 1_800_000_000)] } },
+          TreasuryStockCommonShares: { units: { shares: [inst("2025-03-31", 800_000_000)] } },
+          WeightedAverageNumberOfDilutedSharesOutstanding: {
+            units: { shares: [dur("2025-01-01", "2025-03-31", 1_010_000_000)] },
+          },
+        },
+      },
+    };
+    const [q] = extractQuarterlyFundamentals(facts, { splits: [] });
+    assert.ok(q);
+    assert.equal(q.longTermDebt, 22_000_000_000);
+    assert.equal(q.lines?.interestExpense, 180_000_000);
+    assert.equal(q.lines?.depreciationAmortization, 1_000_000_000);
+    // 前两候选均未过交叉校验，自动回退到资产负债表日 Issued - Treasury = 1.0B
+    assert.equal(q.sharesOutstanding, 1_000_000_000);
+    assert.equal(q.sharesAnomaly, null);
+  });
+
+  it("纯折旧公司（从未报无形资产摊销，如 UNP）自动将 Depreciation 映射到 depreciationAmortization", () => {
+    const facts = {
+      cik: 1000002,
+      facts: {
+        "us-gaap": {
+          Revenues: { units: { USD: [{ start: "2025-01-01", end: "2025-03-31", val: 6_000_000_000, form: "10-Q", filed: "2025-04-25", accn: "0001000002-25-000001" }] } },
+          Depreciation: { units: { USD: [{ start: "2025-01-01", end: "2025-03-31", val: 600_000_000, form: "10-Q", filed: "2025-04-25", accn: "0001000002-25-000001" }] } },
+        },
+      },
+    };
+    const [q] = extractQuarterlyFundamentals(facts, { splits: [] });
+    assert.equal(q?.lines?.depreciationAmortization, 600_000_000);
+  });
+
+  it("Wave 2：Depreciation+AdjustmentForAmortization、无重叠换 tag（capex/debt/cash/equity）、非银行保留 interestExpense 与 Q4 拆股对齐", () => {
+    const d = (start: string, end: string, val: number, form: string, filed: string, accn: string) => ({
+      start, end, val, form, filed, accn,
+    });
+    const inst = (end: string, val: number, form: string, filed: string, accn: string) => ({
+      end, val, form, filed, accn,
+    });
+    const facts = {
+      cik: 1000003,
+      facts: {
+        dei: {
+          EntityCommonStockSharesOutstanding: {
+            units: {
+              shares: [
+                inst("2024-04-20", 40_000_000, "10-Q", "2024-04-25", "0001000003-24-000001"),
+                inst("2024-07-20", 40_000_000, "10-Q", "2024-07-25", "0001000003-24-000002"),
+                inst("2024-10-20", 40_000_000, "10-Q", "2024-10-25", "0001000003-24-000003"),
+                inst("2025-02-15", 40_000_000, "10-K", "2025-02-20", "0001000003-25-000001"),
+                inst("2025-04-20", 400_000_000, "10-Q", "2025-04-25", "0001000003-25-000002"), // 10:1 拆股后
+              ],
+            },
+          },
+        },
+        "us-gaap": {
+          Revenues: {
+            units: {
+              USD: [
+                d("2024-01-01", "2024-03-31", 1_000_000_000, "10-Q", "2024-04-25", "0001000003-24-000001"),
+                d("2024-04-01", "2024-06-30", 1_100_000_000, "10-Q", "2024-07-25", "0001000003-24-000002"),
+                d("2024-07-01", "2024-09-30", 1_200_000_000, "10-Q", "2024-10-25", "0001000003-24-000003"),
+                d("2024-01-01", "2024-12-31", 4_600_000_000, "10-K", "2025-02-20", "0001000003-25-000001"),
+                d("2025-01-01", "2025-03-31", 1_300_000_000, "10-Q", "2025-04-25", "0001000003-25-000002"),
+              ],
+            },
+          },
+          // FTNT 场景：10-Q 用 PPE、10-K 用 ProductiveAssets（无重叠跨 tag 差分出 Q4 capex）
+          PaymentsToAcquirePropertyPlantAndEquipment: {
+            units: {
+              USD: [
+                d("2024-01-01", "2024-03-31", 50_000_000, "10-Q", "2024-04-25", "0001000003-24-000001"),
+                d("2024-01-01", "2024-06-30", 110_000_000, "10-Q", "2024-07-25", "0001000003-24-000002"),
+                d("2024-01-01", "2024-09-30", 170_000_000, "10-Q", "2024-10-25", "0001000003-24-000003"),
+              ],
+            },
+          },
+          PaymentsToAcquireProductiveAssets: {
+            units: {
+              USD: [
+                d("2024-01-01", "2024-12-31", 250_000_000, "10-K", "2025-02-20", "0001000003-25-000001"),
+                d("2025-01-01", "2025-03-31", 70_000_000, "10-Q", "2025-04-25", "0001000003-25-000002"),
+              ],
+            },
+          },
+          // GRMN/FTV 场景：Depreciation + AdjustmentForAmortization (>=0)
+          Depreciation: {
+            units: {
+              USD: [
+                d("2024-01-01", "2024-03-31", 80_000_000, "10-Q", "2024-04-25", "0001000003-24-000001"),
+                d("2025-01-01", "2025-03-31", 90_000_000, "10-Q", "2025-04-25", "0001000003-25-000002"),
+              ],
+            },
+          },
+          AdjustmentForAmortization: {
+            units: {
+              USD: [
+                d("2024-01-01", "2024-03-31", 20_000_000, "10-Q", "2024-04-25", "0001000003-24-000001"),
+                d("2025-01-01", "2025-03-31", 30_000_000, "10-Q", "2025-04-25", "0001000003-25-000002"),
+              ],
+            },
+          },
+          // 非银行企业同时报 InterestIncomeExpenseNet 与 InterestExpense：保留 interestExpense 不被银行规则误删
+          InterestIncomeExpenseNet: {
+            units: { USD: [d("2025-01-01", "2025-03-31", -15_000_000, "10-Q", "2025-04-25", "0001000003-25-000002")] },
+          },
+          InterestExpense: {
+            units: { USD: [d("2025-01-01", "2025-03-31", 22_000_000, "10-Q", "2025-04-25", "0001000003-25-000002")] },
+          },
+          // UAL 无重叠换债 tag；SLB Cash；SO 总权益减 NCI 推归母权益
+          LongTermDebtNoncurrent: {
+            units: { USD: [inst("2024-09-30", 5_000_000_000, "10-Q", "2024-10-25", "0001000003-24-000003")] },
+          },
+          LongTermDebtAndCapitalLeaseObligations: {
+            units: { USD: [inst("2025-03-31", 5_200_000_000, "10-Q", "2025-04-25", "0001000003-25-000002")] },
+          },
+          Cash: {
+            units: { USD: [inst("2024-09-30", 900_000_000, "10-Q", "2024-10-25", "0001000003-24-000003")] },
+          },
+          CashAndCashEquivalentsAtCarryingValue: {
+            units: { USD: [inst("2025-03-31", 950_000_000, "10-Q", "2025-04-25", "0001000003-25-000002")] },
+          },
+          StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest: {
+            units: { USD: [inst("2024-09-30", 10_000_000_000, "10-Q", "2024-10-25", "0001000003-24-000003")] },
+          },
+          MinorityInterest: {
+            units: { USD: [inst("2024-09-30", 600_000_000, "10-Q", "2024-10-25", "0001000003-24-000003")] },
+          },
+          StockholdersEquity: {
+            units: { USD: [inst("2025-03-31", 9_800_000_000, "10-Q", "2025-04-25", "0001000003-25-000002")] },
+          },
+          // GRMN 场景：2024Q1 的 gaap_outstanding 出现千股笔误 (40,000)，应回退到干净的 DEI 封面股本 (40M × 10 = 400M)
+          CommonStockSharesOutstanding: {
+            units: {
+              shares: [
+                inst("2024-03-31", 40_000, "10-Q", "2024-04-25", "0001000003-24-000001"),
+              ],
+            },
+          },
+          // BKNG 场景：2024Q4 仅报全年加权股数（拆前 40M），2025Q1 拆股 10:1 后不应在 Q4 误报 10x 异常
+          WeightedAverageNumberOfDilutedSharesOutstanding: {
+            units: {
+              shares: [
+                d("2024-04-01", "2024-06-30", 40_100_000, "10-Q", "2024-07-25", "0001000003-24-000002"),
+                d("2024-07-01", "2024-09-30", 40_200_000, "10-Q", "2024-10-25", "0001000003-24-000003"),
+                d("2024-01-01", "2024-12-31", 40_300_000, "10-K", "2025-02-20", "0001000003-25-000001"),
+                d("2025-01-01", "2025-03-31", 401_000_000, "10-Q", "2025-04-25", "0001000003-25-000002"),
+              ],
+            },
+          },
+        },
+      },
+    };
+    const rows = extractQuarterlyFundamentals(facts, { maxQuarters: 12 });
+    const byP = new Map(rows.map((r) => [r.period, r]));
+    assert.equal(byP.get("2024Q4")!.capex, 80_000_000);
+    assert.equal(byP.get("2025Q1")!.capex, 70_000_000);
+    assert.equal(byP.get("2024Q1")!.lines?.depreciationAmortization, 100_000_000);
+    assert.equal(byP.get("2025Q1")!.lines?.depreciationAmortization, 120_000_000);
+    assert.equal(byP.get("2025Q1")!.lines?.interestExpense, 22_000_000);
+    assert.equal(byP.get("2024Q3")!.longTermDebt, 5_000_000_000);
+    assert.equal(byP.get("2025Q1")!.longTermDebt, 5_200_000_000);
+    assert.equal(byP.get("2024Q3")!.cash, 900_000_000);
+    assert.equal(byP.get("2025Q1")!.cash, 950_000_000);
+    assert.equal(byP.get("2024Q3")!.equity, 9_400_000_000);
+    assert.equal(byP.get("2025Q1")!.equity, 9_800_000_000);
+    // GRMN 2024Q1 救援 + BKNG 2024Q4 拆股对齐：全部 5 季无异常且统一为 400M 现刻度
+    assert.equal(byP.get("2024Q1")!.sharesAnomaly, null);
+    assert.equal(byP.get("2024Q1")!.sharesOutstanding, 400_000_000);
+    assert.equal(byP.get("2024Q4")!.sharesAnomaly, null);
+    assert.equal(byP.get("2024Q4")!.sharesOutstanding, 400_000_000);
+  });
 });

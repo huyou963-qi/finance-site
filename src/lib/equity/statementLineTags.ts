@@ -9,7 +9,7 @@ export const STATEMENT_LINE_TAGS: Record<string, readonly string[]> = {
   interestIncome: ["InterestAndDividendIncomeOperating", "InterestIncomeOperating"],
   interestExpenseOperating: ["InterestExpenseOperating"],
   interestExpenseDeposits: ["InterestExpenseDeposits"],
-  netInterestIncome: ["InterestIncomeExpenseNet"],
+  netInterestIncome: ["InterestIncomeExpenseNet", "InterestIncomeExpenseNonoperatingNet"],
   provisionCreditLosses: ["ProvisionForLoanLeaseAndOtherLosses", "ProvisionForLoanAndLeaseLosses", "ProvisionForLoanLossesExpensed"],
   noninterestIncome: ["NoninterestIncome"],
   commissionRevenue: ["BrokerageCommissionsRevenue", "FeesAndCommissions"],
@@ -50,7 +50,15 @@ export const STATEMENT_LINE_TAGS: Record<string, readonly string[]> = {
     "EBITDA",
     "EarningsBeforeInterestTaxDepreciationAndAmortization",
   ],
-  interestExpense: ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt"],
+  interestExpense: [
+    "InterestExpense",
+    "InterestExpenseNonoperating",
+    "InterestExpenseDebt",
+    "InterestAndDebtExpense",
+    "InterestExpenseDebtExcludingAmortization",
+    "InterestExpenseLongTermDebt",
+    "InterestExpenseBorrowings",
+  ],
   // 住宅建筑商等按 ASC 835-20 将借款利息资本化计入存货并在结转销售成本时摊销：
   // 单独保留披露科目，不污染利润表 interestExpense，供利息保障倍数与 EBIT 推导使用。
   interestIncurred: [
@@ -168,7 +176,14 @@ export const STATEMENT_LINE_TAGS: Record<string, readonly string[]> = {
   liabilitiesAndEquity: ["LiabilitiesAndStockholdersEquity"],
 
   // 现金流量表
-  depreciationAmortization: ["DepreciationDepletionAndAmortization", "DepreciationAmortizationAndAccretionNet", "DepreciationAndAmortization"],
+  depreciationAmortization: [
+    "DepreciationDepletionAndAmortization",
+    "DepreciationAmortizationAndAccretionNet",
+    "DepreciationAndAmortization",
+    "OtherDepreciationAndAmortization",
+    "CostDepreciationAmortizationAndDepletion",
+    "UtilitiesOperatingExpenseDepreciationAndAmortization",
+  ],
   shareBasedCompensation: ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],
   deferredIncomeTaxes: ["DeferredIncomeTaxExpenseBenefit", "DeferredIncomeTaxesAndTaxCredits"],
   acquisitions: ["PaymentsToAcquireBusinessesNetOfCashAcquired"],

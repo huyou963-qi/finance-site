@@ -58,8 +58,62 @@ function storedValue(row: StoredQuarter): Quarter | null {
   return value;
 }
 
+export type PlanQuarterlyWriteOptions = {
+  /** 仅补空字段（不覆写非空旧值） */
+  fillMissing?: boolean;
+  /** 例行增量同步：仅追加晚于库内最新财季的新季度，不改写历史行 */
+  preserveExisting?: boolean;
+  /**
+   * 经审计的规则升级历史重刷模式（显式启用）：
+   * 必须通过 quarterProblem + 同主体核心财务锚点核验（至少 2 个非零核心锚点在 ±0.5% 内一致），
+   * 允许补齐新提取字段（如 longTermDebt / interestExpense / depreciationAmortization / capex）、
+   * 纠正旧版误入库的 sharesOutstanding / sharesAnomaly，并在 quarterSource 核实更早首报日时纠正历史误推迟的 firstReportedAt；
+   * 已入库的非空主表补充字段（如离线现金流 capex）在源端为空时原样保留，绝不清空。
+   */
+  refreshExisting?: boolean;
+};
+
+/** 核心财务锚点：核验旧行与新提取行确属同一经营主体与同一财报，拦截 SPAC/壳公司跨主体覆盖 */
+const REFRESH_IDENTITY_ANCHORS = ["totalAssets", "revenue", "netIncome", "ocf", "equity"] as const;
+
+function refreshIdentityProblem(row: Quarter, old: Quarter): string | null {
+  if (old.fiscalDate !== row.fiscalDate) return "fiscal-date-conflict";
+  if (
+    old.totalAssets != null &&
+    row.totalAssets != null &&
+    old.totalAssets > 0 &&
+    Math.abs(old.totalAssets - row.totalAssets) > old.totalAssets * 0.05
+  ) {
+    return "refresh-identity-mismatch";
+  }
+  let comparable = 0;
+  let matched = 0;
+  for (const key of REFRESH_IDENTITY_ANCHORS) {
+    const a = old[key];
+    const b = row[key];
+    if (a == null || b == null || a === 0 || b === 0) continue;
+    comparable++;
+    if (Math.abs(a - b) <= Math.max(1, Math.abs(a), Math.abs(b)) * 0.005) matched++;
+  }
+  const required = Math.min(2, comparable);
+  if (comparable === 0 || matched < required || matched * 2 < comparable) return "refresh-identity-mismatch";
+  return null;
+}
+
 /** 财季身份是实际截止日；仅迁移可证明由旧首三日规则产生的标签，禁止拼接不同财季字段。 */
-export function planQuarterlyWrite(incoming: Quarter[], existing: StoredQuarter[], fillMissing = false, preserveExisting = false) {
+export function planQuarterlyWrite(
+  incoming: Quarter[],
+  existing: StoredQuarter[],
+  fillMissingOrOpts: boolean | PlanQuarterlyWriteOptions = false,
+  preserveExistingArg = false,
+) {
+  const opts: PlanQuarterlyWriteOptions =
+    typeof fillMissingOrOpts === "object" && fillMissingOrOpts !== null
+      ? fillMissingOrOpts
+      : { fillMissing: fillMissingOrOpts, preserveExisting: preserveExistingArg };
+  const fillMissing = Boolean(opts.fillMissing);
+  const preserveExisting = Boolean(opts.preserveExisting) && !opts.refreshExisting;
+  const refreshExisting = Boolean(opts.refreshExisting);
   // Scheduled SEC jobs only add new periods. Re-labeling and rewriting old
   // snapshots require a separate reviewed backfill. Amendments go to vintages.
   if (preserveExisting) {
@@ -67,14 +121,14 @@ export function planQuarterlyWrite(incoming: Quarter[], existing: StoredQuarter[
     const periods = new Set(existing.map(r => r.period));
     const latest = [...dates].map(d => d ?? "").sort().at(-1) ?? "";
     const fresh = incoming.filter(r => !periods.has(r.period) && r.fiscalDate > latest);
-    const result = planChanges(fresh, [], fillMissing);
+    const result = planChanges(fresh, [], fillMissing, false);
     result.skipped.push(...incoming.filter(r => !fresh.includes(r)).map(r => r.period));
     return result;
   }
-  return planChanges(incoming, existing, fillMissing);
+  return planChanges(incoming, existing, fillMissing, refreshExisting);
 }
 
-function planChanges(incoming: Quarter[], existing: StoredQuarter[], fillMissing: boolean) {
+function planChanges(incoming: Quarter[], existing: StoredQuarter[], fillMissing: boolean, refreshExisting: boolean) {
   const before = new Map(existing.map(r => [r.period, r]));
   const final = new Map<string, Quarter>();
   const migratedDates = new Set<string>();
@@ -116,14 +170,17 @@ function planChanges(incoming: Quarter[], existing: StoredQuarter[], fillMissing
     if (row.period !== calendarQuarterLabel(row.fiscalDate)) throw new Error(`写入标签与实际财季不符：${row.period}/${row.fiscalDate}`);
     const old = final.get(row.period);
     const reason = quarterProblem(row) ?? (row.quarterSource && before.has(row.period) && !old ? "unknown-prior-date"
-      : row.quarterSource && old ? old.fiscalDate !== row.fiscalDate ? "fiscal-date-conflict"
-        : replacementProblem(row, old, fillMissing) : null);
+      : row.quarterSource && old
+        ? refreshExisting
+          ? refreshIdentityProblem(row, old)
+          : old.fiscalDate !== row.fiscalDate ? "fiscal-date-conflict" : replacementProblem(row, old, fillMissing)
+        : null);
     if (reason && (row.quarterSource || !old)) {
       skipped.push(row.period);
       quarantined.push({ period: row.period, reason, accession: row.quarterSource?.accession });
       continue;
     }
-    if (row.quarterSource) {
+    if (row.quarterSource && !refreshExisting) {
       // Never transplant individual fields between independent SEC versions.
       if (old && fillMissing && QUARTER_VALUE_FIELDS.some(key => old[key] != null && old[key] !== row[key])) {
         skipped.push(row.period);
@@ -131,6 +188,32 @@ function planChanges(incoming: Quarter[], existing: StoredQuarter[], fillMissing
         continue;
       }
       final.set(row.period, { ...row, firstReportedAt: [old?.firstReportedAt ?? "", row.firstReportedAt!].sort()[1]! });
+      continue;
+    }
+    if (row.quarterSource && refreshExisting && old) {
+      // 规则升级重刷：已通过同主体核心锚点核验。保留已入库的非空补充字段，补齐新提取字段，
+      // 纠正旧版误存的 sharesOutstanding / sharesAnomaly，并在验证过的新 quarterSource 更早时修正误推迟的 firstReportedAt。
+      const refreshed: Quarter = { ...row };
+      const OVERWRITE_ON_REFRESH = new Set<string>([
+        "fiscalQuarter", "sharesOutstanding", "eps", "epsYoY", "revenueYoY", "grossMargin", "opMargin",
+      ]);
+      for (const key of QUARTER_VALUE_FIELDS) {
+        const value = OVERWRITE_ON_REFRESH.has(key)
+          ? (key === "fiscalQuarter" ? row[key] ?? old[key] : row[key])
+          : row[key] ?? old[key];
+        Object.assign(refreshed, { [key]: value });
+      }
+      refreshed.sharesAnomaly = row.sharesAnomaly === undefined ? (old.sharesAnomaly ?? null) : row.sharesAnomaly;
+      refreshed.lines = row.lines === undefined ? old.lines : mergeLines(row.lines, old.lines);
+      protectBalance(refreshed, old);
+      // 仅当新提取拥有合法 quarterSource 且 firstReportedAt >= quarterSource.filed >= fiscalDate 时，
+      // 允许纠偏旧库因 comparative latestFiledAt 误推迟的 firstReportedAt。
+      refreshed.firstReportedAt = row.firstReportedAt ?? old.firstReportedAt;
+      final.set(row.period, refreshed);
+      continue;
+    }
+    if (row.quarterSource && refreshExisting && !old) {
+      final.set(row.period, { ...row });
       continue;
     }
     if ((old && old.fiscalDate !== row.fiscalDate) || (!old && before.has(row.period) && !iso(before.get(row.period)?.fiscalDate))) {

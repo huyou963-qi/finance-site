@@ -1,6 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { aggregateFiscalYears, computeQuarterRatios } from "./fundamentalRatios";
+import {
+  aggregateFiscalYears,
+  computeDerivedEbitdaTtm,
+  computeQuarterRatios,
+  resolveQuarterEbit,
+  resolveQuarterGrossMargin,
+  resolveQuarterInterestBurden,
+  resolveQuarterOpMargin,
+} from "./fundamentalRatios";
 import { computeValuationHistory } from "./valuationHistory";
 import type { QuarterFundamentalRow } from "./ttm";
 
@@ -139,4 +147,111 @@ test("computeValuationHistory：财报滞后 40 天生效 + 分位", () => {
   assert.ok(vh.pePercentile != null && vh.pePercentile > 0.3 && vh.pePercentile <= 1);
   assert.ok(vh.peMin! < vh.peMax!);
   assert.ok(Math.abs(vh.pbCurrent! - lastClose / 55) < 1e-9);
+});
+
+test("resolveQuarterOpMargin 与 resolveQuarterEbit：单步式非金融公司用 EBIT/营收兜底，银行/保险不伪造营业利润率", () => {
+  const xomQ = {
+    revenue: 100_000,
+    opMargin: null,
+    netIncome: 15_000,
+    lines: { pretaxIncome: 20_000, interestExpense: 1_000, depreciationAmortization: 5_000 },
+  };
+  assert.equal(resolveQuarterEbit(xomQ), 21_000);
+  assert.ok(Math.abs(resolveQuarterOpMargin(xomQ)! - 0.21) < 1e-9);
+
+  // 缺失 pretaxIncome 但有 netIncome + incomeTax 且无终止经营（COP 2022 场景）
+  const cop22Q = {
+    revenue: 20_000,
+    opMargin: null,
+    netIncome: 5_000,
+    lines: { incomeTax: 2_000, interestExpense: 200, depreciationAmortization: 1_800 },
+  };
+  assert.equal(resolveQuarterEbit(cop22Q), 7_200);
+  assert.ok(Math.abs(resolveQuarterOpMargin(cop22Q)! - 0.36) < 1e-9);
+
+  // 银行与保险公司不能推导工商业营业利润率
+  const bankQ = {
+    revenue: 40_000,
+    opMargin: null,
+    netIncome: 12_000,
+    lines: { netInterestIncome: 22_000, pretaxIncome: 16_000, interestExpense: 500 },
+  };
+  const insurerQ = {
+    revenue: 30_000,
+    opMargin: null,
+    netIncome: 4_000,
+    lines: { premiumsEarned: 25_000, pretaxIncome: 5_000, interestExpense: 300 },
+  };
+  assert.equal(resolveQuarterOpMargin(bankQ), null);
+  assert.equal(resolveQuarterOpMargin(insurerQ), null);
+
+  // 滚动 4 季推导 EBITDA 兼容 pretax 回退
+  const rows = [
+    { fiscalDate: "2022-03-31", ...cop22Q },
+    { fiscalDate: "2022-06-30", ...cop22Q },
+    { fiscalDate: "2022-09-30", ...cop22Q },
+    { fiscalDate: "2022-12-31", ...cop22Q },
+  ];
+  assert.equal(computeDerivedEbitdaTtm(rows, 3), (7_200 + 1_800) * 4);
+
+  // 非金融公司仅报净利息收支（InterestIncomeExpenseNonoperatingNet / Net）：负值=净利息支出（加回），正值=净利息收入（扣除）
+  const nemQ = {
+    revenue: 6_000,
+    opMargin: null,
+    netIncome: 2_000,
+    lines: { pretaxIncome: 3_000, netInterestIncome: -100, depreciationAmortization: 500 },
+  };
+  assert.equal(resolveQuarterEbit(nemQ), 3_100);
+  assert.ok(Math.abs(resolveQuarterOpMargin(nemQ)! - 3_100 / 6_000) < 1e-9);
+
+  const nkeQ = {
+    revenue: 10_000,
+    opMargin: null,
+    netIncome: 700,
+    lines: { pretaxIncome: 920, netInterestIncome: 20, depreciationAmortization: 200 },
+  };
+  assert.equal(resolveQuarterEbit(nkeQ), 900);
+  assert.ok(Math.abs(resolveQuarterOpMargin(nkeQ)! - 0.09) < 1e-9);
+
+  // 非银行 REIT / 工业使用 InterestExpenseOperating 且免税 REIT 无 incomeTax 时可正确推导 EBIT 与利息负担
+  const reitQ = {
+    revenue: 1_000,
+    opMargin: null,
+    netIncome: 200,
+    lines: { realEstateNet: 15_000, interestExpenseOperating: 150, netIncomeIncludingNci: 220 },
+  };
+  assert.equal(resolveQuarterInterestBurden(reitQ), 150);
+  assert.equal(resolveQuarterEbit(reitQ), 370);
+  assert.ok(Math.abs(resolveQuarterOpMargin(reitQ)! - 0.37) < 1e-9);
+
+  // resolveQuarterGrossMargin 回退 (revenue - costOfRevenue) / revenue
+  assert.ok(
+    Math.abs(resolveQuarterGrossMargin({ revenue: 1_000, grossMargin: null, lines: { costOfRevenue: 600 } })! - 0.4) <
+      1e-9,
+  );
+
+  // computeQuarterRatios：多类股缺失 sharesOutstanding 时 bvps/fcfPerShareTtm 回退 sharesDiluted；有 sharesAnomaly 时严禁回退
+  const dualClassRows = [
+    { ...q("2025Q1", "2025-03-31"), sharesOutstanding: null, equity: 1_000, ocf: 100, capex: 20, lines: { sharesDiluted: 50 } },
+    { ...q("2025Q2", "2025-06-30"), sharesOutstanding: null, equity: 1_000, ocf: 100, capex: 20, lines: { sharesDiluted: 50 } },
+    { ...q("2025Q3", "2025-09-30"), sharesOutstanding: null, equity: 1_000, ocf: 100, capex: 20, lines: { sharesDiluted: 50 } },
+    { ...q("2025Q4", "2025-12-31"), sharesOutstanding: null, equity: 1_000, ocf: 100, capex: 20, lines: { sharesDiluted: 50 } },
+  ];
+  const dualRatios = computeQuarterRatios(dualClassRows);
+  assert.equal(dualRatios[3]!.bvps, 20);
+  assert.equal(dualRatios[3]!.fcfPerShareTtm, (320 / 50));
+  const anomRatios = computeQuarterRatios([
+    {
+      ...dualClassRows[3]!,
+      sharesAnomaly: {
+        code: "shares_reference_mismatch",
+        candidate: 500,
+        source: "dei_outstanding",
+        reference: 50,
+        referenceSource: "sharesDiluted",
+        ratio: 10,
+      },
+    },
+  ]);
+  assert.equal(anomRatios[0]!.bvps, null);
 });

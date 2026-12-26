@@ -81,6 +81,7 @@ async function main() {
   const fromPeriod = argValue("--from-period");
   const throughPeriod = argValue("--through-period");
   const fillMissing = process.argv.includes("--fill-missing");
+  const refreshExisting = process.argv.includes("--refresh-existing");
   const dryRun = process.argv.includes("--dry-run");
   const auditFile = argValue("--audit-file");
   const cashSupplement = process.argv.includes("--supplement-cash-flow");
@@ -90,7 +91,8 @@ async function main() {
   // 归档模式不访问 data.sec.gov，不需要请求间隔
   const pause = (ms: number) => archive ? Promise.resolve() : sleep(ms);
   if (cashSupplement && (periodType !== "Q" || !(symbolsArg || symbolsFile) || !auditFile)) throw new Error("申报补充须指定季度、名单和审计文件");
-  if ((dryRun || fillMissing) && periodType !== "Q") throw new Error("--dry-run/--fill-missing 仅支持季度回填");
+  if ((dryRun || fillMissing || refreshExisting) && periodType !== "Q") throw new Error("--dry-run/--fill-missing/--refresh-existing 仅支持季度回填");
+  if (refreshExisting && !auditFile) throw new Error("--refresh-existing 必须指定 --audit-file 留存变更审计");
   if ([fromPeriod, throughPeriod].some(p => p != null && !/^\d{4}Q[1-4]$/.test(p))
     || (fromPeriod && throughPeriod && fromPeriod > throughPeriod)) throw new Error("财报期范围无效");
   if (fillMissing && (!(symbolsArg || symbolsFile) || !auditFile || !fromPeriod || !throughPeriod)) {
@@ -225,7 +227,7 @@ async function main() {
             where: { symbol, periodType: "Q" }, orderBy: { period: "desc" }, take: 103,
           });
           if (auditFile) appendFileSync(auditFile, `${JSON.stringify({ symbol, at: new Date().toISOString(), dryRun, before: existing })}\n`);
-          const plan = planQuarterlyWrite(incoming, existing, fillMissing, true);
+          const plan = planQuarterlyWrite(incoming, existing, { fillMissing, preserveExisting: !refreshExisting, refreshExisting });
           if (plan.quarantined.length) console.warn("sec-quarter-quarantine", symbol, JSON.stringify(plan.quarantined));
           rows = plan.rows;
           removedPeriods = plan.obsolete.length;
@@ -245,7 +247,7 @@ async function main() {
           await pause(delayMs);
           continue;
         }
-        const n = dryRun ? rows.length : await upsertQuarterlyFundamentals(symbol, incoming, { fillMissing, preserveExisting: true });
+        const n = dryRun ? rows.length : await upsertQuarterlyFundamentals(symbol, incoming, { fillMissing, preserveExisting: !refreshExisting, refreshExisting });
         ok += 1;
         if (!dryRun) markDone(symbol);
         const first = rows[0] ?? incoming[0]!;

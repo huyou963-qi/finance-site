@@ -283,11 +283,29 @@ const INSTANT_CONCEPTS = {
   equity: [
     "StockholdersEquity",
     "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+    "PartnersCapital",
+    "PartnersCapitalIncludingPortionAttributableToNoncontrollingInterest",
   ],
-  longTermDebt: ["LongTermDebtNoncurrent", "LongTermDebt"],
+  longTermDebt: [
+    "LongTermDebtNoncurrent",
+    "LongTermDebtAndCapitalLeaseObligations",
+    "LongTermDebt",
+    "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities",
+    "DebtAndCapitalLeaseObligations",
+    "DebtLongtermAndShorttermCombinedAmount",
+    "LongTermNotesPayable",
+    "ConvertibleLongTermNotesPayable",
+    "UnsecuredLongTermDebt",
+    "LongTermLineOfCredit",
+    "ConvertibleDebt",
+  ],
   cash: [
     "CashAndCashEquivalentsAtCarryingValue",
+    "CashAndCashEquivalentsAtCarryingValueIncludingDiscontinuedOperations",
+    "Cash",
+    "CashAndDueFromBanks",
     "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+    "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsIncludingDisposalGroupAndDiscontinuedOperations",
   ],
   sharesOutstanding: ["CommonStockSharesOutstanding"],
 } as const;
@@ -481,8 +499,9 @@ function isQuarterSpan(days: number): boolean {
  * cum(S,E) − prefix(S,E−~91d) → 推导出 (E−~91d, E] 的单季值。
  * prefix 优先取同起点原始点，缺失时用已知单季链求和兜底。
  */
-export function quarterlyFlowSeries(points: SecFactPoint[]): FlowQuarter[] {
+export function quarterlyFlowSeries(points: SecFactPoint[], prefixPoints?: SecFactPoint[]): FlowQuarter[] {
   const deduped = dedupeDurationPoints(points);
+  const prefixPool = prefixPoints?.length ? [...deduped, ...dedupeDurationPoints(prefixPoints)] : deduped;
   const byEnd = new Map<string, FlowQuarter>();
   // 12/12/12/16 周零售财年：长第四季必须有同终点全年及同起点九个月累计作证。
   const retailFourth = (start: string, end: string, days: number) => days > 100 && days <= 120
@@ -521,7 +540,7 @@ export function quarterlyFlowSeries(points: SecFactPoint[]): FlowQuarter[] {
     // prefix：同起点、终点在 c.end 前 ~1 个季度的原始累计/单季点
     const cEndMs = dateMs(c.end);
     let prefix: DedupedDurPoint | null = null;
-    for (const p of deduped) {
+    for (const p of prefixPool) {
       if (p.start !== c.start || p.end >= c.end) continue;
       const gap = Math.round((cEndMs - dateMs(p.end)) / DAY_MS);
       if (!isQuarterSpan(gap) && !(c.days >= 330 && c.days <= 380
@@ -760,50 +779,152 @@ function pickFlowQuarterSeries(
   gaap: Record<string, SecConcept>,
   names: readonly string[],
   unitKeys: string[],
-  opts: { magnitudeTieBreak?: boolean; extraSeries?: FlowQuarter[][] } = {},
+  opts: {
+    magnitudeTieBreak?: boolean;
+    extraSeries?: FlowQuarter[][];
+    /** 仅用于验证跨标签同口径重叠（±2%），绝不提供输出数值 */
+    equivalenceGaap?: Record<string, SecConcept>;
+    /** 仅用于经核实前身同财年 YTD 差分前置点，绝不单独输出季度 */
+    prefixGaap?: Record<string, SecConcept>;
+    /** 与 extraSeries 对应的等长可读等价序列（来自 equivalenceGaap，可选） */
+    extraEquivSeries?: (FlowQuarter[] | undefined)[];
+    /** 与 extraSeries 对应的等长标记：true 时仅允许严格 ±2% 重叠拼接，不做无重叠切换 */
+    extraStrictOnly?: (boolean | undefined)[];
+    /** 仅限全口径同义标准标签组：在两标签零重叠（干净换 tag，如 FTNT 10-Q/10-K、GE/CSGP 换代）且无口径矛盾时允许衔接；有 ≥2 重叠仍严格校验 ±2% */
+    allowDisjointTagSwitch?: boolean;
+    /** 同等新鲜候选里若首候选历史极短（<16 季）而另一新鲜候选覆盖深得多（≥1.5x 且多 ≥6 季，如 UPS/GWW/ETR/AES），优先选完整序列 */
+    preferDeeperFresh?: boolean;
+    /** D&A 等非负费用类科目：优先选正数口径，避免被反号新标签（如 AES −1280M）抢占主序列 */
+    preferNonNegative?: boolean;
+    /** 跨 tag 累计差分仅接受非负派生季度（防止 capex/D&A 跨口径相减产出负数） */
+    nonNegativeDerived?: boolean;
+  } = {},
 ): FlowQuarter[] {
-  type Cand = { series: FlowQuarter[]; lastEnd: string; magnitude: number };
+  type Cand = {
+    series: FlowQuarter[];
+    equivSeries?: FlowQuarter[];
+    lastEnd: string;
+    magnitude: number;
+    strictOnly?: boolean;
+  };
   const cands: Cand[] = [];
-  const addCand = (series: FlowQuarter[]) => {
+  const addCand = (series: FlowQuarter[], equivSeries?: FlowQuarter[], strictOnly?: boolean) => {
     if (!series.length) return;
     const last4 = series.slice(-4);
     cands.push({
       series,
+      equivSeries: equivSeries?.length ? equivSeries : undefined,
       lastEnd: series[series.length - 1]!.end,
       magnitude: last4.reduce((s, q) => s + Math.abs(q.val), 0),
+      strictOnly,
     });
   };
+  type Compat = "agree" | "disjoint" | "disagree";
+  const spansCompatibility = (aPts: SecFactPoint[], bPts: SecFactPoint[]): Compat => {
+    const aBySpan = new Map(dedupeDurationPoints(aPts).map(p => [`${p.start}|${p.end}`, p]));
+    const overlap = dedupeDurationPoints(bPts).filter(p => aBySpan.has(`${p.start}|${p.end}`))
+      .sort((a, b) => b.end.localeCompare(a.end)).slice(0, 12);
+    const nonZero = overlap.filter(p => p.val !== 0 && aBySpan.get(`${p.start}|${p.end}`)!.val !== 0);
+    if (nonZero.length === 0) return "disjoint";
+    if (nonZero.length === 1) {
+      const p = nonZero[0]!;
+      const a = aBySpan.get(`${p.start}|${p.end}`)!;
+      return Math.abs(a.val - p.val) <= Math.max(1, Math.abs(a.val), Math.abs(p.val)) * 0.05
+        ? (opts.allowDisjointTagSwitch ? "agree" : "disjoint")
+        : "disagree";
+    }
+    return overlap.every(p => {
+      const a = aBySpan.get(`${p.start}|${p.end}`)!;
+      return Math.abs(a.val - p.val) <= Math.max(1, Math.abs(a.val), Math.abs(p.val)) * 0.02;
+    }) ? "agree" : "disagree";
+  };
+  const eqGaap = opts.equivalenceGaap;
+  const pxGaap = opts.prefixGaap;
   for (const name of names) {
     const own = pickUnitPoints(gaap[name], unitKeys);
     const mergedPoints = [...own];
+    const mergedPrefixes = pxGaap ? [...pickUnitPoints(pxGaap[name], unitKeys)] : [];
     const ownBySpan = new Map(dedupeDurationPoints(own).map(p => [`${p.start}|${p.end}`, p]));
+    let mergedFromDisjoint = false;
     // 同一现金流科目的 FY 与九个月累计可能分别在新旧 tag 下。
-    // 先核对原始同区间金额，再跨 tag 差分，否则只合并季度仍会漏掉 Q4。
+    // 先核对原始同区间金额（隔离后无重叠时用同主体有效对比列验证等价性），再跨 tag 差分，否则只合并季度仍会漏掉 Q4。
     for (const other of names) {
       if (other === name) continue;
       const points = pickUnitPoints(gaap[other], unitKeys);
-      const overlap = dedupeDurationPoints(points).filter(p => ownBySpan.has(`${p.start}|${p.end}`))
-        .sort((a, b) => b.end.localeCompare(a.end)).slice(0, 12);
-      if (overlap.filter(p => p.val !== 0).length < 2 || !overlap.every(p => {
-        const a = ownBySpan.get(`${p.start}|${p.end}`)!;
-        return Math.abs(a.val - p.val) <= Math.max(1, Math.abs(a.val), Math.abs(p.val)) * 0.02;
-      })) continue;
+      if (!points.length) continue;
+      const ownCompat = spansCompatibility(own, points);
+      const eqCompat = eqGaap
+        ? spansCompatibility(pickUnitPoints(eqGaap[name], unitKeys), pickUnitPoints(eqGaap[other], unitKeys))
+        : "disjoint";
+      const agreed =
+        ownCompat === "agree" ||
+        eqCompat === "agree" ||
+        (Boolean(opts.allowDisjointTagSwitch) && ownCompat === "disjoint" && eqCompat === "disjoint");
+      if (!agreed) continue;
+      if (ownCompat !== "agree" && eqCompat !== "agree") mergedFromDisjoint = true;
       mergedPoints.push(...points.filter(p => !ownBySpan.has(`${p.start}|${p.end}`)));
+      if (pxGaap) mergedPrefixes.push(...pickUnitPoints(pxGaap[other], unitKeys));
     }
-    addCand(quarterlyFlowSeries(mergedPoints));
+    const equivPts = eqGaap ? pickUnitPoints(eqGaap[name], unitKeys) : [];
+    let qSeries = quarterlyFlowSeries(mergedPoints, mergedPrefixes);
+    if (mergedFromDisjoint && opts.nonNegativeDerived) {
+      qSeries = qSeries.filter(q => !q.derived || q.val >= 0);
+    }
+    addCand(qSeries, equivPts.length ? quarterlyFlowSeries(equivPts) : undefined);
   }
-  // 合成候选（如「商品+服务」营收）排在具名 tag 之后：只作拼接来源，不抢主候选
-  for (const s of opts.extraSeries ?? []) addCand(s);
+  // 合成候选（如「商品+服务」营收、折旧+摊销）排在具名 tag 之后
+  (opts.extraSeries ?? []).forEach((s, idx) =>
+    addCand(s, opts.extraEquivSeries?.[idx], opts.extraStrictOnly?.[idx]),
+  );
   if (!cands.length) return [];
 
   const maxEndMs = Math.max(...cands.map((c) => dateMs(c.lastEnd)));
   const fresh = cands.filter((c) => (maxEndMs - dateMs(c.lastEnd)) / DAY_MS <= 100);
+  const medianVal = (s: readonly FlowQuarter[]): number => {
+    const tail = s.slice(-8).map((q) => q.val).sort((a, b) => a - b);
+    return tail[Math.floor(tail.length / 2)] ?? 0;
+  };
   let best = fresh[0]!;
+  if (opts.preferNonNegative && medianVal(best.series) < 0) {
+    const posFresh = fresh.find((c) => !c.strictOnly && medianVal(c.series) > 0);
+    if (posFresh) best = posFresh;
+  }
   if (opts.magnitudeTieBreak) {
     for (const c of fresh.slice(1)) {
       if (c.magnitude > best.magnitude * 1.05) best = c;
     }
+  } else if (opts.preferDeeperFresh && best.series.length < 16) {
+    for (const c of fresh) {
+      if (c === best || c.strictOnly) continue;
+      if (opts.preferNonNegative && medianVal(c.series) < 0) continue;
+      if (
+        c.series.length >= Math.max(Math.ceil(best.series.length * 1.5), best.series.length + 6) &&
+        c.series.length > best.series.length
+      ) {
+        best = c;
+      }
+    }
   }
+
+  const seriesCompatibility = (
+    a: readonly { end: string; val: number }[],
+    b: readonly { end: string; val: number }[],
+  ): Compat => {
+    const bByEnd = new Map(b.map((q) => [q.end, q.val]));
+    const overlaps: { a: number; b: number }[] = [];
+    for (const q of a) {
+      const ov = bByEnd.get(q.end);
+      if (ov != null && ov !== 0 && q.val !== 0) overlaps.push({ a: q.val, b: ov });
+    }
+    if (overlaps.length === 0) return "disjoint";
+    if (overlaps.length === 1) {
+      const { a: av, b: bv } = overlaps[0]!;
+      return Math.abs(av - bv) <= Math.max(1, Math.abs(av), Math.abs(bv)) * 0.05
+        ? (opts.allowDisjointTagSwitch ? "agree" : "disjoint")
+        : "disagree";
+    }
+    return eraSpliceFactor(a, b) != null || eraSpliceFactor(b, a) != null ? "agree" : "disagree";
+  };
 
   const merged = best.series.map((q) => ({ ...q }));
 
@@ -815,14 +936,28 @@ function pickFlowQuarterSeries(
   for (const c of cands) {
     if (c === best) continue;
     const overlaps = c.series.filter(q => original.has(q.end));
+    const ownCompat = seriesCompatibility(best.series, c.series);
+    const eqCompat =
+      best.equivSeries && c.equivSeries
+        ? seriesCompatibility(best.equivSeries, c.equivSeries)
+        : "disjoint";
+    const equivAgreed = eqCompat === "agree";
+    const disjointAllowed =
+      Boolean(opts.allowDisjointTagSwitch) &&
+      !c.strictOnly &&
+      ownCompat !== "disagree" &&
+      eqCompat !== "disagree" &&
+      (ownCompat === "disjoint" || ownCompat === "agree");
     for (const q of c.series) {
       if (present.has(q.end)) continue;
+      if (opts.preferNonNegative && disjointAllowed && !equivAgreed && q.val < 0) continue;
       const nearby = [...overlaps].sort((a, b) => Math.abs(dateMs(a.end) - dateMs(q.end))
         - Math.abs(dateMs(b.end) - dateMs(q.end))).slice(0, 4);
-      if (nearby.filter(o => o.val !== 0 && original.get(o.end)!.val !== 0).length < 2 || !nearby.every(o => {
+      const localAgreed = nearby.filter(o => o.val !== 0 && original.get(o.end)!.val !== 0).length >= 2 && nearby.every(o => {
         const main = original.get(o.end)!;
         return Math.abs(main.val - o.val) <= Math.max(1, Math.abs(main.val), Math.abs(o.val)) * 0.02;
-      })) continue;
+      });
+      if (!localAgreed && !equivAgreed && !disjointAllowed) continue;
       merged.push({ ...q });
       present.add(q.end);
     }
@@ -833,24 +968,45 @@ function pickFlowQuarterSeries(
   // RevenueFromContractWithCustomer 只到 2017-09、MSFT 只到 2016-06，更早的营收在
   // SalesRevenueNet 下（2007/2009 起）。把口径一致的旧时代段接到前面，历史才能回到
   // 2010 以前；不接则整条链路（TTM/估值/成长）在换 tag 年份处硬截断。
-  // 安全阀：只接重叠期一致（eraSegmentsAgree）的候选，可链式接多代（新 tag→SalesRevenueNet→Revenues）。
+  // 安全阀：只接重叠期一致（eraSpliceFactor）的候选，可链式接多代（新 tag→SalesRevenueNet→Revenues）。
   const splicedFrom = new Set<(typeof cands)[number]>([best]);
+  const splicedChain: (typeof cands)[number][] = [best];
   for (;;) {
     const earliest = merged[0]?.end;
     if (!earliest) break;
     let picked: { cand: (typeof cands)[number]; factor: number } | null = null;
     for (const c of cands) {
       if (splicedFrom.has(c) || !c.series.some((q) => q.end < earliest)) continue;
-      const factor = eraSpliceFactor(merged, c.series);
+      let factor = eraSpliceFactor(merged, c.series);
+      if (factor == null && c.equivSeries) {
+        for (const anchor of splicedChain) {
+          if (!anchor.equivSeries) continue;
+          factor = eraSpliceFactor(anchor.equivSeries, c.equivSeries) ?? eraSpliceFactor(c.equivSeries, anchor.equivSeries);
+          if (factor != null) break;
+        }
+      }
+      if (factor == null && opts.allowDisjointTagSwitch && !c.strictOnly) {
+        const ownC = seriesCompatibility(merged, c.series);
+        const eqC =
+          c.equivSeries && splicedChain.some((a) => a.equivSeries)
+            ? splicedChain.some(
+                (a) => a.equivSeries && seriesCompatibility(a.equivSeries, c.equivSeries!) === "disagree",
+              )
+              ? "disagree"
+              : "disjoint"
+            : "disjoint";
+        if (ownC !== "disagree" && eqC !== "disagree") factor = 1;
+      }
       if (factor == null) continue;
       picked = { cand: c, factor };
       break;
     }
     if (!picked) break;
     splicedFrom.add(picked.cand);
+    splicedChain.push(picked.cand);
     merged.unshift(
       ...picked.cand.series
-        .filter((q) => q.end < earliest)
+        .filter((q) => q.end < earliest && (!opts.preferNonNegative || q.val >= 0))
         .map((q) => ({ ...q })),
     );
   }
@@ -940,27 +1096,105 @@ function sumFlowSeries(a: FlowQuarter[], b: FlowQuarter[]): FlowQuarter[] {
   return out;
 }
 
-/** instant 候选 tag 择优：同样按时点序列末端新鲜度选，末端相近保持候选表优先级 */
+/** instant 候选 tag 择优：按时点序列末端新鲜度选主候选，并以严格 ±2% 重叠验证（含同主体对比列等价校验）补齐换 tag 历史洞 */
 function pickInstantSeries(
   gaap: Record<string, SecConcept>,
   names: readonly string[],
   unitKeys: string[],
+  equivalenceGaap?: Record<string, SecConcept>,
+  opts: {
+    allowDisjointTagSwitch?: boolean;
+    preferDeeperFresh?: boolean;
+    allowFallbackOnMismatch?: boolean;
+  } = {},
 ): Map<string, InstantPoint> {
-  type Cand = { series: Map<string, InstantPoint>; lastEnd: string };
+  type Cand = { series: Map<string, InstantPoint>; equiv?: Map<string, InstantPoint>; lastEnd: string };
   const cands: Cand[] = [];
   for (const name of names) {
     const series = instantSeries(pickUnitPoints(gaap[name], unitKeys));
     if (!series.size) continue;
-    cands.push({ series, lastEnd: [...series.keys()].sort().at(-1)! });
+    const equiv = equivalenceGaap ? instantSeries(pickUnitPoints(equivalenceGaap[name], unitKeys)) : undefined;
+    cands.push({ series, equiv: equiv?.size ? equiv : undefined, lastEnd: [...series.keys()].sort().at(-1)! });
   }
   if (!cands.length) return new Map();
   const maxEndMs = Math.max(...cands.map((c) => dateMs(c.lastEnd)));
   const fresh = cands.filter((c) => (maxEndMs - dateMs(c.lastEnd)) / DAY_MS <= 100);
-  const best = fresh[0]!;
+  let best = fresh[0]!;
+  if (opts.preferDeeperFresh && best.series.size < 16) {
+    for (const c of fresh) {
+      if (c === best) continue;
+      if (
+        c.series.size >= Math.max(Math.ceil(best.series.size * 1.5), best.series.size + 6) &&
+        c.series.size > best.series.size
+      ) {
+        best = c;
+      }
+    }
+  }
+
+  type InstantCompat = "agree" | "disjoint" | "disagree";
+  const instantSeriesCompat = (a: Map<string, InstantPoint>, b: Map<string, InstantPoint>): InstantCompat => {
+    const overlaps: { a: number; b: number }[] = [];
+    for (const [end, pa] of a) {
+      const pb = b.get(end);
+      if (pb && pa.val !== 0 && pb.val !== 0) overlaps.push({ a: pa.val, b: pb.val });
+    }
+    if (overlaps.length === 0) return "disjoint";
+    if (overlaps.length === 1) {
+      const { a: av, b: bv } = overlaps[0]!;
+      return Math.abs(av - bv) <= Math.max(1, Math.abs(av), Math.abs(bv)) * 0.05
+        ? (opts.allowDisjointTagSwitch ? "agree" : "disjoint")
+        : "disagree";
+    }
+    const aArr = [...a.entries()].sort(([x], [y]) => x.localeCompare(y)).map(([end, p]) => ({ end, val: p.val }));
+    const bArr = [...b.entries()].sort(([x], [y]) => x.localeCompare(y)).map(([end, p]) => ({ end, val: p.val }));
+    return eraSpliceFactor(aArr, bArr) != null || eraSpliceFactor(bArr, aArr) != null ? "agree" : "disagree";
+  };
+
+  // 换 tag 补洞与历史拼接（例如 TreasuryStockShares→TreasuryStockCommonShares、LongTermDebt* 切换）：
+  // 有重叠时严格要求 ≥2 个非零重叠期且中位比值在 [0.98, 1.02]；
+  // 若允许零重叠换 tag（如 UAL/APD/EOG/PCAR 干净切换标准标签），无重叠矛盾时直接衔接。
+  const merged = new Map([...best.series].map(([end, p]) => [end, { ...p }]));
+  const splicedFrom = new Set<Cand>([best]);
+  const splicedChain: Cand[] = [best];
+  for (let pass = 0; pass < cands.length; pass++) {
+    let addedAny = false;
+    for (const c of cands) {
+      if (splicedFrom.has(c)) continue;
+      let agreed = false;
+      let anyDisagree = false;
+      for (const anchor of splicedChain) {
+        const ownC = instantSeriesCompat(anchor.series, c.series);
+        const eqC = anchor.equiv && c.equiv ? instantSeriesCompat(anchor.equiv, c.equiv) : "disjoint";
+        if (ownC === "agree" || eqC === "agree") {
+          agreed = true;
+          break;
+        }
+        if (ownC === "disagree" || eqC === "disagree") anyDisagree = true;
+      }
+      if (!agreed && !(opts.allowDisjointTagSwitch && !anyDisagree)) continue;
+      splicedFrom.add(c);
+      splicedChain.push(c);
+      addedAny = true;
+      for (const [end, p] of c.series) {
+        if (!merged.has(end)) merged.set(end, { ...p });
+      }
+    }
+    if (!addedAny) break;
+  }
+
+  // 仅限 cash 等总余额回退组（如 ES/FISV 非受限与含受限现金切换）：仍缺的季末按候选优先级兜底补缺。
+  if (opts.allowFallbackOnMismatch) {
+    for (const c of cands) {
+      if (splicedFrom.has(c)) continue;
+      for (const [end, p] of c.series) {
+        if (!merged.has(end)) merged.set(end, { ...p });
+      }
+    }
+  }
 
   // PIT 首披露日跨候选合并（同 pickFlowQuarterSeries）：同 end 值接近（±2%）的
   // 其他候选若首披露更早，采用其更早 firstFiled（换 tag 后旧期末只出现在对比列的场景）
-  const merged = new Map([...best.series].map(([end, p]) => [end, { ...p }]));
   for (const c of cands) {
     if (c === best) continue;
     for (const [end, o] of c.series) {
@@ -980,36 +1214,152 @@ type LineSeries = {
   code: string;
   kind: ReturnType<typeof statementLineKind>;
   at: Map<string, number>;
+  firstFiledAt?: Map<string, string>;
   latestFiledAt?: Map<string, string>;
 };
 
 /** 三张报表其余科目：沿用同一套候选择优与累计差分，按季末日期取值。 */
-function statementLineSeries(gaap: Record<string, SecConcept>): LineSeries[] {
+function statementLineSeries(
+  gaap: Record<string, SecConcept>,
+  equivalenceGaap?: Record<string, SecConcept>,
+  prefixGaap?: Record<string, SecConcept>,
+): LineSeries[] {
   const out: LineSeries[] = [];
+  const refGaap = equivalenceGaap ?? gaap;
+  const nonNegativePoints = (pts: readonly SecFactPoint[]): SecFactPoint[] =>
+    pts.filter((p) => typeof p.val === "number" && Number.isFinite(p.val) && p.val >= 0);
+  // 区分「真实按季披露无形资产摊销 / 摊销占比显著」与「仅历史/年报偶发微小摊销」：
+  // 防止 MSFT (摊销27%) / AVGO (摊销1400%) 被裸 Depreciation 截断，同时释放 ITW/TSLA/INVH/NKE/GOOGL/F 的完整折旧序列。
+  const amortQuarterlyCount =
+    pickFlowQuarterSeries(refGaap, ["AmortizationOfIntangibleAssets"], ["USD"]).length +
+    quarterlyFlowSeries(nonNegativePoints(refGaap.AdjustmentForAmortization?.units?.USD ?? [])).length;
+  const hasQuarterlyAmort = amortQuarterlyCount >= 2;
+  const amortAnnualMaterial = (() => {
+    const depSpans = new Map(
+      dedupeDurationPoints(pickUnitPoints(refGaap.Depreciation, ["USD"]))
+        .filter((p) => p.val > 0)
+        .map((p) => [`${p.start}|${p.end}`, p.val]),
+    );
+    const ratios: number[] = [];
+    for (const p of dedupeDurationPoints(pickUnitPoints(refGaap.AmortizationOfIntangibleAssets, ["USD"]))) {
+      if (p.val <= 0) continue;
+      const d = depSpans.get(`${p.start}|${p.end}`);
+      if (d && d > 0) ratios.push(p.val / d);
+    }
+    if (!ratios.length) return false;
+    ratios.sort((a, b) => a - b);
+    return ratios[Math.floor(ratios.length / 2)]! > 0.1;
+  })();
+
+  const DISJOINT_FLOW_LINES = new Set([
+    "depreciationAmortization",
+    "interestExpense",
+    "pretaxIncome",
+    "netInterestIncome",
+  ]);
   for (const [code, tags] of Object.entries(STATEMENT_LINE_TAGS)) {
     const kind = statementLineKind(code);
     if (!kind || kind === "ratio") continue;
     // 纯美国本土公司（如 PHM/NVR/TOL/KBH/MHO）常只申报 Domestic 税前利润；
     // 仅当公司完全未申报 Foreign 税前利润时，才允许将其作为税前利润兜底，绝不影响跨国公司。
-    const effectiveTags =
-      code === "pretaxIncome" && !gaap["IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign"]
-        ? [...tags, "IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic"]
-        : tags;
+    let effectiveTags: readonly string[] = tags;
+    if (code === "pretaxIncome" && !refGaap["IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign"]) {
+      effectiveTags = [...tags, "IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic"];
+    } else if (code === "depreciationAmortization" && !hasQuarterlyAmort && !amortAnnualMaterial) {
+      // 公司未按季披露摊销且年报无形资产摊销缺失或可忽略（≤10%，如 UNP/ITW/TSLA/INVH/NKE/GOOGL）时，Depreciation 即完整折旧摊销。
+      effectiveTags = [...tags, "Depreciation"];
+    }
     const at = new Map<string, number>();
+    const firstFiledAt = new Map<string, string>();
     const latestFiledAt = kind === "instant" || kind === "sharesInstant" ? undefined : new Map<string, string>();
     if (kind === "instant" || kind === "sharesInstant") {
-      for (const [end, p] of pickInstantSeries(gaap, effectiveTags, [kind === "instant" ? "USD" : "shares"])) at.set(end, p.val);
+      for (const [end, p] of pickInstantSeries(gaap, effectiveTags, [kind === "instant" ? "USD" : "shares"], equivalenceGaap)) {
+        at.set(end, p.val);
+        if (p.firstFiled) firstFiledAt.set(end, p.firstFiled);
+      }
     } else {
       const unit = kind === "flow" ? ["USD"] : kind === "perShare" ? ["USD/shares"] : ["shares"];
-      for (const q of pickFlowQuarterSeries(gaap, effectiveTags, unit)) {
+      let extraSeries: FlowQuarter[][] | undefined;
+      let extraEquivSeries: (FlowQuarter[] | undefined)[] | undefined;
+      let extraStrictOnly: (boolean | undefined)[] | undefined;
+      if (code === "depreciationAmortization") {
+        // 100+ 标普 500 公司在现金流表分列 Depreciation 与 AmortizationOfIntangibleAssets（或 AdjustmentForAmortization ≥ 0，
+        // 如 FTV/AVY/CTAS/GRMN/MCK），未单报合计数；同期同申报两者均有值时精确求和。
+        const buildDepSum = (
+          src: Record<string, SecConcept>,
+          amortTag: "AmortizationOfIntangibleAssets" | "AdjustmentForAmortization",
+          px?: Record<string, SecConcept>,
+        ): FlowQuarter[] => {
+          const amortPts = nonNegativePoints(src[amortTag]?.units?.USD ?? []);
+          const pxAmortPts = px ? nonNegativePoints(px[amortTag]?.units?.USD ?? []) : undefined;
+          const sameFilingSum = quarterlyFlowSeries(
+            reportedDurationSum(src.Depreciation?.units?.USD ?? [], amortPts),
+            px ? reportedDurationSum(px.Depreciation?.units?.USD ?? [], pxAmortPts ?? []) : undefined,
+          );
+          const depQ = pickFlowQuarterSeries(src, ["Depreciation"], ["USD"], { prefixGaap: px });
+          const amortQ = quarterlyFlowSeries(amortPts, pxAmortPts);
+          const quarterSum = depQ.length && amortQ.length ? sumFlowSeries(depQ, amortQ) : [];
+          if (!sameFilingSum.length) return quarterSum;
+          const byEnd = new Map(sameFilingSum.map((q) => [q.end, q]));
+          for (const q of quarterSum) if (!byEnd.has(q.end)) byEnd.set(q.end, q);
+          return [...byEnd.values()].sort((a, b) => a.end.localeCompare(b.end));
+        };
+        const depPlusAmort = buildDepSum(gaap, "AmortizationOfIntangibleAssets", prefixGaap);
+        const equivDepPlusAmort = equivalenceGaap ? buildDepSum(equivalenceGaap, "AmortizationOfIntangibleAssets") : undefined;
+        const depPlusAdj = buildDepSum(gaap, "AdjustmentForAmortization", prefixGaap);
+        const equivDepPlusAdj = equivalenceGaap ? buildDepSum(equivalenceGaap, "AdjustmentForAmortization") : undefined;
+        extraSeries = [];
+        extraEquivSeries = [];
+        extraStrictOnly = [];
+        if (depPlusAmort.length) {
+          extraSeries.push(depPlusAmort);
+          extraEquivSeries.push(equivDepPlusAmort);
+          extraStrictOnly.push(false);
+        }
+        if (depPlusAdj.length) {
+          extraSeries.push(depPlusAdj);
+          extraEquivSeries.push(equivDepPlusAdj);
+          extraStrictOnly.push(false);
+        }
+        // 当公司有摊销但现行 DepreciationDepletionAndAmortization 实际与 Depreciation 完全一致（如 F: 5737M===5737M），
+        // 仅允许严格 ±2% 重叠拼接，绝不在无重叠时拿裸 Depreciation 冒充 D&A。
+        if (hasQuarterlyAmort || amortAnnualMaterial) {
+          const depOnly = pickFlowQuarterSeries(gaap, ["Depreciation"], ["USD"], { prefixGaap });
+          const equivDepOnly = equivalenceGaap ? pickFlowQuarterSeries(equivalenceGaap, ["Depreciation"], ["USD"]) : undefined;
+          if (depOnly.length) {
+            extraSeries.push(depOnly);
+            extraEquivSeries.push(equivDepOnly);
+            extraStrictOnly.push(true);
+          }
+        }
+        if (!extraSeries.length) {
+          extraSeries = undefined;
+          extraEquivSeries = undefined;
+          extraStrictOnly = undefined;
+        }
+      }
+      const isDa = code === "depreciationAmortization";
+      const allowDisjoint = DISJOINT_FLOW_LINES.has(code);
+      for (const q of pickFlowQuarterSeries(gaap, effectiveTags, unit, {
+        equivalenceGaap,
+        prefixGaap,
+        extraSeries,
+        extraEquivSeries,
+        extraStrictOnly,
+        allowDisjointTagSwitch: allowDisjoint,
+        preferDeeperFresh: allowDisjoint,
+        preferNonNegative: isDa,
+        nonNegativeDerived: isDa,
+      })) {
         // 加权平均股数不可由「全年 − 九个月」差分得到单季，只收直接披露的季度。
         if (kind === "sharesFlow" && q.derived) continue;
         at.set(q.end, q.val);
+        if (q.filed) firstFiledAt.set(q.end, q.filed);
         const lf = q.latestFiled ?? q.filed;
         if (lf) latestFiledAt!.set(q.end, lf);
       }
     }
-    if (at.size) out.push({ code, kind, at, ...(latestFiledAt?.size ? { latestFiledAt } : {}) });
+    if (at.size) out.push({ code, kind, at, ...(firstFiledAt.size ? { firstFiledAt } : {}), ...(latestFiledAt?.size ? { latestFiledAt } : {}) });
   }
   return out;
 }
@@ -1185,28 +1535,64 @@ export function extractQuarterlyFundamentals(
 ): SecQuarterlyFundamentals[] {
   const maxQuarters = opts.maxQuarters ?? 16;
   if (!(facts as { facts?: unknown })?.facts) return [];
-  const { data, sources } = isolateQuarterFacts(facts, !opts.replay);
+  const { data, sources, equivalenceGaap } = isolateQuarterFacts(facts, !opts.replay);
   // Even a YTD prefix, YoY or split reference must not come from another issuer.
   const issuers = new Set([...sources.values()].map(s => s.cik));
-  if (issuers.size <= 1) return normalizeQuarters(data, sources, maxQuarters, opts.splits);
-  const rows = [...issuers].flatMap(cik => {
-    const gaap = Object.fromEntries(Object.entries(data.facts["us-gaap"]!).map(([tag, concept]) =>
+  if (issuers.size <= 1) return normalizeQuarters(data, sources, maxQuarters, opts.splits, equivalenceGaap);
+  const currentCik = Number(data.cik);
+  const predRules = SEC_PREDECESSORS.filter(r => r.current === currentCik);
+  const filterByCik = (src: Record<string, SecConcept> | undefined, cik: number): Record<string, SecConcept> =>
+    Object.fromEntries(Object.entries(src ?? {}).map(([tag, concept]) =>
       [tag, { units: Object.fromEntries(Object.entries(concept.units ?? {}).map(([unit, points]) =>
-        [unit, points.filter(p => (p.sourceCik ?? Number(data.cik)) === cik)])) }]));
+        [unit, points.filter(p => (p.sourceCik ?? currentCik) === cik)])) }]));
+  // 经核实的法定/会计前身同财年 YTD 前置点：仅允许继任主体在年中迁移季（如 XOM 2026Q2）做累计差分，
+  // 绝不允许前身从继任者借数，也不单独输出前身季度。
+  const buildSuccessorPrefixGaap = (): Record<string, SecConcept> | undefined => {
+    if (!predRules.length) return undefined;
+    const out: Record<string, SecConcept> = {};
+    for (const [tag, concept] of Object.entries(data.facts["us-gaap"] ?? {})) {
+      const units: Record<string, SecFactPoint[]> = {};
+      for (const [unit, points] of Object.entries(concept.units ?? {})) {
+        const eligible = points.filter(p => {
+          const pCik = p.sourceCik ?? currentCik;
+          if (pCik === currentCik || !p.start || !p.end) return false;
+          const rule = predRules.find(r => r.predecessor === pCik && p.end! < r.before);
+          if (!rule) return false;
+          const daysBeforeSwitch = Math.round((dateMs(rule.before) - dateMs(p.start)) / DAY_MS);
+          return daysBeforeSwitch >= 0 && daysBeforeSwitch <= 400;
+        });
+        if (eligible.length) units[unit] = eligible;
+      }
+      if (Object.keys(units).length) out[tag] = { units };
+    }
+    return Object.keys(out).length ? out : undefined;
+  };
+  const successorPrefixGaap = buildSuccessorPrefixGaap();
+  const rows = [...issuers].flatMap(cik => {
+    const gaap = filterByCik(data.facts["us-gaap"], cik);
+    const eqGaap = filterByCik(equivalenceGaap, cik);
+    const pxGaap = cik === currentCik ? successorPrefixGaap : undefined;
     return normalizeQuarters({ ...data, cik, facts: { ...data.facts, "us-gaap": gaap },
-      statementSupplement: data.statementSupplement?.filter(p => Number(p.cik) === cik) }, sources, maxQuarters, opts.splits);
+      statementSupplement: data.statementSupplement?.filter(p => Number(p.cik) === cik) }, sources, maxQuarters, opts.splits, eqGaap, pxGaap);
   });
   const sorted = rows.sort((a, b) => a.fiscalDate.localeCompare(b.fiscalDate));
   return [...new Map(sorted.map(r => [r.period, r])).values()].slice(-maxQuarters);
 }
 
-function normalizeQuarters(facts: unknown, sources: Map<string, QuarterSource>, maxQuarters: number, splits?: readonly KnownSplitEvent[]) {
+function normalizeQuarters(
+  facts: unknown,
+  sources: Map<string, QuarterSource>,
+  maxQuarters: number,
+  splits?: readonly KnownSplitEvent[],
+  equivalenceGaap?: Record<string, SecConcept>,
+  prefixGaap?: Record<string, SecConcept>,
+) {
   const gaap = (facts as { facts?: { "us-gaap"?: Record<string, SecConcept> } }).facts?.["us-gaap"];
   if (!gaap) return [];
   const statement = statementSupplementFlows(facts);
 
   const flowSeries = (names: readonly string[], unitKeys: string[]) =>
-    pickFlowQuarterSeries(gaap, names, unitKeys);
+    pickFlowQuarterSeries(gaap, names, unitKeys, { equivalenceGaap, prefixGaap });
 
   // 深历史拼接来源（都不进主候选表，只在时代拼接时按口径一致性择用）：
   // 1) ASC606（2018 生效）之前营收常拆成「商品 / 服务」两个 tag —— 现行 tag 最早只到 2017
@@ -1215,15 +1601,22 @@ function normalizeQuarters(facts: unknown, sources: Map<string, QuarterSource>, 
   // 2) 银行没有单一总营收 tag：总营收 = 净利息收入 + 非利息收入（与 RevenuesNetOfInterestExpense
   //    同口径）。这条**不能只作「主候选为空」的兜底**——WFC/FITB/USB 这类主候选非空但只覆盖
   //    2018 起，深历史全在 NII/非息两支里（2008 起），必须作为常备拼接来源。
-  const goodsQ = pickFlowQuarterSeries(gaap, ["SalesRevenueGoodsNet"], ["USD"]);
-  const servicesQ = pickFlowQuarterSeries(gaap, ["SalesRevenueServicesNet"], ["USD"]);
+  const goodsQ = pickFlowQuarterSeries(gaap, ["SalesRevenueGoodsNet"], ["USD"], { equivalenceGaap, prefixGaap });
+  const servicesQ = pickFlowQuarterSeries(gaap, ["SalesRevenueServicesNet"], ["USD"], { equivalenceGaap, prefixGaap });
   const preAsc606Total = goodsQ.length && servicesQ.length ? sumFlowSeries(goodsQ, servicesQ) : [];
-  const nii = pickFlowQuarterSeries(gaap, ["InterestIncomeExpenseNet"], ["USD"]);
-  const nonInterest = pickFlowQuarterSeries(gaap, ["NoninterestIncome"], ["USD"]);
+  const nii = pickFlowQuarterSeries(gaap, ["InterestIncomeExpenseNet"], ["USD"], { equivalenceGaap, prefixGaap });
+  const nonInterest = pickFlowQuarterSeries(gaap, ["NoninterestIncome"], ["USD"], { equivalenceGaap, prefixGaap });
   const bankTotal = nii.length && nonInterest.length ? sumFlowSeries(nii, nonInterest) : [];
   const pmNetRevenue = Number((facts as { cik?: number }).cik) === 1413329 ? quarterlyFlowSeries(reportedDurationDifference(
     gaap.SalesRevenueNet?.units?.USD ?? [], gaap.ExciseAndSalesTaxes?.units?.USD ?? [],
   ).filter(p => p.end && p.end < "2018-01-01")) : [];
+
+  const eqGoodsQ = equivalenceGaap ? pickFlowQuarterSeries(equivalenceGaap, ["SalesRevenueGoodsNet"], ["USD"]) : [];
+  const eqServicesQ = equivalenceGaap ? pickFlowQuarterSeries(equivalenceGaap, ["SalesRevenueServicesNet"], ["USD"]) : [];
+  const eqPreAsc606Total = eqGoodsQ.length && eqServicesQ.length ? sumFlowSeries(eqGoodsQ, eqServicesQ) : undefined;
+  const eqNii = equivalenceGaap ? pickFlowQuarterSeries(equivalenceGaap, ["InterestIncomeExpenseNet"], ["USD"]) : [];
+  const eqNonInterest = equivalenceGaap ? pickFlowQuarterSeries(equivalenceGaap, ["NoninterestIncome"], ["USD"]) : [];
+  const eqBankTotal = eqNii.length && eqNonInterest.length ? sumFlowSeries(eqNii, eqNonInterest) : undefined;
 
   // 发行人旧版总营收标签；其他公司同名标签可能只是分部/业务子项。
   // 仍走至少两个同口径重叠季的普通拼接校验，不缩放或覆盖已有季度。
@@ -1235,30 +1628,42 @@ function normalizeQuarters(facts: unknown, sources: Map<string, QuarterSource>, 
         : [2012383, 1364742].includes(Number((facts as { cik?: number }).cik)) ? ["RevenuesExcludingInterestAndDividends"] : [];
   // Hasbro 自 FY2024 10-K（2025-02 申报）起 Revenues 只出现在分部附注、未抵销分部间收入，
   // 合并利润表净营收是合同收入 tag；按申报日剔除，2024 年前同口径的旧点仍可拼接深历史。
-  const revenueGaap = Number((facts as { cik?: number }).cik) === 46080 && gaap.Revenues?.units
-    ? { ...gaap, Revenues: { ...gaap.Revenues, units: Object.fromEntries(Object.entries(gaap.Revenues.units)
-      .map(([unit, points]) => [unit, points.filter(p => Boolean(p.filed && p.filed < "2025-01-01"))])) } }
-    : gaap;
+  const filterHasbroRev = (src: Record<string, SecConcept> | undefined) =>
+    src && Number((facts as { cik?: number }).cik) === 46080 && src.Revenues?.units
+      ? { ...src, Revenues: { ...src.Revenues, units: Object.fromEntries(Object.entries(src.Revenues.units)
+        .map(([unit, points]) => [unit, points.filter(p => Boolean(p.filed && p.filed < "2025-01-01"))])) } }
+      : src;
+  const revenueGaap = filterHasbroRev(gaap)!;
+  const revenueEqGaap = filterHasbroRev(equivalenceGaap);
   let revenueQ = pickFlowQuarterSeries(revenueGaap, FLOW_CONCEPTS.revenue, ["USD"], {
     magnitudeTieBreak: true,
+    equivalenceGaap: revenueEqGaap,
+    prefixGaap,
     extraSeries: [preAsc606Total, goodsQ, servicesQ, bankTotal, pmNetRevenue, quarterlyFlowSeries(statement.revenue)],
+    extraEquivSeries: [eqPreAsc606Total, eqGoodsQ, eqServicesQ, eqBankTotal, undefined, undefined],
   });
   if (TOTAL_OPERATING_REVENUE_CIKS.has(Number((facts as { cik?: number }).cik))) {
     // 总经营收入可小于合同收入（衍生品损失），不能按末端金额较大/更新选择合同子项。
     // 同一总额换tag仍用既有重叠验证；缺总额时保持缺失，不把合同收入冒充总营收。
-    revenueQ = pickFlowQuarterSeries(gaap, ["Revenues", "RegulatedAndUnregulatedOperatingRevenue"], ["USD"]);
+    revenueQ = pickFlowQuarterSeries(gaap, ["Revenues", "RegulatedAndUnregulatedOperatingRevenue"], ["USD"], { equivalenceGaap, prefixGaap });
   }
   const originalRevenue = new Map(revenueQ.map(q => [q.end, q]));
+  const eqMainRev = revenueEqGaap ? pickFlowQuarterSeries(revenueEqGaap, FLOW_CONCEPTS.revenue, ["USD"], { magnitudeTieBreak: true }) : [];
   for (const name of revenueAliases) {
-    const older = quarterlyFlowSeries(pickUnitPoints(gaap[name], ["USD"]));
+    const older = quarterlyFlowSeries(pickUnitPoints(gaap[name], ["USD"]), prefixGaap ? pickUnitPoints(prefixGaap[name], ["USD"]) : undefined);
+    const eqOlder = equivalenceGaap ? quarterlyFlowSeries(pickUnitPoints(equivalenceGaap[name], ["USD"])) : [];
+    const equivAgreed = eqMainRev.length && eqOlder.length
+      ? eraSpliceFactor(eqMainRev, eqOlder) != null || eraSpliceFactor(eqOlder, eqMainRev) != null
+      : false;
     const overlaps = older.filter(q => originalRevenue.has(q.end));
     for (const q of older) {
       if (!revenueQ.length || q.end >= revenueQ[0]!.end) continue;
       const nearby = [...overlaps].sort((a, b) => Math.abs(dateMs(a.end) - dateMs(q.end))
         - Math.abs(dateMs(b.end) - dateMs(q.end))).slice(0, 4);
-      if (nearby.filter(p => p.val !== 0 && originalRevenue.get(p.end)!.val !== 0).length < 2
-        || !nearby.every(p => Math.abs(p.val - originalRevenue.get(p.end)!.val)
-          <= Math.max(1, Math.abs(p.val), Math.abs(originalRevenue.get(p.end)!.val)) * 0.02)) continue;
+      const localAgreed = nearby.filter(p => p.val !== 0 && originalRevenue.get(p.end)!.val !== 0).length >= 2
+        && nearby.every(p => Math.abs(p.val - originalRevenue.get(p.end)!.val)
+          <= Math.max(1, Math.abs(p.val), Math.abs(originalRevenue.get(p.end)!.val)) * 0.02);
+      if (!localAgreed && !equivAgreed) continue;
       revenueQ.push(q);
     }
     revenueQ.sort((a, b) => a.end.localeCompare(b.end));
@@ -1266,19 +1671,23 @@ function normalizeQuarters(facts: unknown, sources: Map<string, QuarterSource>, 
   if (Number((facts as { cik?: number }).cik) === 906107) {
     // EQR 2020Q2起收入表只列Rental income。保留已知总营收，租赁科目只补缺口。
     // 2019的同名ASC842子项不等于总营收；2021起才与旧租赁科目重叠一致。
-    const rentalGaap = { ...gaap };
-    const concept = gaap.OperatingLeaseLeaseIncome;
-    if (concept?.units) rentalGaap.OperatingLeaseLeaseIncome = { ...concept, units: Object.fromEntries(
-      Object.entries(concept.units).map(([unit, points]) => [unit, points.filter(p => p.start && p.start >= "2021-01-01")]),
-    ) };
-    const rental = pickFlowQuarterSeries(rentalGaap, ["OperatingLeaseLeaseIncome", "OperatingLeasesIncomeStatementLeaseRevenue"], ["USD"]);
+    const filterEqr = (src: Record<string, SecConcept> | undefined) => {
+      if (!src) return src;
+      const out = { ...src };
+      const concept = src.OperatingLeaseLeaseIncome;
+      if (concept?.units) out.OperatingLeaseLeaseIncome = { ...concept, units: Object.fromEntries(
+        Object.entries(concept.units).map(([unit, points]) => [unit, points.filter(p => p.start && p.start >= "2021-01-01")]),
+      ) };
+      return out;
+    };
+    const rental = pickFlowQuarterSeries(filterEqr(gaap)!, ["OperatingLeaseLeaseIncome", "OperatingLeasesIncomeStatementLeaseRevenue"], ["USD"], { equivalenceGaap: filterEqr(equivalenceGaap), prefixGaap });
     const combined = new Map(revenueQ.map(q => [q.end, q]));
     for (const q of rental) if (q.end >= "2020-04-01" && !combined.has(q.end)) combined.set(q.end, q);
     revenueQ = [...combined.values()].sort((a, b) => a.end.localeCompare(b.end));
   }
   if (Number((facts as { cik?: number }).cik) === 906345) {
     // CPT利润表Property revenues是主营营收；ASC606科目仅为其他收入中的管理费。
-    revenueQ = pickFlowQuarterSeries(gaap, ["OperatingLeaseLeaseIncome", "OperatingLeasesIncomeStatementLeaseRevenue", "RealEstateRevenueNet"], ["USD"]);
+    revenueQ = pickFlowQuarterSeries(gaap, ["OperatingLeaseLeaseIncome", "OperatingLeasesIncomeStatementLeaseRevenue", "RealEstateRevenueNet"], ["USD"], { equivalenceGaap, prefixGaap });
   }
   const grossQ = flowSeries(FLOW_CONCEPTS.grossProfit, ["USD"]);
   const opQ = flowSeries(FLOW_CONCEPTS.operatingIncome, ["USD"]);
@@ -1323,10 +1732,12 @@ function normalizeQuarters(facts: unknown, sources: Map<string, QuarterSource>, 
                 : issuerCik === 1539838 ? ["PaymentsToExploreAndDevelopOilAndGasProperties"]
                 : [1841666, 6769].includes(issuerCik) ? ["PaymentsToExploreAndDevelopOilAndGasProperties"] : [];
   const capexGaap = { ...gaap };
+  const capexEqGaap = equivalenceGaap ? { ...equivalenceGaap } : undefined;
   const reportedCapex = issuerReportedCashCapex(facts);
   if (reportedCapex.length) {
     // 计算时保留发行人命名空间；仍须与标准科目同区间金额重叠验证才能跨tag差分。
     capexGaap.__issuerReportedCashCapex = { units: { USD: reportedCapex } };
+    if (capexEqGaap) capexEqGaap.__issuerReportedCashCapex = { units: { USD: reportedCapex } };
     capexAliases.push("__issuerReportedCashCapex");
   }
   // Verizon 2019 年前的同名 Other tag 是其他投资项目，不能误当资本开支。
@@ -1341,13 +1752,53 @@ function normalizeQuarters(facts: unknown, sources: Map<string, QuarterSource>, 
     : issuerCik === 1539838 ? [["PaymentsToExploreAndDevelopOilAndGasProperties", (p: SecFactPoint) => Boolean(p.start && p.start >= "2022-01-01")]] : []) as [string, (p: SecFactPoint) => boolean][]) {
     const concept = gaap[name];
     if (concept?.units) capexGaap[name] = { ...concept, units: Object.fromEntries(Object.entries(concept.units).map(([unit, points]) => [unit, points.filter(keep)])) };
+    const eqConcept = capexEqGaap?.[name];
+    if (capexEqGaap && eqConcept?.units) capexEqGaap[name] = { ...eqConcept, units: Object.fromEntries(Object.entries(eqConcept.units).map(([unit, points]) => [unit, points.filter(keep)])) };
   }
   const capexNames = issuerCik === 4904 ? ["PaymentsForConstructionInProcess"] : [...FLOW_CONCEPTS.capex, ...capexAliases];
-  let capexQ = pickFlowQuarterSeries(capexGaap, capexNames, ["USD"]);
-  // 已核实需多项现金支出的发行人，单个PPE/改造子项不能代替完整资本开支。
-  // 普通日批空值仍由writer保留已补充总额，避免再次被局部科目覆盖。
-  if ((STATEMENT_CAPEX_ROLES[issuerCik]?.length ?? 0) > 1) capexQ = [];
-  if (issuerCik === 1327811) capexQ = quarterlyFlowSeries(gaap.PaymentsToAcquirePropertyPlantAndEquipment?.units?.USD ?? []).filter(q => q.start >= "2023-02-01");
+  let capexQ = pickFlowQuarterSeries(capexGaap, capexNames, ["USD"], {
+    equivalenceGaap: capexEqGaap,
+    prefixGaap,
+    allowDisjointTagSwitch: true,
+    preferDeeperFresh: true,
+    nonNegativeDerived: true,
+  });
+  // 已核实需多项现金支出的发行人，单个PPE/改造子项不能代替完整资本开支；
+  // 若全部标准 us-gaap 分项角色在同申报同期间均有非负现金额，直接精确求和（如 VRT/URI/EQIX/CPT/KIM/DOC/PLD/EQR），不把缺项当零。
+  const multiCapexRoles = STATEMENT_CAPEX_ROLES[issuerCik];
+  if ((multiCapexRoles?.length ?? 0) > 1) {
+    const sumRolesFromGaap = (src: Record<string, SecConcept> | undefined): SecFactPoint[] => {
+      if (!src) return [];
+      const groups = new Map<string, { sample: SecFactPoint; roles: Map<number, number | null> }>();
+      for (let roleIdx = 0; roleIdx < multiCapexRoles!.length; roleIdx++) {
+        for (const tag of multiCapexRoles![roleIdx]!) {
+          for (const p of pickUnitPoints(src[tag], ["USD"])) {
+            if (!p.start || !p.end || !isSecPeriodicForm(p.form) || isFiledBeforeEnd(p.filed, p.end)
+              || typeof p.val !== "number" || !Number.isFinite(p.val) || p.val < 0) continue;
+            const key = `${p.accn ?? ""}|${p.filed ?? ""}|${p.start}|${p.end}`;
+            const g = groups.get(key) ?? { sample: p, roles: new Map<number, number | null>() };
+            const prev = g.roles.get(roleIdx);
+            g.roles.set(roleIdx, prev === null || (prev != null && prev !== p.val) ? null : p.val);
+            groups.set(key, g);
+          }
+        }
+      }
+      const outPts: SecFactPoint[] = [];
+      for (const { sample, roles } of groups.values()) {
+        if (roles.size !== multiCapexRoles!.length || [...roles.values()].some(v => v == null)) continue;
+        const total = [...roles.values()].reduce<number>((s, v) => s + v!, 0);
+        if (Number.isFinite(total)) outPts.push({ ...sample, val: total });
+      }
+      return outPts;
+    };
+    capexQ = quarterlyFlowSeries(sumRolesFromGaap(gaap), sumRolesFromGaap(prefixGaap));
+  }
+  if (issuerCik === 1327811) {
+    const eqixPpe = quarterlyFlowSeries(gaap.PaymentsToAcquirePropertyPlantAndEquipment?.units?.USD ?? []).filter(q => q.start >= "2023-02-01");
+    const byEnd = new Map(capexQ.map(q => [q.end, q]));
+    for (const q of eqixPpe) byEnd.set(q.end, q);
+    capexQ = [...byEnd.values()].sort((a, b) => a.end.localeCompare(b.end));
+  }
   if (issuerCik === 936340) capexQ = capexQ.filter(q => q.start >= "2022-01-01");
   for (const q of quarterlyFlowSeries(statement.capex)) {
     const at = capexQ.findIndex(p => p.end === q.end);
@@ -1368,18 +1819,45 @@ function normalizeQuarters(facts: unknown, sources: Map<string, QuarterSource>, 
   const divQ = flowSeries(FLOW_CONCEPTS.dividendsPaid, ["USD"]);
   const buybackQ = flowSeries(FLOW_CONCEPTS.buybackPaid, ["USD"]);
 
-  const assetsAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.totalAssets, ["USD"]);
-  const liabAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.totalLiabilities, ["USD"]);
-  const equityAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.equity, ["USD"]);
-  const liabAndEqAt = pickInstantSeries(gaap, STATEMENT_LINE_TAGS.liabilitiesAndEquity ?? [], ["USD"]);
-  const totalEquityAt = pickInstantSeries(gaap, STATEMENT_LINE_TAGS.totalEquity ?? [], ["USD"]);
-  const nciAt = pickInstantSeries(gaap, STATEMENT_LINE_TAGS.noncontrollingInterest ?? [], ["USD"]);
-  const tempEqAt = pickInstantSeries(gaap, STATEMENT_LINE_TAGS.temporaryEquity ?? [], ["USD"]);
-  const ltDebtAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.longTermDebt, ["USD"]);
-  const cashAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.cash, ["USD"]);
-  const sharesAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.sharesOutstanding, ["shares"]);
-  const sharesIssuedAt = pickInstantSeries(gaap, SHARES_ISSUED_CONCEPTS, ["shares"]);
-  const treasurySharesAt = pickInstantSeries(gaap, TREASURY_SHARES_CONCEPTS, ["shares"]);
+  const assetsAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.totalAssets, ["USD"], equivalenceGaap);
+  const liabAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.totalLiabilities, ["USD"], equivalenceGaap);
+  const equityAt = pickInstantSeries(gaap, ["StockholdersEquity", "PartnersCapital"], ["USD"], equivalenceGaap, {
+    allowDisjointTagSwitch: true,
+    preferDeeperFresh: true,
+  });
+  const liabAndEqAt = pickInstantSeries(gaap, STATEMENT_LINE_TAGS.liabilitiesAndEquity ?? [], ["USD"], equivalenceGaap);
+  const totalEquityAt = pickInstantSeries(
+    gaap,
+    ["StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", "PartnersCapitalIncludingPortionAttributableToNoncontrollingInterest"],
+    ["USD"],
+    equivalenceGaap,
+    { allowDisjointTagSwitch: true, preferDeeperFresh: true },
+  );
+  const nciAt = pickInstantSeries(
+    gaap,
+    [...(STATEMENT_LINE_TAGS.noncontrollingInterest ?? []), "PartnersCapitalAttributableToNoncontrollingInterest"],
+    ["USD"],
+    equivalenceGaap,
+    { allowDisjointTagSwitch: true },
+  );
+  const tempEqAt = pickInstantSeries(gaap, STATEMENT_LINE_TAGS.temporaryEquity ?? [], ["USD"], equivalenceGaap);
+  const ltDebtTags: string[] = [
+    ...INSTANT_CONCEPTS.longTermDebt,
+    ...(!(equivalenceGaap ?? gaap).SecuredDebt ? ["UnsecuredDebt"] : []),
+    "DebtInstrumentCarryingAmount",
+  ];
+  const ltDebtAt = pickInstantSeries(gaap, ltDebtTags, ["USD"], equivalenceGaap, {
+    allowDisjointTagSwitch: true,
+    preferDeeperFresh: true,
+  });
+  const cashAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.cash, ["USD"], equivalenceGaap, {
+    allowDisjointTagSwitch: true,
+    preferDeeperFresh: true,
+    allowFallbackOnMismatch: true,
+  });
+  const sharesAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.sharesOutstanding, ["shares"], equivalenceGaap);
+  const sharesIssuedAt = pickInstantSeries(gaap, SHARES_ISSUED_CONCEPTS, ["shares"], equivalenceGaap);
+  const treasurySharesAt = pickInstantSeries(gaap, TREASURY_SHARES_CONCEPTS, ["shares"], equivalenceGaap);
   // Q4(10-K) 通常不单独报 90 天加权股数，只报全年加权股数；提取年报加权股数用于 Q4 入库交叉校验
   const pickAnnualSharesByEnd = (tags: readonly string[]): Map<string, number> => {
     const map = new Map<string, { val: number; filed: string }>();
@@ -1419,7 +1897,16 @@ function normalizeQuarters(facts: unknown, sources: Map<string, QuarterSource>, 
   const out: SecQuarterlyFundamentals[] = [];
   const epsDerived: boolean[] = [];
   const sharesSources: (SharesSource | null)[] = [];
-  const lineSeries = statementLineSeries(gaap);
+  const rawSharesByRow: (number | null)[] = [];
+  const shareCandidatesByRow: { pt: InstantPoint; source: SharesSource }[][] = [];
+  const shareRefInputsByRow: {
+    sharesDiluted?: number;
+    sharesBasic?: number;
+    netIncome: number | null;
+    eps: number | null;
+    epsDerived: boolean;
+  }[] = [];
+  const lineSeries = statementLineSeries(gaap, equivalenceGaap, prefixGaap);
   const lineSeriesByCode = new Map(lineSeries.map((s) => [s.code, s]));
   for (const q of tail) {
     const idx = revenueQ.findIndex((r) => r.end === q.end);
@@ -1438,35 +1925,49 @@ function normalizeQuarters(facts: unknown, sources: Map<string, QuarterSource>, 
     epsDerived.push(isDerivedEps);
 
     const assetsPt = assetsAt.get(q.end) ?? null;
-    const equityPt = equityAt.get(q.end) ?? null;
+    const totalEqPtForFallback = totalEquityAt.get(q.end) ?? null;
+    const nciPtForFallback = nciAt.get(q.end) ?? null;
+    let equityPt = equityAt.get(q.end) ?? null;
+    if (!equityPt && totalEqPtForFallback) {
+      // 缺归母 StockholdersEquity（如 SO/EIX/IP/EOG/PPL 季报仅报总权益）时：
+      // 若同期披露 MinorityInterest 则精确相减得到归母权益，否则退化为总权益。
+      equityPt = nciPtForFallback
+        ? {
+            val: totalEqPtForFallback.val - nciPtForFallback.val,
+            firstFiled: maxFiled(totalEqPtForFallback.firstFiled, nciPtForFallback.firstFiled),
+            filed: maxFiled(totalEqPtForFallback.filed ?? "", nciPtForFallback.filed ?? ""),
+          }
+        : totalEqPtForFallback;
+    }
     const liabPt = liabAt.get(q.end) ?? null;
     const ltDebtPt = ltDebtAt.get(q.end) ?? null;
     const cashPt = cashAt.get(q.end) ?? null;
     // 期末流通股优先级：① GAAP 流通股 → ② 封面 DEI 流通股 → ③ Issued − Treasury（禁止裸用 Issued）
-    let sharesPt: InstantPoint | null = null;
-    let sharesSource: SharesSource | null = null;
+    // 收集全部可用候选；若靠前候选未通过交叉校验（如 10-K 误把 Issued 标成 Outstanding、或季后 M&A 致封面股数偏移），
+    // 继续尝试下一个有效候选，仅全部候选均失败时才置空并落 sharesAnomaly。
+    const shareCandidates: { pt: InstantPoint; source: SharesSource }[] = [];
     const gaapShares = sharesAt.get(q.end) ?? null;
-    if (gaapShares && gaapShares.val > 0) {
-      sharesPt = gaapShares;
-      sharesSource = "gaap_outstanding";
-    } else {
-      const deiShares = deiSharesNear(facts, q.end, sources.get(q.end));
-      if (deiShares && deiShares.val > 0) {
-        sharesPt = deiShares;
-        sharesSource = "dei_outstanding";
-      } else {
-        const issued = sharesIssuedAt.get(q.end) ?? null;
-        const treasury = treasurySharesAt.get(q.end) ?? null;
-        if (issued && treasury && issued.val > 0 && treasury.val >= 0 && issued.val - treasury.val > 0) {
-          sharesPt = {
-            val: issued.val - treasury.val,
-            firstFiled: maxFiled(issued.firstFiled, treasury.firstFiled),
-          };
-          sharesSource = "issued_minus_treasury";
-        }
-      }
+    if (gaapShares && Number.isFinite(gaapShares.val) && gaapShares.val > 0) {
+      shareCandidates.push({ pt: gaapShares, source: "gaap_outstanding" });
     }
-    const lines = quarterLines(lineSeries, q.end);
+    const deiShares = deiSharesNear(facts, q.end, sources.get(q.end));
+    if (deiShares && Number.isFinite(deiShares.val) && deiShares.val > 0) {
+      shareCandidates.push({ pt: deiShares, source: "dei_outstanding" });
+    }
+    const issued = sharesIssuedAt.get(q.end) ?? null;
+    const treasury = treasurySharesAt.get(q.end) ?? null;
+    if (issued && treasury && issued.val > 0 && treasury.val >= 0 && issued.val - treasury.val > 0) {
+      shareCandidates.push({
+        pt: {
+          val: issued.val - treasury.val,
+          firstFiled: maxFiled(issued.firstFiled, treasury.firstFiled),
+        },
+        source: "issued_minus_treasury",
+      });
+    }
+    let sharesPt: InstantPoint | null = shareCandidates[0]?.pt ?? null;
+    let sharesSource: SharesSource | null = shareCandidates[0]?.source ?? null;
+    const lines = quarterLines(lineSeries, q.end, revenue);
     // 利润表跨期重述对齐：营收在后续年报（>90天）被大幅重述（>10%，如终止经营剥离 DLTR/HON），
     // 而营业成本/毛利/营业利润停留在重述前旧申报版本时，丢弃过时子项，防止算出错误毛利率或 Rev−COGS≠GP。
     if (revHit) {
@@ -1563,24 +2064,39 @@ function normalizeQuarters(facts: unknown, sources: Map<string, QuarterSource>, 
     if (!sanitizeWeightedShare(lines.sharesDiluted)) delete lines.sharesDiluted;
     if (!sanitizeWeightedShare(lines.sharesBasic)) delete lines.sharesBasic;
 
-    let sharesOutstanding: number | null = sharesPt && Number.isFinite(sharesPt.val) && sharesPt.val > 0 ? sharesPt.val : null;
+    let sharesOutstanding: number | null = null;
     let sharesAnomaly: SharesAnomaly | null = null;
-    if (sharesOutstanding != null && sharesSource != null) {
-      const annDil = annualDilutedAt.get(q.end);
-      const annBas = annualBasicAt.get(q.end);
-      const anomaly = checkSharesAgainstReferences(sharesOutstanding, sharesSource, {
-        sharesDiluted: lines.sharesDiluted ?? (sanitizeWeightedShare(annDil) ? annDil : undefined),
-        sharesBasic: lines.sharesBasic ?? (sanitizeWeightedShare(annBas) ? annBas : undefined),
-        netIncome: niHit?.val ?? null,
-        eps: epsHit?.val ?? null,
-        epsDerived: isDerivedEps,
-      });
-      if (anomaly) {
+    const annDil = annualDilutedAt.get(q.end);
+    const annBas = annualBasicAt.get(q.end);
+    const refInput = {
+      sharesDiluted: lines.sharesDiluted ?? (sanitizeWeightedShare(annDil) ? annDil : undefined),
+      sharesBasic: lines.sharesBasic ?? (sanitizeWeightedShare(annBas) ? annBas : undefined),
+      netIncome: niHit?.val ?? null,
+      eps: epsHit?.val ?? null,
+      epsDerived: isDerivedEps,
+    };
+    if (shareCandidates.length) {
+      let firstAnomaly: SharesAnomaly | null = null;
+      for (const cand of shareCandidates) {
+        const anomaly = checkSharesAgainstReferences(cand.pt.val, cand.source, refInput);
+        if (!anomaly) {
+          sharesPt = cand.pt;
+          sharesSource = cand.source;
+          sharesOutstanding = cand.pt.val;
+          firstAnomaly = null;
+          break;
+        }
+        if (!firstAnomaly) firstAnomaly = anomaly;
+      }
+      if (firstAnomaly) {
         sharesOutstanding = null;
-        sharesAnomaly = anomaly;
+        sharesAnomaly = firstAnomaly;
       }
     }
     sharesSources.push(sharesSource);
+    rawSharesByRow.push(sharesOutstanding);
+    shareCandidatesByRow.push(shareCandidates);
+    shareRefInputsByRow.push(refInput);
 
     const alignedBs = alignBalanceSheetVintage({
       assetsPt,
@@ -1659,7 +2175,7 @@ function normalizeQuarters(facts: unknown, sources: Map<string, QuarterSource>, 
     let firstReportedAt = q.filed && q.filed >= q.end ? q.filed : "";
     for (const c of [
       quarterSource?.filed,
-      ...lineSeries.map(s => s.latestFiledAt?.get(q.end)),
+      ...lineSeries.map(s => s.firstFiledAt?.get(q.end)),
       grossHit?.filed,
       opHit?.filed,
       niHit?.filed,
@@ -1696,7 +2212,11 @@ function normalizeQuarters(facts: unknown, sources: Map<string, QuarterSource>, 
       totalAssets,
       totalLiabilities,
       equity,
-      longTermDebt: ltDebtPt?.val ?? null,
+      longTermDebt:
+        ltDebtPt != null &&
+        (totalLiabilities == null || totalLiabilities <= 0 || ltDebtPt.val <= totalLiabilities * 1.15 || ltDebtPt.val - totalLiabilities <= 1e6)
+          ? ltDebtPt.val
+          : null,
       cash,
       sharesOutstanding,
       firstReportedAt: firstReportedAt || null,
@@ -1736,7 +2256,33 @@ function normalizeQuarters(facts: unknown, sources: Map<string, QuarterSource>, 
     const f = shareFactors[i];
     if (f == null) {
       const refVal = shareRefs[i];
+      // 若首选候选（如 GRMN 2018Q4/2019Q1 的 gaap_outstanding 189,461 千股笔误）因无当季加权股数参考而通过初检、
+      // 在拆股游走中被判脏点，先尝试备选候选（如封面 DEI 198,077,418）是否与邻居及参考一致。
       if (refVal != null && refVal > 0) {
+        const alts = shareCandidatesByRow[i] ?? [];
+        const cands = splitCandidates?.[i] ?? SPLIT_CANDIDATES;
+        let rescued = false;
+        for (const alt of alts) {
+          if (alt.source === sharesSources[i]) continue;
+          let bestM = 1;
+          let bestDev = Infinity;
+          for (const m of cands) {
+            const dev = Math.abs(Math.log((alt.pt.val * m) / refVal));
+            if (dev < bestDev) {
+              bestDev = dev;
+              bestM = m;
+            }
+          }
+          if (bestDev <= DRIFT_BAND_LOG && !checkSharesAgainstReferences(alt.pt.val, alt.source, shareRefInputsByRow[i]!)) {
+            r.sharesOutstanding = alt.pt.val * bestM;
+            rawSharesByRow[i] = alt.pt.val;
+            sharesSources[i] = alt.source;
+            shareFactors[i] = bestM;
+            rescued = true;
+            break;
+          }
+        }
+        if (rescued) return;
         r.sharesAnomaly = {
           code: "shares_scale_jump_without_split",
           candidate: r.sharesOutstanding,
@@ -1789,31 +2335,36 @@ function normalizeQuarters(facts: unknown, sources: Map<string, QuarterSource>, 
   const normalizeShareSeries = (rawVals: (number | null)[]): (number | null)[] => {
     const factors = scaleFactorsBackward(rawVals, splitCandidates);
     let anchorMult = 1;
-    if (splitCandidates) {
-      let lastIdx = -1;
-      for (let k = out.length - 1; k >= 0; k--) {
-        if (rawVals[k] != null && factors[k] != null) {
-          lastIdx = k;
-          break;
-        }
+    let lastIdx = -1;
+    for (let k = out.length - 1; k >= 0; k--) {
+      if (rawVals[k] != null && factors[k] != null) {
+        lastIdx = k;
+        break;
       }
-      if (lastIdx >= 0) {
-        const row = out[lastIdx]!;
-        const sh = row.sharesOutstanding;
-        const v = rawVals[lastIdx]! * factors[lastIdx]!;
-        if (sh != null && sh > 0 && !row.sharesAnomaly && v > 0) {
-          const cands = splitCandidates[lastIdx]!;
-          let best = 1;
-          let bestDev = Math.abs(Math.log(v / sh));
-          for (const c of cands) {
-            const dev = Math.abs(Math.log((v * c) / sh));
-            if (dev < bestDev) {
-              bestDev = dev;
-              best = c;
-            }
-          }
-          if (best !== 1 && bestDev <= DRIFT_BAND_LOG) anchorMult = best;
+    }
+    if (lastIdx >= 0) {
+      const row = out[lastIdx]!;
+      const sh = row.sharesOutstanding;
+      const v = rawVals[lastIdx]! * factors[lastIdx]!;
+      const sf = shareFactors[lastIdx];
+      if (sh != null && sh > 0 && !row.sharesAnomaly && v > 0) {
+        const candSet = new Set<number>([1]);
+        if (splitCandidates) {
+          for (const c of splitCandidates[lastIdx]!) candSet.add(c);
         }
+        // 最新 10-K 之后发生拆股（如 BKNG 2026 25:1）时，annualDilutedAt 末季停在拆前刻度，
+        // 允许沿用同季 sharesOutstanding 已验证的拆股倍率 shareFactors[lastIdx] 对齐。
+        if (sf != null && Number.isFinite(sf) && sf > 0) candSet.add(sf);
+        let best = 1;
+        let bestDev = Math.abs(Math.log(v / sh));
+        for (const c of candSet) {
+          const dev = Math.abs(Math.log((v * c) / sh));
+          if (dev < bestDev) {
+            bestDev = dev;
+            best = c;
+          }
+        }
+        if (best !== 1 && bestDev <= DRIFT_BAND_LOG) anchorMult = best;
       }
     }
     return factors.map((f) => (f == null ? null : f * anchorMult));
@@ -1878,10 +2429,19 @@ function normalizeQuarters(facts: unknown, sources: Map<string, QuarterSource>, 
     };
     const annDil = annualDilutedAt.get(r.fiscalDate);
     const annBas = annualBasicAt.get(r.fiscalDate);
-    const fDil = annDilFactors[i];
-    const fBas = annBasFactors[i];
-    const scaledAnnDil = saneWeighted(annDil != null && fDil != null ? annDil * fDil : undefined);
-    const scaledAnnBas = saneWeighted(annBas != null && fBas != null ? annBas * fBas : undefined);
+    const rawSh = rawSharesByRow[i];
+    const sf = shareFactors[i];
+    const alignAnnualRef = (val: number | undefined, factor: number | null | undefined): number | undefined => {
+      if (val == null) return undefined;
+      // 若同份 10-K 内原始年报加权股数与原始期末流通股本一致（[0.65, 1.35]），
+      // 说明两者同处拆股前后同一刻度，沿用同季 shareFactors[i] 避免年报跨 4 季稀疏序列独立游走错位（APH/HON/DD/MNST/VICI）。
+      if (rawSh != null && rawSh > 0 && sf != null && sf > 0 && val / rawSh >= 0.65 && val / rawSh <= 1.35) {
+        return saneWeighted(val * sf);
+      }
+      return saneWeighted(factor != null ? val * factor : undefined);
+    };
+    const scaledAnnDil = alignAnnualRef(annDil, annDilFactors[i]);
+    const scaledAnnBas = alignAnnualRef(annBas, annBasFactors[i]);
     const postAnomaly = checkSharesAgainstReferences(
       r.sharesOutstanding,
       sharesSources[i] ?? "gaap_outstanding",
@@ -1920,22 +2480,35 @@ function normalizeQuarters(facts: unknown, sources: Map<string, QuarterSource>, 
     .slice(-maxQuarters);
 }
 
-function quarterLines(series: readonly LineSeries[], end: string): StatementLines {
+function quarterLines(series: readonly LineSeries[], end: string, revenue?: number | null): StatementLines {
   const lines: StatementLines = {};
   for (const s of series) {
     const v = s.at.get(end);
     // 累计差分会留下浮点尾差（2.0999999…）；金额与股数取整，每股保留 6 位小数。
     if (v != null && Number.isFinite(v)) lines[s.code] = s.kind === "perShare" ? Math.round(v * 1e6) / 1e6 : Math.round(v);
   }
-  // 银行的 InterestExpense 是存款与借款的经营性利息支出，不是工商业的融资费用。
-  if (lines.netInterestIncome != null && lines.interestExpense != null) {
+  // 仅对银行/金融机构把 InterestExpense 归入经营性利息支出并隐藏营业外利息收入；
+  // 65+ 家非金融企业（ETN/ROST/LHX/FOX/IP/CASY 等）也使用 InterestIncomeExpenseNet，不能因此误删其 interestExpense。
+  const isBankLines =
+    ((lines.deposits != null || lines.interestBearingDeposits != null) &&
+      (lines.loansNet != null ||
+        lines.loansGross != null ||
+        lines.provisionCreditLosses != null ||
+        lines.interestExpenseDeposits != null ||
+        lines.netInterestIncome != null)) ||
+    (lines.netInterestIncome != null &&
+      lines.netInterestIncome > 0 &&
+      revenue != null &&
+      revenue > 0 &&
+      lines.netInterestIncome / revenue >= 0.2);
+  if (isBankLines && lines.netInterestIncome != null && lines.interestExpense != null) {
     const operating = lines.interestExpenseOperating;
     if (operating == null) lines.interestExpenseOperating = lines.interestExpense;
     // 两个标签报的是同一笔经营性利息支出时只保留一行，避免在「利润」段重复出现。
     if (operating == null || Math.abs(operating - lines.interestExpense) <= Math.abs(operating) * 0.01) delete lines.interestExpense;
   }
   // 同理，银行的证券利息（InvestmentIncomeInterest）是经营性利息收入的组成部分，不是营业外收入。
-  if (lines.netInterestIncome != null) delete lines.interestIncomeNonoperating;
+  if (isBankLines && lines.netInterestIncome != null) delete lines.interestIncomeNonoperating;
   return lines;
 }
 

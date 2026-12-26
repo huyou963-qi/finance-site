@@ -52,13 +52,28 @@ export function assertCompanyFactsCik(raw: unknown, expected: string) {
   }
 }
 
+const primaryFilingEndTags = new Set([
+  "Assets", "Liabilities", "StockholdersEquity",
+  "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+  "CashAndCashEquivalentsAtCarryingValue", "Revenues", "NetIncomeLoss", "ProfitLoss",
+  "SalesRevenueNet", "RevenueFromContractWithCustomerExcludingAssessedTax",
+  "RevenuesNetOfInterestExpense", "RegulatedAndUnregulatedOperatingRevenue",
+  "OperatingIncomeLoss", "NetCashProvidedByUsedInOperatingActivities",
+  "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
+]);
+const primaryInstantEndTags = new Set([
+  "Assets", "StockholdersEquity",
+  "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+]);
+
 export function filingIndex(raw: unknown) {
   const data = raw as Facts;
   const issuer = Number(data.cik ?? 0);
   const filings = new Map<string, Filing>();
+  const primaryEnds = new Map<string, string>();
   const validDates = new Map<string, boolean>();
   for (const [ns, concepts] of Object.entries(data.facts)) {
-    for (const concept of Object.values(concepts)) for (const points of Object.values(concept.units ?? {})) {
+    for (const [tag, concept] of Object.entries(concepts)) for (const points of Object.values(concept.units ?? {})) {
       for (const p of points) {
         if (!p.accn || !periodic(p) || !p.filed || !p.form) continue;
         const cik = p.sourceCik ?? issuer;
@@ -72,9 +87,21 @@ export function filingIndex(raw: unknown) {
         if (cik !== issuer && !SEC_PREDECESSORS.some(r =>
           r.current === issuer && r.predecessor === cik && p.end! < r.before)) f.invalid = true;
         if (!validDates.has(p.end)) validDates.set(p.end, day(p.end));
-        if (p.start && p.end > f.end && validDates.get(p.end) && p.start < p.end) f.end = p.end;
+        if (!validDates.get(p.end)) continue;
+        if (p.start && p.start < p.end) {
+          if (p.end > f.end) f.end = p.end;
+          if (primaryFilingEndTags.has(tag) && p.end > (primaryEnds.get(p.accn) ?? "")) {
+            primaryEnds.set(p.accn, p.end);
+          }
+        } else if (!p.start && primaryInstantEndTags.has(tag) && p.end > (primaryEnds.get(p.accn) ?? "")) {
+          primaryEnds.set(p.accn, p.end);
+        }
       }
     }
+  }
+  for (const [accn, f] of filings) {
+    const primary = primaryEnds.get(accn);
+    if (primary) f.end = primary;
   }
   return filings;
 }
@@ -101,7 +128,7 @@ export function isolateQuarterFacts(raw: unknown, warn = true) {
   const sources = new Map<string, QuarterSource>();
   const disputed = new Set(pendingOriginals.get(issuer));
   // Some offline analytical fixtures have no accession. Never give these a write credential.
-  if (!filings.size) return { data, sources, disputed };
+  if (!filings.size) return { data, sources, disputed, equivalenceGaap: data.facts["us-gaap"] ?? {} };
   const byEnd = new Map<string, Map<string, Candidate>>();
   for (const [tag, concept] of Object.entries(data.facts["us-gaap"] ?? {})) {
     for (const p of concept.units?.USD ?? []) {
@@ -164,11 +191,21 @@ export function isolateQuarterFacts(raw: unknown, warn = true) {
     const s = p.end && sources.get(p.end);
     return !!s && s.accession === p.accn && s.filed === p.filed && s.form === p.form && (p.sourceCik ?? issuer) === s.cik;
   };
+  // Same-issuer non-disputed valid filings (including comparative columns): used ONLY as a read-only
+  // tag-equivalence oracle when a company switches US-GAAP tags across periods; never used as output values.
+  const validForEquivalence = (p: Point) => {
+    if (!p.end || disputed.has(p.end) || !p.accn || !p.filed || !p.form || !periodic(p) || p.end > p.filed) return false;
+    const f = filings.get(p.accn);
+    return !!f && !f.invalid && f.cik === (p.sourceCik ?? issuer);
+  };
   const gaap = Object.fromEntries(Object.entries(data.facts["us-gaap"] ?? {}).map(([tag, concept]) =>
     [tag, { ...concept, units: Object.fromEntries(Object.entries(concept.units ?? {}).map(([unit, points]) =>
       [unit, points.filter(belongs)])) }]));
+  const equivalenceGaap = Object.fromEntries(Object.entries(data.facts["us-gaap"] ?? {}).map(([tag, concept]) =>
+    [tag, { ...concept, units: Object.fromEntries(Object.entries(concept.units ?? {}).map(([unit, points]) =>
+      [unit, points.filter(validForEquivalence)])) }]));
   const statementSupplement = data.statementSupplement?.filter(p => belongs({ ...p, sourceCik: p.cik }));
-  return { data: { ...data, facts: { ...data.facts, "us-gaap": gaap }, statementSupplement }, sources, disputed };
+  return { data: { ...data, facts: { ...data.facts, "us-gaap": gaap }, statementSupplement }, sources, disputed, equivalenceGaap };
 }
 
 export function quarterProblem(row: Quarter) {

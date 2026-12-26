@@ -9,6 +9,7 @@ import {
   computeDerivedEbitdaTtm,
   computeInterestCoverageTtm,
   computeQuarterRatios,
+  resolveQuarterOpMargin,
   withStatementDerived,
   type FiscalYearRow,
   type QuarterRatioPoint,
@@ -185,6 +186,9 @@ function statementCell(p: Prepared, line: StatementLine, period: PeriodSpec, bas
   if (line.code === "grossMargin") {
     const margin = resolveQuarterlyGrossMargin(quarter);
     return { ...valueCell(margin?.value ?? null, label), grossMarginSource: margin?.source ?? null };
+  }
+  if (line.code === "opMargin") {
+    return valueCell(resolveQuarterOpMargin(quarter), label);
   }
   return valueCell(lineValue(withStatementDerived(quarter), line), label);
 }

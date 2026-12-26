@@ -228,7 +228,7 @@ test("currentRatio and interestCoverage read statement lines", () => {
   assert.equal(row.cells.ic!.v, 5); // TTM OI 100 / TTM |IE| 20
 });
 
-test("FY/TTM grossMargin derives from revenue - costOfRevenue and interestCoverage falls back to EBIT without conflating opMargin", async () => {
+test("FY/TTM grossMargin derives from revenue - costOfRevenue, non-financial single-step opMargin falls back to EBIT/revenue, and banks stay na", async () => {
   const homebuilderQuarters = QUARTERS.map((q) => ({
     ...q,
     grossMargin: null,
@@ -249,12 +249,25 @@ test("FY/TTM grossMargin derives from revenue - costOfRevenue and interestCovera
       col("ic", "ratio.interestCoverage", { period: { kind: "latestQ" } }),
     ],
   );
+  const latestRev = homebuilderQuarters[homebuilderQuarters.length - 1]!.revenue!;
   assert.ok(Math.abs((row.cells.gmQ!.v as number) - 0.25) < 1e-12);
   assert.ok(Math.abs((row.cells.gmTtm!.v as number) - 0.25) < 1e-12);
   assert.ok(Math.abs((row.cells.gmFy!.v as number) - 0.25) < 1e-12);
-  // 方案 A：无 operatingIncome 披露时 opMargin 保持 na，但 interestCoverage 按 EBIT=(pretax+|IE|)/|IE|=(20+5)/5=5 计算
-  assert.equal(row.cells.opmQ!.s, "na");
+  // 单步式非金融公司无 operatingIncome 披露时，opMargin 回退为 EBIT/revenue，interestCoverage 按 (20+5)/5=5 计算
+  assert.equal(row.cells.opmQ!.s, "ok");
+  assert.ok(Math.abs((row.cells.opmQ!.v as number) - 25 / latestRev) < 1e-12);
   assert.equal(row.cells.ic!.v, 5);
+
+  // 银行/保险公司无 operatingIncome 时 opMargin 严格保持 na
+  const bankQuarters = homebuilderQuarters.map((q) => ({
+    ...q,
+    lines: { deposits: 1000, netInterestIncome: 60, pretaxIncome: 20, interestExpense: 5 },
+  }));
+  const bankRow = resolveRow(
+    { symbol: "JPM", isFund: false, security: SECURITY, quarters: bankQuarters },
+    [col("opmQ", "fs.opMargin", { period: { kind: "latestQ" }, basis: "single" })],
+  );
+  assert.equal(bankRow.cells.opmQ!.s, "na");
 
   // 若利息全额资本化且既无 interestExpense 也无 interestIncurred 披露，interestCoverage 严格保持 na
   const capitalizedInterestQuarters = homebuilderQuarters.map((q) => ({
