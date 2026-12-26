@@ -173,6 +173,13 @@ test("Phase 4 guards: production src/ never uses $queryRawUnsafe or $executeRawU
     }
   }
   assert.deepEqual(offenders, [], `Unsafe raw Prisma SQL found in src/: ${offenders.join(", ")}`);
+
+  const prismaSrc = read("src/lib/prisma.ts");
+  assert.match(
+    prismaSrc,
+    /typeof window === ["']undefined["']/,
+    "src/lib/prisma.ts must guard server runtime before instantiating PrismaClient or attaching $on",
+  );
 });
 
 test("Dependabot is configured for weekly grouped npm and GitHub Actions updates", () => {

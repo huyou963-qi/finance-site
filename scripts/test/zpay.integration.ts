@@ -206,6 +206,7 @@ async function assertions() {
     const secret = "JBSWY3DPEHPK3PXP";
     const password = "billing-local-test-password";
     const adminReq = (body: object, session = otherToken, origin = "http://localhost:3000") => new NextRequest("http://localhost:3000/api/admin/billing-config", { method: "PUT", headers: { Cookie: `finance_sid=${session}`, Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const resetTotpStep = () => prisma.user.update({ where: { id: otherId }, data: { adminTotpLastStep: null } });
     assert.equal((await readConfig(req("/api/admin/billing-config", undefined, otherToken))).status, 403);
     await prisma.user.update({ where: { id: otherId }, data: { role: "admin_orders", adminTotpSecret: encryptTotpSecret(secret), passSalt: "billing-salt", passHash: scryptSync(password, "billing-salt", 64).toString("hex") } });
     const body = { action: "save", revision: 0, config: live, reason: "integration campaign", adminPassword: password, adminTotpCode: totpCode(secret) };
@@ -215,10 +216,14 @@ async function assertions() {
     assert.equal((await writeConfig(adminReq({ ...body, adminPassword: "wrong" }))).status, 403);
     assert.equal((await writeConfig(adminReq({ ...body, reason: "" }))).status, 400);
     assert.equal((await writeConfig(adminReq(body))).status, 200);
+    assert.equal((await writeConfig(adminReq({ ...body, action: "publish" }))).status, 403, "replayed TOTP step rejected");
+    await resetTotpStep();
     assert.equal((await prisma.billingConfiguration.findUniqueOrThrow({ where: { id: "default" } })).live instanceof Object, true);
     assert.equal((await serializable(tx => quoteForOrder(tx, promoUser, "pro_month"))).amountCents, 3900, "saving a draft never changes live pricing");
     assert.equal((await writeConfig(adminReq({ ...body, action: "publish" }))).status, 409, "stale version rejected");
+    await resetTotpStep();
     assert.equal((await writeConfig(adminReq({ ...body, action: "publish", revision: 1 }))).status, 200);
+    await resetTotpStep();
     assert.equal(await prisma.billingConfigurationAudit.count(), 2);
     const audits = JSON.stringify(await prisma.billingConfigurationAudit.findMany());
     assert.equal(audits.includes(password), false); assert.equal(audits.includes(secret), false);
