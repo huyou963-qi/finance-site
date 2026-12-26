@@ -129,20 +129,25 @@ function dispatchCrosshairTip(chart: EChartsType, dataIndex: number) {
   if (chart.isDisposed() || dataIndex < 0) return;
   const cats = categoriesOfChart(chart);
   if (dataIndex >= cats.length) return;
+  const seriesIndex = anchorSeriesIndexAt(chart, dataIndex);
   try {
-    chart.dispatchAction({
-      type: "updateAxisPointer",
-      currTrigger: "mousemove",
-      xAxisIndex: 0,
-      dataIndex,
-    });
+    chart.dispatchAction(
+      {
+        type: "updateAxisPointer",
+        currTrigger: "mousemove",
+        xAxisIndex: 0,
+        ...(seriesIndex >= 0 ? { seriesIndex } : {}),
+        dataIndex,
+        axesInfo: [{ axisDim: "x", axisIndex: 0, value: dataIndex }],
+      },
+      { silent: true },
+    );
   } catch {
     return;
   }
-  const seriesIndex = anchorSeriesIndexAt(chart, dataIndex);
   if (seriesIndex < 0) return;
   try {
-    chart.dispatchAction({ type: "showTip", seriesIndex, dataIndex });
+    chart.dispatchAction({ type: "showTip", seriesIndex, dataIndex }, { silent: true });
   } catch {
     /* 系列/下标未就绪时忽略，避免 getRawIndex 运行时错误 */
   }
@@ -150,12 +155,13 @@ function dispatchCrosshairTip(chart: EChartsType, dataIndex: number) {
 
 /**
  * 把不同频率的时间标签解析为可比较的 UTC 毫秒：
- * 支持 年(YYYY)、季度(YYYY-Q1)、月(YYYY-MM)、日(YYYY-MM-DD)，及可被 Date.parse 识别的其它写法。
+ * 支持 年(YYYY / FY2025)、季度(YYYY-Q1 / FY2025 Q1)、月(YYYY-MM)、日(YYYY-MM-DD)，及可被 Date.parse 识别的其它写法。
  */
 function timeLabelToMs(label: string): number {
   const s = label.trim();
-  if (/^\d{4}$/.test(s)) return Date.UTC(Number(s), 0, 1);
-  const q = /^(\d{4})[-/]?Q([1-4])$/i.exec(s);
+  const y = /^(?:FY)?(\d{4})$/i.exec(s);
+  if (y) return Date.UTC(Number(y[1]), 0, 1);
+  const q = /^(?:FY)?(\d{4})[-/\s]?Q([1-4])$/i.exec(s);
   if (q) return Date.UTC(Number(q[1]), (Number(q[2]) - 1) * 3, 1);
   if (/^\d{4}-\d{2}$/.test(s)) {
     return Date.UTC(Number(s.slice(0, 4)), Number(s.slice(5, 7)) - 1, 1);
@@ -582,15 +588,17 @@ export function MacroMultiChartGrid({
       index: number,
       includeSource: boolean,
     ) => {
-      const len = categories.length;
+      const src = charts[sourceIdx];
+      const srcCats = src && !src.isDisposed() ? categoriesOfChart(src) : [];
+      const activeCats = srcCats.length > 0 ? srcCats : categories;
+      const len = activeCats.length;
       if (len === 0) return;
       const clamped = Math.max(0, Math.min(len - 1, index));
       activeIndexRef.current = clamped;
-      const timeLabel = categories[clamped] ?? null;
+      const timeLabel = activeCats[clamped] ?? null;
       if (!timeLabel) return;
 
       if (includeSource) {
-        const src = charts[sourceIdx];
         if (src && !src.isDisposed()) showTipAt(src, clamped);
       }
       charts.forEach((target, ti) => {
@@ -646,16 +654,18 @@ export function MacroMultiChartGrid({
             return;
           }
 
+          const srcCats = categoriesOfChart(source);
+          const activeCats = srcCats.length > 0 ? srcCats : categories;
           let dataIndex: number | null = null;
           try {
             const conv = source.convertFromPixel({ seriesIndex: 0 }, [ox, oy]);
-            dataIndex = dataIndexFromConvert(conv, categories);
+            dataIndex = dataIndexFromConvert(conv, activeCats);
           } catch {
             return;
           }
           if (dataIndex === null) return;
           activeIndexRef.current = dataIndex;
-          const timeLabel = categories[dataIndex] ?? null;
+          const timeLabel = activeCats[dataIndex] ?? null;
           if (!timeLabel) return;
 
           if (pageSyncEnabledRef.current) {
@@ -710,7 +720,8 @@ export function MacroMultiChartGrid({
       if (!source || source.isDisposed()) return;
       const si = charts.indexOf(source);
       if (si < 0) return;
-      const len = categories.length;
+      const srcCats = categoriesOfChart(source);
+      const len = srcCats.length > 0 ? srcCats.length : categories.length;
       if (len === 0) return;
 
       ev.preventDefault();

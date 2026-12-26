@@ -27,10 +27,15 @@ import {
   stockChartFrequencies,
   type StockChart,
   type StockChartBoard,
+  type StockChartFrequency,
   type StockChartLayout,
   type StockChartMetric,
   type StockChartYears,
 } from "@/lib/equity/stockData/chartConfig";
+import {
+  findSyncedCategoryIndex,
+  stockCategoryAnchorIso,
+} from "@/lib/equity/stockData/chartCrosshairSync";
 import {
   stockChartOption,
   stockChartTitle,
@@ -92,7 +97,129 @@ type Props = {
 const SIDE_MIN_PX = 260;
 const SIDE_MAX_PX = 480;
 const SIDE_DEFAULT_PX = 320;
-const LINK_GROUP = "stock-data-charts-sync";
+
+type RegisteredStockChart = {
+  id: string;
+  chart: EChartsType;
+  frequency: StockChartFrequency;
+  categories: readonly string[];
+};
+
+function numericFromDataItem(raw: unknown): number | null {
+  let v: unknown = raw;
+  if (v != null && typeof v === "object" && !Array.isArray(v)) {
+    v = (v as { value?: unknown }).value;
+  }
+  if (Array.isArray(v)) v = v[v.length - 1];
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+function anchorSeriesInfoAt(
+  chart: EChartsType,
+  dataIndex: number,
+): { seriesIndex: number; hasFiniteValue: boolean } {
+  const opt = chart.getOption() as
+    | {
+        series?: Array<{ name?: string; data?: unknown[] }>;
+        legend?: Array<{ selected?: Record<string, boolean> }> | { selected?: Record<string, boolean> };
+      }
+    | undefined;
+  const series = opt?.series;
+  if (!Array.isArray(series) || series.length === 0) {
+    return { seriesIndex: -1, hasFiniteValue: false };
+  }
+  const legendObj = Array.isArray(opt?.legend) ? opt.legend[0] : opt?.legend;
+  const selected = legendObj?.selected;
+  const isVisible = (name?: string) =>
+    name && selected && Object.hasOwn(selected, name) ? selected[name] !== false : true;
+
+  for (let i = 0; i < series.length; i++) {
+    if (!isVisible(series[i]?.name)) continue;
+    const d = series[i]?.data;
+    if (!Array.isArray(d) || dataIndex < 0 || dataIndex >= d.length) continue;
+    if (numericFromDataItem(d[dataIndex]) !== null) {
+      return { seriesIndex: i, hasFiniteValue: true };
+    }
+  }
+  for (let i = 0; i < series.length; i++) {
+    const d = series[i]?.data;
+    if (!Array.isArray(d) || dataIndex < 0 || dataIndex >= d.length) continue;
+    if (numericFromDataItem(d[dataIndex]) !== null) {
+      return { seriesIndex: i, hasFiniteValue: true };
+    }
+  }
+  for (let i = 0; i < series.length; i++) {
+    if (!isVisible(series[i]?.name)) continue;
+    const d = series[i]?.data;
+    if (Array.isArray(d) && dataIndex >= 0 && dataIndex < d.length) {
+      return { seriesIndex: i, hasFiniteValue: false };
+    }
+  }
+  const first = series[0]?.data;
+  if (Array.isArray(first) && dataIndex >= 0 && dataIndex < first.length) {
+    return { seriesIndex: 0, hasFiniteValue: false };
+  }
+  return { seriesIndex: -1, hasFiniteValue: false };
+}
+
+function dispatchCrosshairTip(chart: EChartsType, dataIndex: number) {
+  if (chart.isDisposed() || dataIndex < 0) return;
+  const { seriesIndex, hasFiniteValue } = anchorSeriesInfoAt(chart, dataIndex);
+  try {
+    if (hasFiniteValue && seriesIndex >= 0) {
+      chart.dispatchAction(
+        {
+          type: "updateAxisPointer",
+          currTrigger: "mousemove",
+          seriesIndex,
+          dataIndex,
+          axesInfo: [{ axisDim: "x", axisIndex: 0, value: dataIndex }],
+        },
+        { silent: true },
+      );
+      return;
+    }
+    const px = chart.convertToPixel({ xAxisIndex: 0 }, dataIndex);
+    const x = Array.isArray(px) ? px[0] : px;
+    const h = chart.getHeight();
+    if (typeof x === "number" && Number.isFinite(x) && h > 0) {
+      let y = h * 0.45;
+      for (const ratio of [0.45, 0.3, 0.6, 0.2, 0.75]) {
+        const candidate = h * ratio;
+        if (chart.containPixel({ gridIndex: 0 }, [x, candidate])) {
+          y = candidate;
+          break;
+        }
+      }
+      chart.dispatchAction(
+        {
+          type: "updateAxisPointer",
+          currTrigger: "mousemove",
+          x,
+          y,
+          axesInfo: [{ axisDim: "x", axisIndex: 0, value: dataIndex }],
+        },
+        { silent: true },
+      );
+      return;
+    }
+    if (seriesIndex >= 0) {
+      chart.dispatchAction({ type: "showTip", seriesIndex, dataIndex }, { silent: true });
+    }
+  } catch {
+    /* 图表尚未完成布局时忽略 */
+  }
+}
+
+function hideCrosshairTip(chart: EChartsType) {
+  if (chart.isDisposed()) return;
+  try {
+    chart.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" }, { silent: true });
+    chart.dispatchAction({ type: "hideTip" }, { silent: true });
+  } catch {
+    /* ignore */
+  }
+}
 
 export function resolveStockChartLayout(board: StockChartBoard): StockChartLayout {
   if (board.layout) return board.layout;
@@ -106,16 +233,7 @@ export function resolveStockChartLayout(board: StockChartBoard): StockChartLayou
 }
 
 function categoryToIsoDate(label: string): string | null {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(label)) return label;
-  if (/^\d{4}-\d{2}$/.test(label)) return `${label}-01`;
-  const fq = /^FY(\d{4})\s*Q([1-4])$/.exec(label);
-  if (fq) {
-    const endMd = ["03-31", "06-30", "09-30", "12-31"][Number(fq[2]) - 1]!;
-    return `${fq[1]}-${endMd}`;
-  }
-  const fy = /^FY(\d{4})$/.exec(label);
-  if (fy) return `${fy[1]}-12-31`;
-  return null;
+  return stockCategoryAnchorIso(label);
 }
 
 function sliceResultByDateRange(
@@ -183,10 +301,7 @@ function StockChartCard({
   visibleFrom,
   visibleTo,
   selected,
-  pageSyncEnabled,
-  remoteCrosshairTimeLabel,
-  remoteCrosshairVersion,
-  onLocalCrosshairTimeLabel,
+  onRegisterChart,
   onCategoriesLoaded,
   onSelect,
 }: {
@@ -199,10 +314,7 @@ function StockChartCard({
   visibleFrom: string | null;
   visibleTo: string | null;
   selected: boolean;
-  pageSyncEnabled: boolean;
-  remoteCrosshairTimeLabel: string | null;
-  remoteCrosshairVersion: number;
-  onLocalCrosshairTimeLabel: (timeLabel: string | null) => void;
+  onRegisterChart: (chartId: string, entry: RegisteredStockChart | null) => void;
   onCategoriesLoaded: (chartId: string, dates: string[]) => void;
   onSelect: () => void;
 }) {
@@ -210,8 +322,8 @@ function StockChartCard({
   const fallbackError = tr("图表取数失败，请稍后重试");
   const [snapshot, setSnapshot] = useState<{ key: string; data?: StockChartResult; error?: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [chartReadyRev, setChartReadyRev] = useState(0);
   const chartInstanceRef = useRef<EChartsType | null>(null);
-  const suppressingRemoteRef = useRef(false);
 
   // Local presentation/axis/title settings never rerun a market-data query.
   const request = JSON.stringify({
@@ -273,55 +385,10 @@ function StockChartCard({
     [rawResult, chart.mode, visibleFrom, visibleTo],
   );
 
-  useEffect(() => {
-    if (!pageSyncEnabled || !remoteCrosshairVersion) return;
-    const inst = chartInstanceRef.current;
-    if (!inst || inst.isDisposed() || !result?.categories.length || chart.mode !== "history") return;
-    suppressingRemoteRef.current = true;
-    try {
-      if (!remoteCrosshairTimeLabel) {
-        inst.dispatchAction({ type: "hideTip" });
-        return;
-      }
-      const targetIso = categoryToIsoDate(remoteCrosshairTimeLabel) ?? remoteCrosshairTimeLabel;
-      let idx = -1;
-      for (let i = result.categories.length - 1; i >= 0; i--) {
-        const iso = categoryToIsoDate(result.categories[i]!);
-        if (iso && iso <= targetIso) {
-          idx = i;
-          break;
-        }
-      }
-      if (idx >= 0) {
-        inst.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: idx });
-      }
-    } finally {
-      suppressingRemoteRef.current = false;
-    }
-  }, [pageSyncEnabled, remoteCrosshairTimeLabel, remoteCrosshairVersion, result, chart.mode]);
-
   const handleChartReady = useCallback((inst: EChartsType) => {
     chartInstanceRef.current = inst;
-    inst.group = LINK_GROUP;
+    setChartReadyRev((rev) => rev + 1);
   }, []);
-
-  const chartEvents = useMemo(
-    () => ({
-      updateAxisPointer: (event: { axesInfo?: Array<{ value?: number }> }) => {
-        if (!pageSyncEnabled || suppressingRemoteRef.current || chart.mode !== "history" || !result) return;
-        const idx = event.axesInfo?.[0]?.value;
-        if (typeof idx === "number" && idx >= 0 && idx < result.categories.length) {
-          const iso = categoryToIsoDate(result.categories[idx]!);
-          if (iso) onLocalCrosshairTimeLabel(iso);
-        }
-      },
-      globalout: () => {
-        if (!pageSyncEnabled || suppressingRemoteRef.current) return;
-        onLocalCrosshairTimeLabel(null);
-      },
-    }),
-    [pageSyncEnabled, chart.mode, result, onLocalCrosshairTimeLabel],
-  );
 
   const title = stockChartTitle(chart, tr);
   const option = useMemo(
@@ -329,6 +396,33 @@ function StockChartCard({
     [result, chart, palette, tr, display],
   );
   const hasValues = result?.series.some((series) => series.points.some((point) => point.value !== null));
+  const chartActive = Boolean(option && hasValues);
+
+  useEffect(() => {
+    if (!chartActive) {
+      chartInstanceRef.current = null;
+      onRegisterChart(chart.id, null);
+      return;
+    }
+    const inst = chartInstanceRef.current;
+    if (chart.mode === "history" && inst && !inst.isDisposed() && result?.categories.length) {
+      onRegisterChart(chart.id, {
+        id: chart.id,
+        chart: inst,
+        frequency: chart.frequency,
+        categories: result.categories,
+      });
+    } else {
+      onRegisterChart(chart.id, null);
+    }
+  }, [chartActive, chart.id, chart.mode, chart.frequency, result?.categories, chartReadyRev, onRegisterChart]);
+
+  useEffect(() => {
+    return () => {
+      chartInstanceRef.current = null;
+      onRegisterChart(chart.id, null);
+    };
+  }, [chart.id, onRegisterChart]);
   const primary = result?.series.filter(({ axis }) => axis === "left") ?? [];
   const unit = primary[0]?.unit;
   const granularity =
@@ -362,7 +456,6 @@ function StockChartCard({
             option={option}
             style={{ width: "100%", height: "100%" }}
             notMerge
-            onEvents={chartEvents}
             onChartReady={handleChartReady}
           />
         </div>
@@ -429,12 +522,148 @@ export default function StockChartsWorkspace({
   const [datesByChart, setDatesByChart] = useState<Record<string, string[]>>({});
   const [rangePct, setRangePct] = useState<{ start: number; end: number }>({ start: 0, end: 100 });
 
+  const chartsMapRef = useRef<Map<string, RegisteredStockChart>>(new Map());
+  const [registerRev, setRegisterRev] = useState(0);
+  const syncingCrosshairRef = useRef(false);
+  const activeSourceIdRef = useRef<string | null>(null);
+  const pageSyncEnabledRef = useRef(pageSyncEnabled);
+  const onLocalCrosshairRef = useRef(onLocalCrosshairTimeLabel);
   useEffect(() => {
-    macroEcharts.connect(LINK_GROUP);
-    return () => {
-      macroEcharts.disconnect(LINK_GROUP);
-    };
+    pageSyncEnabledRef.current = pageSyncEnabled;
+  }, [pageSyncEnabled]);
+  useEffect(() => {
+    onLocalCrosshairRef.current = onLocalCrosshairTimeLabel;
+  }, [onLocalCrosshairTimeLabel]);
+
+  const handleRegisterChart = useCallback((chartId: string, entry: RegisteredStockChart | null) => {
+    const map = chartsMapRef.current;
+    const prev = map.get(chartId);
+    if (!entry) {
+      if (!prev) return;
+      map.delete(chartId);
+      setRegisterRev((rev) => rev + 1);
+      return;
+    }
+    map.set(chartId, entry);
+    if (!prev || prev.chart !== entry.chart) {
+      setRegisterRev((rev) => rev + 1);
+    }
   }, []);
+
+  // 按时间（而非 ECharts connect 的原始下标）跨频率同步同页多图十字线与 tooltip
+  useEffect(() => {
+    const entries = [...chartsMapRef.current.values()].filter((e) => !e.chart.isDisposed());
+    if (entries.length === 0) return;
+
+    const cleanups: Array<() => void> = [];
+
+    const hideSiblings = (sourceId: string) => {
+      syncingCrosshairRef.current = true;
+      try {
+        for (const target of chartsMapRef.current.values()) {
+          if (target.id === sourceId || target.chart.isDisposed()) continue;
+          hideCrosshairTip(target.chart);
+        }
+      } finally {
+        syncingCrosshairRef.current = false;
+      }
+    };
+
+    for (const { id: chartId, chart: inst } of entries) {
+      const onAxisPointer = (event: { axesInfo?: Array<{ axisDim?: string; value?: number }> }) => {
+        if (syncingCrosshairRef.current) return;
+        const source = chartsMapRef.current.get(chartId);
+        if (!source || source.chart.isDisposed()) return;
+
+        const xInfo = event.axesInfo?.find((a) => a.axisDim === "x") ?? event.axesInfo?.[0];
+        const rawVal = xInfo?.value;
+        const idx = typeof rawVal === "number" && Number.isFinite(rawVal) ? Math.round(rawVal) : -1;
+
+        if (idx < 0 || idx >= source.categories.length) {
+          if (activeSourceIdRef.current === chartId) {
+            activeSourceIdRef.current = null;
+            hideSiblings(chartId);
+            if (pageSyncEnabledRef.current) onLocalCrosshairRef.current(null);
+          }
+          return;
+        }
+
+        activeSourceIdRef.current = chartId;
+        const sourceLabel = source.categories[idx]!;
+        syncingCrosshairRef.current = true;
+        try {
+          for (const target of chartsMapRef.current.values()) {
+            if (target.id === chartId || target.chart.isDisposed()) continue;
+            const targetIdx = findSyncedCategoryIndex(
+              target.categories,
+              target.frequency,
+              sourceLabel,
+              source.frequency,
+            );
+            if (targetIdx >= 0) {
+              dispatchCrosshairTip(target.chart, targetIdx);
+            } else {
+              hideCrosshairTip(target.chart);
+            }
+          }
+        } finally {
+          syncingCrosshairRef.current = false;
+        }
+
+        if (pageSyncEnabledRef.current) {
+          const anchorIso = stockCategoryAnchorIso(sourceLabel, source.frequency);
+          if (anchorIso) onLocalCrosshairRef.current(anchorIso);
+        }
+      };
+
+      const onGlobalOut = () => {
+        if (syncingCrosshairRef.current || activeSourceIdRef.current !== chartId) return;
+        activeSourceIdRef.current = null;
+        hideSiblings(chartId);
+        if (pageSyncEnabledRef.current) onLocalCrosshairRef.current(null);
+      };
+
+      inst.on("updateAxisPointer", onAxisPointer as never);
+      const zr = inst.getZr();
+      zr.on("globalout", onGlobalOut);
+      cleanups.push(() => {
+        if (!inst.isDisposed()) {
+          inst.off("updateAxisPointer", onAxisPointer as never);
+          inst.getZr().off("globalout", onGlobalOut);
+        }
+      });
+    }
+
+    return () => {
+      cleanups.forEach((fn) => fn());
+    };
+  }, [registerRev]);
+
+  useEffect(() => {
+    if (!pageSyncEnabled || !remoteCrosshairVersion) return;
+    syncingCrosshairRef.current = true;
+    try {
+      for (const target of chartsMapRef.current.values()) {
+        if (target.chart.isDisposed()) continue;
+        if (!remoteCrosshairTimeLabel) {
+          hideCrosshairTip(target.chart);
+          continue;
+        }
+        const idx = findSyncedCategoryIndex(
+          target.categories,
+          target.frequency,
+          remoteCrosshairTimeLabel,
+        );
+        if (idx >= 0) {
+          dispatchCrosshairTip(target.chart, idx);
+        } else {
+          hideCrosshairTip(target.chart);
+        }
+      }
+    } finally {
+      syncingCrosshairRef.current = false;
+    }
+  }, [pageSyncEnabled, remoteCrosshairTimeLabel, remoteCrosshairVersion, registerRev]);
 
   useEffect(() => {
     if (!showRecessionShading || recessionBands.length > 0) return;
@@ -819,10 +1048,7 @@ export default function StockChartsWorkspace({
                       visibleFrom={visibleFrom}
                       visibleTo={visibleTo}
                       selected={activeSlotIndex === slotIndex}
-                      pageSyncEnabled={pageSyncEnabled}
-                      remoteCrosshairTimeLabel={remoteCrosshairTimeLabel}
-                      remoteCrosshairVersion={remoteCrosshairVersion}
-                      onLocalCrosshairTimeLabel={onLocalCrosshairTimeLabel}
+                      onRegisterChart={handleRegisterChart}
                       onCategoriesLoaded={handleCategoriesLoaded}
                       onSelect={() => handleSelectCard(chart.id, true)}
                     />
