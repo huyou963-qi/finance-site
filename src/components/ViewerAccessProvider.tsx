@@ -95,18 +95,36 @@ export function ViewerAccessProvider({
     }
   }, []);
 
-  // 首屏若服务端降级未加载，客户端补拉一次；此外仅在离开登录/定价/权限配置页时静默刷新一次
+  // 首次整页挂载时共享同步一次 `/api/access/features`（与 SSR 初值合并，避免路由切换风暴，同时确保动态策略与测试拦截生效）；
+  // 首屏若服务端降级未加载，额外补拉 `/api/auth/me`；常规客户端路由跳转零请求，仅在离开登录/定价/权限配置页时刷新。
   useEffect(() => {
-    const prev = prevPathnameRef.current;
-    prevPathnameRef.current = pathname;
-    if (!initial.loaded && prev === pathname) {
+    if (!initial.loaded) {
       void refresh();
       return;
     }
+    const ac = new AbortController();
+    fetch("/api/access/features", { cache: "no-store", signal: ac.signal })
+      .then(async (r) =>
+        r.ok ? ((await r.json()) as { features?: string[]; locked?: string[] }) : null,
+      )
+      .then((j) => {
+        if (!ac.signal.aborted && j?.features) {
+          setListed(new Set(j.features));
+          setLocked(new Set(j.locked ?? []));
+          setFeaturesLoaded(true);
+        }
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [initial.loaded, refresh]);
+
+  useEffect(() => {
+    const prev = prevPathnameRef.current;
+    prevPathnameRef.current = pathname;
     if (prev !== pathname && isAuthOrPolicyPath(prev)) {
       void refresh();
     }
-  }, [pathname, initial.loaded, refresh]);
+  }, [pathname, refresh]);
 
   const value = useMemo<ViewerAccessContextValue>(
     () => ({ user, userLoaded, listed, locked, featuresLoaded, refresh }),

@@ -247,14 +247,17 @@ export function StockDataWorkspace() {
     if (!hasDeepLink && d.stocks.length && d.columns.length) void fetchData(d);
   }, [fetchData]);
   useEffect(() => {
-    if (!restored) return;
-    const t = window.setTimeout(() => writeDraft(draft), 300);
-    return () => window.clearTimeout(t);
+    if (restored) writeDraft(draft);
   }, [draft, restored]);
   useEffect(() => {
     if (!restored) return;
     const t = window.setTimeout(() => writeLayoutPrefs(layout), 300);
-    return () => window.clearTimeout(t);
+    const flush = () => writeLayoutPrefs(layout);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener("pagehide", flush);
+    };
   }, [layout, restored]);
 
   const canUseInstitutions = features.can("equity-institutions");
