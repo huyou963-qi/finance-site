@@ -22,6 +22,10 @@ import {
   type EastmoneyUsProfile,
 } from "@/lib/equity/eastmoneyProfile";
 import {
+  fetchYahooCompanyProfile,
+  type YahooCompanyProfile,
+} from "@/lib/equity/yahooProfile";
+import {
   detectStatementProfile,
   readStatementLines,
   STATEMENT_PROFILE_NAMES,
@@ -38,6 +42,7 @@ export type CachedCompanyProfile = {
   version: 1;
   fetchedAt: string;
   fmpFetchedAt?: string | null;
+  yahooFetchedAt?: string | null;
   secFetchedAt?: string | null;
   eastmoneyFetchedAt?: string | null;
   legalNameEn?: string | null;
@@ -264,22 +269,26 @@ export function buildHeadquarters(
   fmp: FmpProfile | null,
   sec: SecCompanySubmissionsMeta | null,
   em: EastmoneyUsProfile | null,
+  yahoo: YahooCompanyProfile | null = null,
 ): string | null {
   const fmpParts = [fmp?.address, fmp?.city, fmp?.state, fmp?.country].filter(isNonEmpty);
   if (fmpParts.length >= 2) return fmpParts.join(", ");
+  const yahooParts = [yahoo?.address, yahoo?.city, yahoo?.state, yahoo?.country].filter(isNonEmpty);
+  if (yahooParts.length >= 2) return yahooParts.join(", ");
   if (sec?.businessAddress) {
     const b = sec.businessAddress;
     const secParts = [b.street1, b.city, b.stateOrCountry, b.zipCode].filter(isNonEmpty);
     if (secParts.length >= 2) return secParts.join(", ");
   }
   if (em?.officeAddress) return em.officeAddress;
-  return fmpParts[0] ?? null;
+  return fmpParts[0] ?? yahooParts[0] ?? null;
 }
 
 export function mergeCompanyProfile(
   existing: CachedCompanyProfile | null,
   inputs: {
     fmp: FmpProfile | null;
+    yahoo?: YahooCompanyProfile | null;
     sec: SecCompanySubmissionsMeta | null;
     eastmoney: EastmoneyUsProfile | null;
     translatedDescriptionZh?: string | null;
@@ -288,8 +297,9 @@ export function mergeCompanyProfile(
 ): CachedCompanyProfile {
   const nowIso = inputs.nowIso ?? new Date().toISOString();
   const { fmp, sec, eastmoney, translatedDescriptionZh } = inputs;
+  const yahoo = inputs.yahoo ?? null;
 
-  const descriptionEn = pickFirst(fmp?.description, existing?.descriptionEn);
+  const descriptionEn = pickFirst(fmp?.description, yahoo?.description, existing?.descriptionEn);
   const emDescZh = eastmoney?.descriptionZh ?? null;
   let descriptionZh = existing?.descriptionZh ?? null;
   let descriptionZhSource = existing?.descriptionZhSource ?? null;
@@ -303,6 +313,7 @@ export function mergeCompanyProfile(
 
   const website = pickFirst(
     sanitizeHttpUrl(fmp?.website),
+    sanitizeHttpUrl(yahoo?.website),
     sanitizeHttpUrl(sec?.website),
     sanitizeHttpUrl(eastmoney?.website),
     sanitizeHttpUrl(existing?.website),
@@ -310,6 +321,7 @@ export function mergeCompanyProfile(
   const irUrl = pickFirst(
     sanitizeHttpUrl(sec?.investorWebsite),
     sanitizeHttpUrl(fmp?.irUrl),
+    sanitizeHttpUrl(yahoo?.irUrl),
     sanitizeHttpUrl(existing?.irUrl),
     website,
   );
@@ -323,51 +335,73 @@ export function mergeCompanyProfile(
     version: 1,
     fetchedAt: nowIso,
     fmpFetchedAt: fmp ? nowIso : (existing?.fmpFetchedAt ?? null),
+    yahooFetchedAt: yahoo ? nowIso : (existing?.yahooFetchedAt ?? null),
     secFetchedAt: sec ? nowIso : (existing?.secFetchedAt ?? null),
     eastmoneyFetchedAt: eastmoney ? nowIso : (existing?.eastmoneyFetchedAt ?? null),
-    legalNameEn: pickFirst(fmp?.companyName, sec?.name, eastmoney?.nameEn, existing?.legalNameEn),
+    legalNameEn: pickFirst(
+      fmp?.companyName,
+      sec?.name,
+      yahoo?.companyName,
+      eastmoney?.nameEn,
+      existing?.legalNameEn,
+    ),
     nameZh: pickFirst(eastmoney?.nameZh, existing?.nameZh),
     shortNameZh: pickFirst(eastmoney?.shortNameZh, existing?.shortNameZh),
     descriptionEn,
     descriptionZh,
     descriptionZhSource,
-    ceo: pickFirst(fmp?.ceo, existing?.ceo),
+    ceo: pickFirst(fmp?.ceo, yahoo?.ceo, existing?.ceo),
     chairman: pickFirst(eastmoney?.chairman, existing?.chairman),
     fullTimeEmployees: pickFirst(
       fmp?.fullTimeEmployees,
+      yahoo?.fullTimeEmployees,
       eastmoney?.employees,
       existing?.fullTimeEmployees,
     ),
     ipoDate: pickFirst(fmp?.ipoDate, eastmoney?.listedDate, existing?.ipoDate),
     foundedDate: pickFirst(eastmoney?.foundedDate, existing?.foundedDate),
-    exchange: pickFirst(fmp?.exchange, sec?.exchanges?.[0], existing?.exchange),
-    exchangeFullName: pickFirst(fmp?.exchangeFullName, existing?.exchangeFullName),
-    currency: pickFirst(fmp?.currency, existing?.currency),
-    country: pickFirst(fmp?.country, existing?.country),
-    city: pickFirst(fmp?.city, sec?.businessAddress?.city, existing?.city),
-    state: pickFirst(fmp?.state, sec?.businessAddress?.stateOrCountry, existing?.state),
-    address: pickFirst(fmp?.address, sec?.businessAddress?.street1, existing?.address),
-    zip: pickFirst(fmp?.zip, sec?.businessAddress?.zipCode, existing?.zip),
+    exchange: pickFirst(fmp?.exchange, yahoo?.exchange, sec?.exchanges?.[0], existing?.exchange),
+    exchangeFullName: pickFirst(
+      fmp?.exchangeFullName,
+      yahoo?.exchangeFullName,
+      existing?.exchangeFullName,
+    ),
+    currency: pickFirst(fmp?.currency, yahoo?.currency, existing?.currency),
+    country: pickFirst(fmp?.country, yahoo?.country, existing?.country),
+    city: pickFirst(fmp?.city, yahoo?.city, sec?.businessAddress?.city, existing?.city),
+    state: pickFirst(
+      fmp?.state,
+      yahoo?.state,
+      sec?.businessAddress?.stateOrCountry,
+      existing?.state,
+    ),
+    address: pickFirst(
+      fmp?.address,
+      yahoo?.address,
+      sec?.businessAddress?.street1,
+      existing?.address,
+    ),
+    zip: pickFirst(fmp?.zip, yahoo?.zip, sec?.businessAddress?.zipCode, existing?.zip),
     headquarters: pickFirst(
-      buildHeadquarters(fmp, sec, eastmoney),
+      buildHeadquarters(fmp, sec, eastmoney, yahoo),
       existing?.headquarters,
     ),
     incorporatedZh: pickFirst(eastmoney?.incorporatedZh, existing?.incorporatedZh),
-    phone: pickFirst(fmp?.phone, sec?.phone, eastmoney?.phone, existing?.phone),
+    phone: pickFirst(fmp?.phone, yahoo?.phone, sec?.phone, eastmoney?.phone, existing?.phone),
     website,
     irUrl,
     isin: pickFirst(fmp?.isin, eastmoney?.isin, existing?.isin),
     cusip: pickFirst(fmp?.cusip, existing?.cusip),
     ein: pickFirst(sec?.ein, existing?.ein),
-    beta: pickFirst(fmp?.beta, existing?.beta),
-    lastDividend: pickFirst(fmp?.lastDividend, existing?.lastDividend),
-    range52w: pickFirst(fmp?.range, existing?.range52w),
-    isAdr: fmp?.isAdr ?? existing?.isAdr ?? null,
-    isEtf: fmp?.isEtf ?? existing?.isEtf ?? null,
-    isFund: fmp?.isFund ?? existing?.isFund ?? null,
+    beta: pickFirst(fmp?.beta, yahoo?.beta, existing?.beta),
+    lastDividend: pickFirst(fmp?.lastDividend, yahoo?.lastDividend, existing?.lastDividend),
+    range52w: pickFirst(fmp?.range, yahoo?.range, existing?.range52w),
+    isAdr: fmp?.isAdr ?? yahoo?.isAdr ?? existing?.isAdr ?? null,
+    isEtf: fmp?.isEtf ?? yahoo?.isEtf ?? existing?.isEtf ?? null,
+    isFund: fmp?.isFund ?? yahoo?.isFund ?? existing?.isFund ?? null,
     isActivelyTrading: fmp?.isActivelyTrading ?? existing?.isActivelyTrading ?? null,
-    fmpSector: pickFirst(fmp?.sector, existing?.fmpSector),
-    fmpIndustry: pickFirst(fmp?.industry, existing?.fmpIndustry),
+    fmpSector: pickFirst(fmp?.sector, yahoo?.sector, existing?.fmpSector),
+    fmpIndustry: pickFirst(fmp?.industry, yahoo?.industry, existing?.fmpIndustry),
     eastmoneyIndustryZh: pickFirst(eastmoney?.industryZh, existing?.eastmoneyIndustryZh),
     sic: pickFirst(sec?.sic, existing?.sic),
     sicDescription: pickFirst(sec?.sicDescription, existing?.sicDescription),
@@ -385,13 +419,15 @@ export function mergeCompanyProfile(
 export type ProfileRefreshDiagnostics = {
   fmpOk: boolean;
   fmpError?: string;
+  yahooOk: boolean;
+  yahooError?: string;
   secOk: boolean;
   eastmoneyOk: boolean;
   translatedOk: boolean;
 };
 
 /**
- * 主动拉取 FMP + SEC + 东方财富（+ 必要时兜底翻译）并合并落库到 mds.equity_security。
+ * 主动拉取 FMP / Yahoo Finance + SEC + 东方财富（+ 必要时兜底翻译）并合并落库到 mds.equity_security。
  * 供页面按需懒回补与 scripts/equity/sync-profiles.ts 批量预热共用。
  */
 export async function refreshAndPersistCompanyProfile(
@@ -402,6 +438,10 @@ export async function refreshAndPersistCompanyProfile(
     existingSector?: string | null;
     force?: boolean;
     skipFmp?: boolean;
+    skipYahoo?: boolean;
+    skipSec?: boolean;
+    skipEastmoney?: boolean;
+    skipTranslate?: boolean;
     onDiagnostics?: (diag: ProfileRefreshDiagnostics) => void;
   } = {},
 ): Promise<CachedCompanyProfile | null> {
@@ -410,47 +450,72 @@ export async function refreshAndPersistCompanyProfile(
 
   const run = async (): Promise<CachedCompanyProfile | null> => {
     let fmpError: string | undefined;
+    let yahooError: string | undefined;
+
     const fmpTask = options.skipFmp
       ? Promise.resolve(null)
       : fetchFmpProfile(sym).catch((e) => {
           fmpError = e instanceof Error ? e.message : String(e);
           return null;
         });
-    const secTask = options.existingCik
-      ? fetchSecCompanySubmissionsMeta(options.existingCik).catch(() => null)
-      : Promise.resolve(null);
+    const secTask =
+      options.skipSec || !options.existingCik
+        ? Promise.resolve(null)
+        : fetchSecCompanySubmissionsMeta(options.existingCik).catch(() => null);
 
     const [fmp, secInitial] = await Promise.all([fmpTask, secTask]);
     // 若库里原本无 CIK 但 FMP 返回了 CIK，再补一次 SEC 元数据
     const sec =
       secInitial ??
-      (fmp?.cik ? await fetchSecCompanySubmissionsMeta(fmp.cik).catch(() => null) : null);
+      (!options.skipSec && fmp?.cik
+        ? await fetchSecCompanySubmissionsMeta(fmp.cik).catch(() => null)
+        : null);
 
-    const exchangeHint = fmp?.exchange ?? sec?.exchanges?.[0] ?? existingProfile?.exchange ?? null;
-    const eastmoney = await fetchEastmoneyUsProfile(sym, exchangeHint).catch(() => null);
+    // FMP 缺失或未返回英文简介时，自动用 Yahoo Finance quoteSummary 补齐英文简介/CEO/Beta/52周区间
+    const needYahoo = !options.skipYahoo && (!fmp || !fmp.description);
+    const yahoo = needYahoo
+      ? await fetchYahooCompanyProfile(sym).catch((e) => {
+          yahooError = e instanceof Error ? e.message : String(e);
+          return null;
+        })
+      : null;
 
-    // 仅在东方财富无中文简介、已有缓存也无有效中文简介、且拿到了 FMP 英文简介时触发兜底翻译
+    const exchangeHint =
+      fmp?.exchange ?? yahoo?.exchange ?? sec?.exchanges?.[0] ?? existingProfile?.exchange ?? null;
+    const eastmoney = options.skipEastmoney
+      ? null
+      : await fetchEastmoneyUsProfile(sym, exchangeHint).catch(() => null);
+
+    // 仅在东方财富无中文简介、已有缓存也无有效中文简介、且拿到了英文简介时触发兜底翻译
     let translatedDescriptionZh: string | null = null;
-    const candidateEn = fmp?.description ?? existingProfile?.descriptionEn ?? null;
-    if (!eastmoney?.descriptionZh && !existingProfile?.descriptionZh && candidateEn) {
+    const candidateEn = fmp?.description ?? yahoo?.description ?? existingProfile?.descriptionEn ?? null;
+    if (
+      !options.skipTranslate &&
+      !eastmoney?.descriptionZh &&
+      !existingProfile?.descriptionZh &&
+      candidateEn
+    ) {
       translatedDescriptionZh = await translateEnToZh(candidateEn).catch(() => null);
     }
 
     options.onDiagnostics?.({
       fmpOk: Boolean(fmp),
       fmpError,
+      yahooOk: Boolean(yahoo),
+      yahooError,
       secOk: Boolean(sec),
       eastmoneyOk: Boolean(eastmoney),
       translatedOk: Boolean(translatedDescriptionZh),
     });
 
-    if (!fmp && !sec && !eastmoney && !translatedDescriptionZh) {
+    if (!fmp && !yahoo && !sec && !eastmoney && !translatedDescriptionZh) {
       failedCooldown.set(sym, Date.now());
       return existingProfile;
     }
 
     const merged = mergeCompanyProfile(existingProfile, {
       fmp,
+      yahoo,
       sec,
       eastmoney,
       translatedDescriptionZh,
@@ -467,8 +532,11 @@ export async function refreshAndPersistCompanyProfile(
     const asOf = new Date();
     asOf.setUTCHours(0, 0, 0, 0);
     const paddedCik = (fmp?.cik ?? sec?.cik)?.replace(/\D/g, "").padStart(10, "0") ?? undefined;
-    // 只在原本没有 GICS sector 时才回写 FMP 归一 sector，绝不覆盖标普 500 官方 GICS
-    const fallbackSector = !options.existingSector ? normalizeGicsSector(fmp?.sector) : null;
+    // 只在原本没有 GICS sector 时才回写 FMP/Yahoo 归一 sector，绝不覆盖标普 500 官方 GICS
+    const fallbackSector = !options.existingSector
+      ? normalizeGicsSector(fmp?.sector ?? yahoo?.sector)
+      : null;
+    const freshMarketCap = fmp?.marketCap ?? yahoo?.marketCap;
 
     await prisma.equitySecurity.update({
       where: { symbol: sym },
@@ -478,8 +546,8 @@ export async function refreshAndPersistCompanyProfile(
         ...(merged.cusip ? { cusip: merged.cusip } : {}),
         ...(merged.website ? { website: merged.website } : {}),
         ...(merged.irUrl ? { irUrl: merged.irUrl } : {}),
-        ...(fmp?.marketCap != null
-          ? { marketCap: fmp.marketCap, marketCapAsOf: asOf }
+        ...(freshMarketCap != null
+          ? { marketCap: freshMarketCap, marketCapAsOf: asOf }
           : {}),
         ...(fallbackSector ? { gicsSector: fallbackSector } : {}),
       },
@@ -672,6 +740,7 @@ export async function loadStockOverview(
 
   const sources: string[] = [];
   if (profile?.fmpFetchedAt) sources.push("FMP");
+  if (profile?.yahooFetchedAt) sources.push("Yahoo Finance");
   if (profile?.secFetchedAt || cik) sources.push("SEC EDGAR");
   if (profile?.eastmoneyFetchedAt) sources.push("Eastmoney");
 

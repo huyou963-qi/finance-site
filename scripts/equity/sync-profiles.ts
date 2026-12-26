@@ -1,11 +1,11 @@
 /**
- * 批量回填美股公司基本信息档案（FMP + SEC EDGAR + 东方财富美股 F10 + 兜底翻译），
+ * 批量回填美股公司基本信息档案（FMP / Yahoo Finance + SEC EDGAR + 东方财富美股 F10 + 兜底翻译），
  * 写入 mds.equity_security.metadata.companyProfile 并同步回写 website / irUrl / cusip / marketCap。
  *
  * Usage:
- *   npm run equity:sync-profiles                                       # 默认 40 家
- *   npm run equity:sync-profiles -- --with-data --all --skip-fresh     # 全部已有数据的公司（可断点续跑）
- *   npm run equity:sync-profiles -- --with-data --limit=200 --concurrency=3
+ *   npm run equity:sync-profiles                                                     # 默认 40 家
+ *   npm run equity:sync-profiles -- --with-data --all --skip-fresh                   # 全部已有数据的公司（可断点续跑）
+ *   npm run equity:sync-profiles -- --with-data --missing-en --all --skip-fmp --skip-sec --skip-eastmoney --skip-translate --concurrency=3
  *   npm run equity:sync-profiles -- --only-missing --limit=100
  *   npm run equity:sync-profiles -- --symbols=IBKR,AAPL,MSFT
  */
@@ -74,8 +74,13 @@ async function main() {
   const runAll = hasFlag("--all");
   const withData = hasFlag("--with-data");
   const onlyMissing = hasFlag("--only-missing");
+  const missingEn = hasFlag("--missing-en");
   const skipFresh = hasFlag("--skip-fresh");
   const skipFmpFlag = hasFlag("--skip-fmp");
+  const skipYahooFlag = hasFlag("--skip-yahoo");
+  const skipSecFlag = hasFlag("--skip-sec");
+  const skipEastmoneyFlag = hasFlag("--skip-eastmoney");
+  const skipTranslateFlag = hasFlag("--skip-translate");
   const symbolsArg = argValue("--symbols");
   const limitRaw = argValue("--limit");
   const limit = runAll ? null : Math.max(1, Number(limitRaw ?? 40) || 40);
@@ -106,34 +111,55 @@ async function main() {
     });
   }
 
-  const totalBeforeSkip = candidates.length;
-  if (skipFresh) {
+  const totalMatched = candidates.length;
+  if (missingEn) {
+    candidates = candidates.filter((row) => {
+      const cached = readCachedCompanyProfile(row.metadata);
+      return !cached?.descriptionEn;
+    });
+  } else if (skipFresh) {
     candidates = candidates.filter((row) => !isProfileFresh(readCachedCompanyProfile(row.metadata)));
   }
+  const skipped = totalMatched - candidates.length;
   if (withData && limit != null && candidates.length > limit) {
     candidates = candidates.slice(0, limit);
   }
 
   console.log(
     JSON.stringify({
-      mode: symbolsArg ? "symbols" : withData ? "with-data" : onlyMissing ? "only-missing" : "default",
-      totalMatched: totalBeforeSkip,
-      skippedFresh: totalBeforeSkip - candidates.length,
+      mode: symbolsArg
+        ? "symbols"
+        : missingEn
+          ? "with-data:missing-en"
+          : withData
+            ? "with-data"
+            : onlyMissing
+              ? "only-missing"
+              : "default",
+      totalMatched,
+      skipped,
       toProcess: candidates.length,
       concurrency,
       delayMs,
       skipFmp: skipFmpFlag,
+      skipYahoo: skipYahooFlag,
+      skipSec: skipSecFlag,
+      skipEastmoney: skipEastmoneyFlag,
+      skipTranslate: skipTranslateFlag,
     }),
   );
 
   let ok = 0;
   let fail = 0;
   let fmpOk = 0;
+  let yahooOk = 0;
+  let yahooDescOk = 0;
   let secOk = 0;
   let emOk = 0;
   let translatedOk = 0;
   let fmpCircuitOpen = skipFmpFlag;
   let consecutiveFmpQuotaErrors = 0;
+  let consecutiveYahooRateLimits = 0;
   let done = 0;
   let cursor = 0;
   const startedAt = Date.now();
@@ -151,6 +177,10 @@ async function main() {
           existingSector: row.gicsSector,
           force: true,
           skipFmp: fmpCircuitOpen,
+          skipYahoo: skipYahooFlag,
+          skipSec: skipSecFlag,
+          skipEastmoney: skipEastmoneyFlag,
+          skipTranslate: skipTranslateFlag,
           onDiagnostics: (d) => {
             diag = d;
           },
@@ -165,14 +195,26 @@ async function main() {
             if (!fmpCircuitOpen && consecutiveFmpQuotaErrors >= 5) {
               fmpCircuitOpen = true;
               console.warn(
-                `[sync-profiles] FMP 连续触发限流/配额(${d.fmpError})，自动熔断 FMP 并继续使用 SEC EDGAR + 东方财富回填剩余标的`,
+                `[sync-profiles] FMP 连续触发限流/配额(${d.fmpError})，自动熔断 FMP 并改用 Yahoo Finance + SEC EDGAR + 东方财富继续回填`,
               );
+            }
+          }
+          if (d.yahooOk) {
+            yahooOk += 1;
+            consecutiveYahooRateLimits = 0;
+          } else if (d.yahooError && /429/.test(d.yahooError)) {
+            consecutiveYahooRateLimits += 1;
+            if (consecutiveYahooRateLimits >= 3) {
+              console.warn(`[sync-profiles] Yahoo 触发 429，短暂退避 15 秒...`);
+              await sleep(15_000);
+              consecutiveYahooRateLimits = 0;
             }
           }
           if (d.secOk) secOk += 1;
           if (d.eastmoneyOk) emOk += 1;
           if (d.translatedOk) translatedOk += 1;
         }
+        if (profile?.descriptionEn) yahooDescOk += 1;
         if (!profile) {
           fail += 1;
         } else {
@@ -189,7 +231,7 @@ async function main() {
         const ratePerMin = done / elapsedMin;
         const etaMin = ratePerMin > 0 ? (candidates.length - done) / ratePerMin : 0;
         console.log(
-          `[${done}/${candidates.length}] ok=${ok} fail=${fail} fmp=${fmpOk} sec=${secOk} em=${emOk} tr=${translatedOk} fmpPaused=${fmpCircuitOpen} rate=${ratePerMin.toFixed(1)}/min eta=${etaMin.toFixed(1)}m`,
+          `[${done}/${candidates.length}] ok=${ok} fail=${fail} descEn=${yahooDescOk} fmp=${fmpOk} yahoo=${yahooOk} sec=${secOk} em=${emOk} tr=${translatedOk} rate=${ratePerMin.toFixed(1)}/min eta=${etaMin.toFixed(1)}m`,
         );
       }
       if (delayMs > 0) await sleep(delayMs);
@@ -204,7 +246,9 @@ async function main() {
         attempted: candidates.length,
         ok,
         fail,
+        descEnFilled: yahooDescOk,
         fmpOk,
+        yahooOk,
         secOk,
         emOk,
         translatedOk,

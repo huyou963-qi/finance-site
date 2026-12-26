@@ -14,6 +14,7 @@ import {
   eastmoneySuffixOrder,
   splitTextChunks,
 } from "./eastmoneyProfile";
+import { normalizeYahooSymbol, parseYahooQuoteSummary } from "./yahooProfile";
 
 test("sanitizeHttpUrl allows safe http/https and prefixes bare domains", () => {
   assert.equal(sanitizeHttpUrl("https://www.interactivebrokers.com"), "https://www.interactivebrokers.com/");
@@ -194,4 +195,60 @@ test("eastmoney helpers order suffixes by exchange and split long text chunks", 
   const chunks = splitTextChunks("First sentence. Second sentence. Third sentence.", 25);
   assert.equal(chunks.length, 3);
   assert.equal(chunks[0], "First sentence.");
+});
+
+test("parseYahooQuoteSummary extracts English description, CEO, beta, and 52w range", () => {
+  assert.equal(normalizeYahooSymbol("BRK.B"), "BRK-B");
+  const parsed = parseYahooQuoteSummary("SOFI", {
+    quoteSummary: {
+      result: [
+        {
+          assetProfile: {
+            longBusinessSummary: "SoFi Technologies provides digital financial services.",
+            sector: "Financial Services",
+            industry: "Credit Services",
+            fullTimeEmployees: 6100,
+            website: "https://www.sofi.com",
+            address1: "234 1st Street",
+            city: "San Francisco",
+            state: "CA",
+            country: "United States",
+            companyOfficers: [
+              { name: "Mr. Anthony J.  Noto", title: "CEO & Director" },
+            ],
+          },
+          summaryDetail: {
+            beta: { raw: 2.283 },
+            dividendRate: { raw: 0.5 },
+            fiftyTwoWeekLow: { raw: 11.7 },
+            fiftyTwoWeekHigh: { raw: 29.86 },
+          },
+          price: {
+            longName: "SoFi Technologies, Inc.",
+            exchangeName: "NasdaqGS",
+            currency: "USD",
+            marketCap: { raw: 17339146240 },
+            quoteType: "EQUITY",
+          },
+        },
+      ],
+    },
+  });
+  assert.ok(parsed);
+  assert.equal(parsed.description, "SoFi Technologies provides digital financial services.");
+  assert.equal(parsed.ceo, "Mr. Anthony J. Noto");
+  assert.equal(parsed.exchange, "NASDAQ");
+  assert.equal(parsed.range, "11.7-29.86");
+  assert.equal(parsed.beta, 2.283);
+
+  const merged = mergeCompanyProfile(null, {
+    fmp: null,
+    yahoo: parsed,
+    sec: null,
+    eastmoney: null,
+  });
+  assert.equal(merged.descriptionEn, "SoFi Technologies provides digital financial services.");
+  assert.equal(merged.ceo, "Mr. Anthony J. Noto");
+  assert.equal(merged.beta, 2.283);
+  assert.equal(merged.range52w, "11.7-29.86");
 });
