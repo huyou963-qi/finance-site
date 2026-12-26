@@ -253,6 +253,7 @@ const FLOW_CONCEPTS = {
   netIncome: ["NetIncomeLoss", "ProfitLoss", "NetIncomeLossAvailableToCommonStockholdersBasic"],
   eps: [
     "EarningsPerShareDiluted",
+    "EarningsPerShareBasicAndDiluted",
     "EarningsPerShareBasic",
     // Limited partnerships (e.g. AB) report unit EPS, not common-share EPS.
     "NetIncomeLossPerOutstandingLimitedPartnershipUnitDiluted",
@@ -294,6 +295,9 @@ const INSTANT_CONCEPTS = {
     "DebtAndCapitalLeaseObligations",
     "DebtLongtermAndShorttermCombinedAmount",
     "LongTermNotesPayable",
+    "SeniorLongTermNotes",
+    "MediumTermNotes",
+    "SubordinatedDebt",
     "ConvertibleLongTermNotesPayable",
     "UnsecuredLongTermDebt",
     "LongTermLineOfCredit",
@@ -1256,6 +1260,7 @@ function statementLineSeries(
     "interestExpense",
     "pretaxIncome",
     "netInterestIncome",
+    "epsBasic",
   ]);
   for (const [code, tags] of Object.entries(STATEMENT_LINE_TAGS)) {
     const kind = statementLineKind(code);
@@ -1287,16 +1292,17 @@ function statementLineSeries(
         // 如 FTV/AVY/CTAS/GRMN/MCK），未单报合计数；同期同申报两者均有值时精确求和。
         const buildDepSum = (
           src: Record<string, SecConcept>,
+          depTag: "Depreciation" | "CostOfGoodsAndServicesSoldDepreciation",
           amortTag: "AmortizationOfIntangibleAssets" | "AdjustmentForAmortization",
           px?: Record<string, SecConcept>,
         ): FlowQuarter[] => {
           const amortPts = nonNegativePoints(src[amortTag]?.units?.USD ?? []);
           const pxAmortPts = px ? nonNegativePoints(px[amortTag]?.units?.USD ?? []) : undefined;
           const sameFilingSum = quarterlyFlowSeries(
-            reportedDurationSum(src.Depreciation?.units?.USD ?? [], amortPts),
-            px ? reportedDurationSum(px.Depreciation?.units?.USD ?? [], pxAmortPts ?? []) : undefined,
+            reportedDurationSum(src[depTag]?.units?.USD ?? [], amortPts),
+            px ? reportedDurationSum(px[depTag]?.units?.USD ?? [], pxAmortPts ?? []) : undefined,
           );
-          const depQ = pickFlowQuarterSeries(src, ["Depreciation"], ["USD"], { prefixGaap: px });
+          const depQ = pickFlowQuarterSeries(src, [depTag], ["USD"], { prefixGaap: px });
           const amortQ = quarterlyFlowSeries(amortPts, pxAmortPts);
           const quarterSum = depQ.length && amortQ.length ? sumFlowSeries(depQ, amortQ) : [];
           if (!sameFilingSum.length) return quarterSum;
@@ -1304,10 +1310,14 @@ function statementLineSeries(
           for (const q of quarterSum) if (!byEnd.has(q.end)) byEnd.set(q.end, q);
           return [...byEnd.values()].sort((a, b) => a.end.localeCompare(b.end));
         };
-        const depPlusAmort = buildDepSum(gaap, "AmortizationOfIntangibleAssets", prefixGaap);
-        const equivDepPlusAmort = equivalenceGaap ? buildDepSum(equivalenceGaap, "AmortizationOfIntangibleAssets") : undefined;
-        const depPlusAdj = buildDepSum(gaap, "AdjustmentForAmortization", prefixGaap);
-        const equivDepPlusAdj = equivalenceGaap ? buildDepSum(equivalenceGaap, "AdjustmentForAmortization") : undefined;
+        const depPlusAmort = buildDepSum(gaap, "Depreciation", "AmortizationOfIntangibleAssets", prefixGaap);
+        const equivDepPlusAmort = equivalenceGaap ? buildDepSum(equivalenceGaap, "Depreciation", "AmortizationOfIntangibleAssets") : undefined;
+        const depPlusAdj = buildDepSum(gaap, "Depreciation", "AdjustmentForAmortization", prefixGaap);
+        const equivDepPlusAdj = equivalenceGaap ? buildDepSum(equivalenceGaap, "Depreciation", "AdjustmentForAmortization") : undefined;
+        const cogsDepPlusAmort = buildDepSum(gaap, "CostOfGoodsAndServicesSoldDepreciation", "AmortizationOfIntangibleAssets", prefixGaap);
+        const equivCogsDepPlusAmort = equivalenceGaap
+          ? buildDepSum(equivalenceGaap, "CostOfGoodsAndServicesSoldDepreciation", "AmortizationOfIntangibleAssets")
+          : undefined;
         extraSeries = [];
         extraEquivSeries = [];
         extraStrictOnly = [];
@@ -1319,6 +1329,11 @@ function statementLineSeries(
         if (depPlusAdj.length) {
           extraSeries.push(depPlusAdj);
           extraEquivSeries.push(equivDepPlusAdj);
+          extraStrictOnly.push(false);
+        }
+        if (cogsDepPlusAmort.length) {
+          extraSeries.push(cogsDepPlusAmort);
+          extraEquivSeries.push(equivCogsDepPlusAmort);
           extraStrictOnly.push(false);
         }
         // 当公司有摊销但现行 DepreciationDepletionAndAmortization 实际与 Depreciation 完全一致（如 F: 5737M===5737M），
@@ -1701,7 +1716,51 @@ function normalizeQuarters(
   for (const q of parentIncome) if (!niDates.has(q.end)) niQ.push(q);
   for (const q of quarterlyFlowSeries(statement.netIncome)) if (!niQ.some(p => p.end === q.end)) niQ.push(q);
   niQ.sort((a, b) => a.end.localeCompare(b.end));
-  const epsQ = flowSeries(FLOW_CONCEPTS.eps, ["USD/shares", "pure"]);
+  const epsQ = pickFlowQuarterSeries(gaap, FLOW_CONCEPTS.eps, ["USD/shares", "pure"], {
+    equivalenceGaap,
+    prefixGaap,
+    allowDisjointTagSwitch: true,
+    preferDeeperFresh: true,
+  });
+  // 持续经营每股收益兜底（覆盖 MNST/VRSN/GD/ABNB/WEC/REG/TAP/KIM/CAH 等仅报 ContinuingOperations EPS 的公司）：
+  // 1) 同申报同时披露持续+终止经营每股收益时直接求和得到完整 EPS；
+  // 2) 当季无终止经营（discontinuedOperations 缺失或为 0）时，持续经营 EPS 与完整 EPS 完全等价。
+  const contDilEpsQ = pickFlowQuarterSeries(
+    gaap,
+    ["IncomeLossFromContinuingOperationsPerDilutedShare"],
+    ["USD/shares", "pure"],
+    { equivalenceGaap, prefixGaap },
+  );
+  const contPlusDiscDilEpsQ = quarterlyFlowSeries(
+    reportedDurationSum(
+      pickUnitPoints(gaap.IncomeLossFromContinuingOperationsPerDilutedShare, ["USD/shares"]),
+      pickUnitPoints(gaap.IncomeLossFromDiscontinuedOperationsNetOfTaxPerDilutedShare, ["USD/shares"]),
+    ),
+    prefixGaap
+      ? reportedDurationSum(
+          pickUnitPoints(prefixGaap.IncomeLossFromContinuingOperationsPerDilutedShare, ["USD/shares"]),
+          pickUnitPoints(prefixGaap.IncomeLossFromDiscontinuedOperationsNetOfTaxPerDilutedShare, ["USD/shares"]),
+        )
+      : undefined,
+  );
+  const contBasicEpsQ = pickFlowQuarterSeries(
+    gaap,
+    ["IncomeLossFromContinuingOperationsPerBasicShare"],
+    ["USD/shares", "pure"],
+    { equivalenceGaap, prefixGaap },
+  );
+  const contPlusDiscBasicEpsQ = quarterlyFlowSeries(
+    reportedDurationSum(
+      pickUnitPoints(gaap.IncomeLossFromContinuingOperationsPerBasicShare, ["USD/shares"]),
+      pickUnitPoints(gaap.IncomeLossFromDiscontinuedOperationsNetOfTaxPerBasicShare, ["USD/shares"]),
+    ),
+    prefixGaap
+      ? reportedDurationSum(
+          pickUnitPoints(prefixGaap.IncomeLossFromContinuingOperationsPerBasicShare, ["USD/shares"]),
+          pickUnitPoints(prefixGaap.IncomeLossFromDiscontinuedOperationsNetOfTaxPerBasicShare, ["USD/shares"]),
+        )
+      : undefined,
+  );
   const ocfQ = flowSeries(FLOW_CONCEPTS.ocf, ["USD"]);
   // 明确总额优先；仅两部分在同一申报同时披露时合成全集团现金流。
   // 保留原有仅持续经营映射的回退，不把缺失的终止经营现金流推定为零。
@@ -1731,6 +1790,18 @@ function normalizeQuarters(
               : issuerCik === 1751788 ? ["PaymentsToAcquireMachineryAndEquipment"]
                 : issuerCik === 1539838 ? ["PaymentsToExploreAndDevelopOilAndGasProperties"]
                 : [1841666, 6769].includes(issuerCik) ? ["PaymentsToExploreAndDevelopOilAndGasProperties"] : [];
+  const singleCapexRoles = STATEMENT_CAPEX_ROLES[issuerCik];
+  if (singleCapexRoles?.length === 1 && issuerCik !== 1705696) {
+    for (const tag of singleCapexRoles[0]!) {
+      if (
+        gaap[tag] &&
+        !(FLOW_CONCEPTS.capex as readonly string[]).includes(tag) &&
+        !capexAliases.includes(tag)
+      ) {
+        capexAliases.push(tag);
+      }
+    }
+  }
   const capexGaap = { ...gaap };
   const capexEqGaap = equivalenceGaap ? { ...equivalenceGaap } : undefined;
   const reportedCapex = issuerReportedCashCapex(facts);
@@ -1850,6 +1921,78 @@ function normalizeQuarters(
     allowDisjointTagSwitch: true,
     preferDeeperFresh: true,
   });
+  // 非分期/REIT 资产负债表兜底（仅当主长期债务标签缺失时生效，严防重复计数）：
+  // 覆盖 SeniorNotes 单工具发行人（EA/VRSN）与分列有担保/无担保/票据/信贷额度的 REIT（O/DLR/BXP/FRT/KIM/EQR/EXR/MAA/ESS）。
+  const debtInst = (tag: string) => instantSeries(pickUnitPoints(gaap[tag], ["USD"]));
+  const seniorNotesAt = debtInst("SeniorNotes");
+  const notesPayableAt = debtInst("NotesPayable");
+  const loansPayableAt = debtInst("LoansPayable");
+  const securedDebtAt = debtInst("SecuredDebt");
+  const unsecuredDebtAt = debtInst("UnsecuredDebt");
+  const lineOfCreditAt = debtInst("LineOfCredit");
+  const otherBorrowingsAt = debtInst("OtherBorrowings");
+  const otherNotesPayableAt = debtInst("OtherNotesPayable");
+  const convertibleDebtAt = debtInst("ConvertibleDebt");
+  const eqLtDebtForCheck = equivalenceGaap
+    ? pickInstantSeries(equivalenceGaap, ltDebtTags, ["USD"], undefined, { allowDisjointTagSwitch: true })
+    : ltDebtAt;
+  const eqNotesPayableForCheck = equivalenceGaap
+    ? instantSeries(pickUnitPoints(equivalenceGaap.NotesPayable, ["USD"]))
+    : notesPayableAt;
+  const notesPayableMatchesLtDebt = (() => {
+    for (const [end, np] of eqNotesPayableForCheck) {
+      const lt = eqLtDebtForCheck.get(end);
+      if (lt && lt.val > 0 && np.val > 0 && Math.abs(np.val - lt.val) <= Math.max(1, lt.val) * 0.03) {
+        return true;
+      }
+    }
+    return false;
+  })();
+  const resolveFallbackLongTermDebt = (end: string): InstantPoint | null => {
+    const pos = (m: Map<string, InstantPoint>): InstantPoint | null => {
+      const p = m.get(end);
+      return p && Number.isFinite(p.val) && p.val >= 0 ? p : null;
+    };
+    const sn = pos(seniorNotesAt);
+    const np = pos(notesPayableAt);
+    const lp = pos(loansPayableAt);
+    const sec = pos(securedDebtAt);
+    const unsec = pos(unsecuredDebtAt);
+    const loc = pos(lineOfCreditAt);
+    const ob = pos(otherBorrowingsAt);
+    const onp = pos(otherNotesPayableAt);
+    const conv = pos(convertibleDebtAt);
+    const sumPts = (parts: (InstantPoint | null)[]): InstantPoint | null => {
+      const valid = parts.filter((p): p is InstantPoint => p != null);
+      if (!valid.length) return null;
+      return {
+        val: valid.reduce((s, p) => s + p.val, 0),
+        firstFiled: maxFiled(...valid.map((p) => p.firstFiled)),
+        filed: maxFiled(...valid.map((p) => p.filed ?? "")),
+      };
+    };
+    // Case A: NotesPayable === SecuredDebt + UnsecuredDebt（如 MAA），NotesPayable 即完整总额
+    if (np && sec && unsec && Math.abs(np.val - (sec.val + unsec.val)) <= Math.max(1, np.val) * 0.03) {
+      return np;
+    }
+    // Case B: 仅分列 UnsecuredDebt + SecuredDebt（如 ESS）
+    if (unsec && sec && !sn && !np) {
+      return sumPts([unsec, sec, loc, lp, ob, onp, conv]);
+    }
+    // Case C: SeniorNotes 存在（如 EA/VRSN/DLR/BXP/EXR/FRT）；若 UnsecuredDebt 或 NotesPayable 与 SeniorNotes 等值则去重
+    if (sn) {
+      const dedupUnsec = unsec && Math.abs(unsec.val - sn.val) <= Math.max(1, sn.val) * 0.03 ? null : unsec;
+      const dedupNp = np && Math.abs(np.val - sn.val) <= Math.max(1, sn.val) * 0.03 ? null : np;
+      return sumPts([sn, dedupUnsec, sec, loc, ob, onp, conv, dedupNp, lp]);
+    }
+    // Case D: NotesPayable 存在（如 KIM/EQR/O）；若 NotesPayable 在年报中已印证等于 LongTermDebt（KIM）则不叠加 SecuredDebt
+    if (np) {
+      if (notesPayableMatchesLtDebt) return np;
+      const dedupUnsec = unsec && Math.abs(unsec.val - np.val) <= Math.max(1, np.val) * 0.03 ? null : unsec;
+      return sumPts([np, dedupUnsec, sec, lp, loc, ob, onp, conv]);
+    }
+    return null;
+  };
   const cashAt = pickInstantSeries(gaap, INSTANT_CONCEPTS.cash, ["USD"], equivalenceGaap, {
     allowDisjointTagSwitch: true,
     preferDeeperFresh: true,
@@ -1920,10 +2063,7 @@ function normalizeQuarters(
     const divHit = flowAt(divQ, q.end);
     const buybackHit = flowAt(buybackQ, q.end);
     const epsIdx = epsQ.findIndex((r) => r.end === q.end);
-    const epsHit = epsIdx >= 0 ? epsQ[epsIdx]! : null;
-    const isDerivedEps = epsHit?.derived ?? false;
-    epsDerived.push(isDerivedEps);
-
+    let epsHit = epsIdx >= 0 ? epsQ[epsIdx]! : null;
     const assetsPt = assetsAt.get(q.end) ?? null;
     const totalEqPtForFallback = totalEquityAt.get(q.end) ?? null;
     const nciPtForFallback = nciAt.get(q.end) ?? null;
@@ -1940,7 +2080,8 @@ function normalizeQuarters(
         : totalEqPtForFallback;
     }
     const liabPt = liabAt.get(q.end) ?? null;
-    const ltDebtPt = ltDebtAt.get(q.end) ?? null;
+    const primaryLtDebtPt = ltDebtAt.get(q.end) ?? null;
+    const ltDebtPt = primaryLtDebtPt ?? resolveFallbackLongTermDebt(q.end);
     const cashPt = cashAt.get(q.end) ?? null;
     // 期末流通股优先级：① GAAP 流通股 → ② 封面 DEI 流通股 → ③ Issued − Treasury（禁止裸用 Issued）
     // 收集全部可用候选；若靠前候选未通过交叉校验（如 10-K 误把 Issued 标成 Outstanding、或季后 M&A 致封面股数偏移），
@@ -1968,6 +2109,20 @@ function normalizeQuarters(
     let sharesPt: InstantPoint | null = shareCandidates[0]?.pt ?? null;
     let sharesSource: SharesSource | null = shareCandidates[0]?.source ?? null;
     const lines = quarterLines(lineSeries, q.end, revenue);
+    const noDiscOps = lines.discontinuedOperations == null || Math.abs(lines.discontinuedOperations) < 1;
+    if (!epsHit) {
+      epsHit = flowAt(contPlusDiscDilEpsQ, q.end)
+        ?? (noDiscOps ? flowAt(contDilEpsQ, q.end) ?? flowAt(contBasicEpsQ, q.end) : null);
+    }
+    if (lines.epsBasic == null) {
+      const basicFallback = flowAt(contPlusDiscBasicEpsQ, q.end)
+        ?? (noDiscOps ? flowAt(contBasicEpsQ, q.end) : null);
+      if (basicFallback != null) {
+        lines.epsBasic = Math.round(basicFallback.val * 1e6) / 1e6;
+      }
+    }
+    const isDerivedEps = epsHit?.derived ?? false;
+    epsDerived.push(isDerivedEps);
     // 利润表跨期重述对齐：营收在后续年报（>90天）被大幅重述（>10%，如终止经营剥离 DLTR/HON），
     // 而营业成本/毛利/营业利润停留在重述前旧申报版本时，丢弃过时子项，防止算出错误毛利率或 Rev−COGS≠GP。
     if (revHit) {
@@ -2134,9 +2289,9 @@ function normalizeQuarters(
       ((lines.currentLiabilities != null &&
         lines.currentLiabilities > totalLiabilities * 1.05 &&
         lines.currentLiabilities - totalLiabilities > 1e6) ||
-        (ltDebtPt != null &&
-          ltDebtPt.val > totalLiabilities * 1.25 &&
-          ltDebtPt.val - totalLiabilities > 1e6))
+        (primaryLtDebtPt != null &&
+          primaryLtDebtPt.val > totalLiabilities * 1.25 &&
+          primaryLtDebtPt.val - totalLiabilities > 1e6))
     ) {
       totalLiabilities = null;
       liabWasCorrupted = true;
@@ -2318,15 +2473,16 @@ function normalizeQuarters(
     return ni != null && r.eps != null && Math.abs(r.eps) > 1e-6 ? Math.abs(ni / r.eps) : null;
   });
   const epsFactors = scaleFactorsBackward(impliedShares, splitCandidates);
+  const perShareCodes = new Set(lineSeries.filter((s) => s.kind === "perShare").map((s) => s.code));
+  perShareCodes.add("epsBasic");
   out.forEach((r, i) => {
     if (!r.lines) return;
     const f = epsFactors[i];
-    for (const series of lineSeries) {
-      if (series.kind !== "perShare") continue;
-      const v = r.lines[series.code];
+    for (const code of perShareCodes) {
+      const v = r.lines[code];
       if (v == null || f === 1 || f === undefined) continue;
-      if (f == null) delete r.lines[series.code];
-      else r.lines[series.code] = Math.round((v / f) * 1e6) / 1e6;
+      if (f == null) delete r.lines[code];
+      else r.lines[code] = Math.round((v / f) * 1e6) / 1e6;
     }
   });
   // 加权平均股数（sharesBasic / sharesDiluted）独立做后向拆股归一：

@@ -9,7 +9,7 @@ export const STATEMENT_LINE_TAGS: Record<string, readonly string[]> = {
   interestIncome: ["InterestAndDividendIncomeOperating", "InterestIncomeOperating"],
   interestExpenseOperating: ["InterestExpenseOperating"],
   interestExpenseDeposits: ["InterestExpenseDeposits"],
-  netInterestIncome: ["InterestIncomeExpenseNet", "InterestIncomeExpenseNonoperatingNet"],
+  netInterestIncome: ["InterestIncomeExpenseNet", "InterestIncomeExpenseNonoperatingNet", "InterestRevenueExpenseNet"],
   provisionCreditLosses: ["ProvisionForLoanLeaseAndOtherLosses", "ProvisionForLoanAndLeaseLosses", "ProvisionForLoanLossesExpensed"],
   noninterestIncome: ["NoninterestIncome"],
   commissionRevenue: ["BrokerageCommissionsRevenue", "FeesAndCommissions"],

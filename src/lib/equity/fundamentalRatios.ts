@@ -5,7 +5,7 @@
  */
 
 import type { QuarterFundamentalRow } from "@/lib/equity/ttm";
-import { resolveValuationShares, type SharesAnomaly } from "./sharesValidation";
+import { resolveValuationShares, resolveValuationSharesFromHistory, type SharesAnomaly } from "./sharesValidation";
 import { aggregateStatementLines, type StatementLines } from "./statementTemplate";
 
 export type QuarterRatioPoint = {
@@ -91,7 +91,12 @@ export function computeQuarterRatios(
     const avgAssets = avgWindow(rows, i, (x) => x.totalAssets);
     const fcfTtm = ocfTtm != null && capexTtm != null ? ocfTtm - capexTtm : null;
     const sharesPrev = i >= 4 ? rows[i - 4]!.sharesOutstanding : null;
-    const valShares = resolveValuationShares(r).shares;
+    const directValShares = resolveValuationShares(r);
+    const valShares =
+      directValShares.shares ??
+      (directValShares.anomaly
+        ? null
+        : resolveValuationSharesFromHistory(rows.slice(0, i + 1), 1, 2).shares);
 
     return {
       period: r.period,
@@ -154,15 +159,26 @@ function finiteVal(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
-function isBankOrInsurerRow(row: Pick<QuarterWithMargins, "lines"> & { revenue?: number | null }): boolean {
+function isBankOrInsurerRow(
+  row: Pick<QuarterWithMargins, "lines"> & { revenue?: number | null; totalAssets?: number | null },
+): boolean {
   const l = row.lines;
   if (!l) return false;
   if (
     l.premiumsEarned != null ||
     l.premiumsWritten != null ||
     l.policyBenefits != null ||
-    l.claimReserves != null ||
     l.policyholderDeposits != null
+  ) {
+    return true;
+  }
+  // 仅当赔付准备金占总资产 ≥ 5% 时判为保险主体；避免 ADM 等工商业公司附注中的微小自保/工伤准备金被误判为保险公司。
+  if (
+    l.claimReserves != null &&
+    l.claimReserves > 0 &&
+    row.totalAssets != null &&
+    row.totalAssets > 0 &&
+    l.claimReserves / row.totalAssets >= 0.05
   ) {
     return true;
   }
@@ -202,7 +218,7 @@ function isReitRow(row: Pick<QuarterWithMargins, "lines">): boolean {
  * - 非银行/券商/保险企业（如 REIT O/INVH、工业 ETN/COHR）将债务利息报在 InterestExpenseOperating 时回退采用。
  */
 export function resolveQuarterInterestBurden(
-  row: Pick<QuarterWithMargins, "lines"> & { revenue?: number | null },
+  row: Pick<QuarterWithMargins, "lines"> & { revenue?: number | null; totalAssets?: number | null },
 ): number | null {
   const expensed = finiteVal(row.lines?.interestExpense);
   const incurred = finiteVal(row.lines?.interestIncurred);
@@ -213,6 +229,10 @@ export function resolveQuarterInterestBurden(
   if (!isBankOrInsurerRow(row)) {
     const opInterest = finiteVal(row.lines?.interestExpenseOperating);
     if (opInterest != null) return Math.abs(opInterest);
+    // 非金融公司仅以净额披露 InterestIncomeExpenseNet / NonoperatingNet / InterestRevenueExpenseNet
+    // 且为净利息支出（< 0，如 AZO/DLTR/SJM/ULTA/TJX/NEM）时，取绝对值作为净利息负担。
+    const netInt = finiteVal(row.lines?.netInterestIncome);
+    if (netInt != null && netInt < 0) return Math.abs(netInt);
   }
   return null;
 }
@@ -227,7 +247,10 @@ export function resolveQuarterInterestBurden(
  * - REIT 属免税透传主体，未列税前利润且无所得税与终止经营时，以净利润（含少数股东）近似税前利润。
  */
 export function resolveQuarterEbit(
-  row: Pick<QuarterWithMargins, "revenue" | "opMargin" | "lines"> & { netIncome?: number | null },
+  row: Pick<QuarterWithMargins, "revenue" | "opMargin" | "lines"> & {
+    netIncome?: number | null;
+    totalAssets?: number | null;
+  },
 ): number | null {
   const expensed = finiteVal(row.lines?.interestExpense);
   const incurred = finiteVal(row.lines?.interestIncurred);
@@ -281,7 +304,10 @@ export function resolveQuarterGrossMargin(
  *   回退至 EBIT / revenue（排除银行/保险/券商，避免把金融机构净利息或保费口径混作营业利润率）。
  */
 export function resolveQuarterOpMargin(
-  row: Pick<QuarterWithMargins, "revenue" | "opMargin" | "lines"> & { netIncome?: number | null },
+  row: Pick<QuarterWithMargins, "revenue" | "opMargin" | "lines"> & {
+    netIncome?: number | null;
+    totalAssets?: number | null;
+  },
 ): number | null {
   if (row.opMargin != null && Number.isFinite(row.opMargin)) return row.opMargin;
   const revenue = finiteVal(row.revenue);
@@ -295,7 +321,10 @@ export function resolveQuarterOpMargin(
 
 /** 滚动 4 季利息保障倍数 = TTM EBIT / TTM 利息负担（缺披露或分母为 0 返回 null） */
 export function computeInterestCoverageTtm(
-  rows: readonly (Pick<QuarterWithMargins, "revenue" | "opMargin" | "lines"> & { netIncome?: number | null })[],
+  rows: readonly (Pick<QuarterWithMargins, "revenue" | "opMargin" | "lines"> & {
+    netIncome?: number | null;
+    totalAssets?: number | null;
+  })[],
   end: number,
 ): number | null {
   if (end < 3 || end >= rows.length) return null;
@@ -315,7 +344,10 @@ export function computeInterestCoverageTtm(
 
 /** 滚动 4 季推导 EBITDA = TTM(EBIT + 折旧摊销)，要求连续 4 季（240–300 天），读时计算不落库 */
 export function computeDerivedEbitdaTtm(
-  rows: readonly (Pick<QuarterWithMargins, "fiscalDate" | "revenue" | "opMargin" | "lines"> & { netIncome?: number | null })[],
+  rows: readonly (Pick<QuarterWithMargins, "fiscalDate" | "revenue" | "opMargin" | "lines"> & {
+    netIncome?: number | null;
+    totalAssets?: number | null;
+  })[],
   end: number,
 ): number | null {
   if (end < 3 || end >= rows.length) return null;

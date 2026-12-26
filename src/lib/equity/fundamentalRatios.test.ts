@@ -254,4 +254,40 @@ test("resolveQuarterOpMargin 与 resolveQuarterEbit：单步式非金融公司�
     },
   ]);
   assert.equal(anomRatios[0]!.bvps, null);
+
+  // ADM 场景：工商业公司附注带微小自保赔付准备金（<5% 总资产）不得被误判为保险公司，应正常推导营业利润率
+  const admQ = {
+    revenue: 20_000_000_000,
+    totalAssets: 55_000_000_000,
+    opMargin: null,
+    netIncome: 400_000_000,
+    lines: {
+      claimReserves: 100_000_000,
+      pretaxIncome: 500_000_000,
+      interestExpense: 150_000_000,
+    },
+  };
+  assert.equal(resolveQuarterEbit(admQ), 650_000_000);
+  assert.ok(Math.abs(resolveQuarterOpMargin(admQ)! - 650_000_000 / 20_000_000_000) < 1e-9);
+
+  // 真实保险公司（无 premiumsEarned 但 claimReserves >= 5% 总资产）仍阻断工商业营业利润率推导
+  const pureClaimInsurer = {
+    revenue: 10_000_000_000,
+    totalAssets: 50_000_000_000,
+    opMargin: null,
+    netIncome: 500_000_000,
+    lines: { claimReserves: 15_000_000_000, pretaxIncome: 650_000_000, interestExpense: 100_000_000 },
+  };
+  assert.equal(resolveQuarterOpMargin(pureClaimInsurer), null);
+
+  // AZO/DLTR/SJM/TJX 场景：非金融公司仅报净利息支出（netInterestIncome < 0）时，利息负担取绝对值；净利息收入（>0）返回 null
+  assert.equal(resolveQuarterInterestBurden(nemQ), 100);
+  assert.equal(resolveQuarterInterestBurden(nkeQ), null);
+
+  // computeQuarterRatios：单季临时缺失股本（无异常）时可回溯上一季，不因单一缺季置空 bvps
+  const gapShareRows = [
+    { ...q("2025Q1", "2025-03-31"), sharesOutstanding: null, equity: 1_000, ocf: 100, capex: 20, lines: { sharesDiluted: 50 } as Record<string, number> },
+    { ...q("2025Q2", "2025-06-30"), sharesOutstanding: null, equity: 1_100, ocf: 100, capex: 20, lines: {} as Record<string, number> },
+  ];
+  assert.equal(computeQuarterRatios(gapShareRows)[1]!.bvps, 22);
 });

@@ -713,4 +713,157 @@ describe("secFundamentals", () => {
     assert.equal(byP.get("2024Q4")!.sharesAnomaly, null);
     assert.equal(byP.get("2024Q4")!.sharesOutstanding, 400_000_000);
   });
+
+  it("Wave 3: 持续经营/合并基本稀释 EPS、REIT/高级票据债务去重、WAT 单角色 capex 与 COGS 折旧+摊销", () => {
+    const d = (start: string, end: string, val: number, form: string, filed: string, accn: string) => ({
+      start, end, val, form, filed, accn,
+    });
+    const inst = (end: string, val: number, form: string, filed: string, accn: string) => ({
+      end, val, form, filed, accn,
+    });
+    const facts = {
+      cik: 1000697, // WAT 单角色 verified capex 兼容测试
+      facts: {
+        "us-gaap": {
+          Revenues: {
+            units: {
+              USD: [
+                d("2024-01-01", "2024-03-31", 1_000_000_000, "10-Q", "2024-04-25", "0001000697-24-000001"),
+                d("2024-04-01", "2024-06-30", 1_100_000_000, "10-Q", "2024-07-25", "0001000697-24-000002"),
+                d("2024-07-01", "2024-09-30", 1_200_000_000, "10-Q", "2024-10-25", "0001000697-24-000003"),
+                d("2024-01-01", "2024-12-31", 4_600_000_000, "10-K", "2025-02-20", "0001000697-25-000001"),
+              ],
+            },
+          },
+          NetIncomeLoss: {
+            units: {
+              USD: [
+                d("2024-01-01", "2024-03-31", 100_000_000, "10-Q", "2024-04-25", "0001000697-24-000001"),
+                d("2024-04-01", "2024-06-30", 110_000_000, "10-Q", "2024-07-25", "0001000697-24-000002"),
+                d("2024-07-01", "2024-09-30", 120_000_000, "10-Q", "2024-10-25", "0001000697-24-000003"),
+                d("2024-01-01", "2024-12-31", 460_000_000, "10-K", "2025-02-20", "0001000697-25-000001"),
+              ],
+            },
+          },
+          // 2024Q1 用 EarningsPerShareBasicAndDiluted，Q2-Q4 仅报 ContinuingOperations EPS（且无终止经营）
+          EarningsPerShareBasicAndDiluted: {
+            units: {
+              "USD/shares": [
+                d("2024-01-01", "2024-03-31", 1.0, "10-Q", "2024-04-25", "0001000697-24-000001"),
+              ],
+            },
+          },
+          IncomeLossFromContinuingOperationsPerDilutedShare: {
+            units: {
+              "USD/shares": [
+                d("2024-04-01", "2024-06-30", 1.1, "10-Q", "2024-07-25", "0001000697-24-000002"),
+                d("2024-07-01", "2024-09-30", 1.2, "10-Q", "2024-10-25", "0001000697-24-000003"),
+                d("2024-01-01", "2024-09-30", 3.3, "10-Q", "2024-10-25", "0001000697-24-000003"),
+                d("2024-01-01", "2024-12-31", 4.6, "10-K", "2025-02-20", "0001000697-25-000001"),
+              ],
+            },
+          },
+          IncomeLossFromContinuingOperationsPerBasicShare: {
+            units: {
+              "USD/shares": [
+                d("2024-04-01", "2024-06-30", 1.12, "10-Q", "2024-07-25", "0001000697-24-000002"),
+              ],
+            },
+          },
+          // 双类股无 sharesOutstanding，且 Q4 仅报全年加权平均股数 → 应由 FY 与 YTD9 按天数反解出 Q4 股本
+          WeightedAverageNumberOfDilutedSharesOutstanding: {
+            units: {
+              shares: [
+                d("2024-01-01", "2024-03-31", 100_000_000, "10-Q", "2024-04-25", "0001000697-24-000001"),
+                d("2024-04-01", "2024-06-30", 100_000_000, "10-Q", "2024-07-25", "0001000697-24-000002"),
+                d("2024-07-01", "2024-09-30", 100_000_000, "10-Q", "2024-10-25", "0001000697-24-000003"),
+                d("2024-01-01", "2024-09-30", 100_000_000, "10-Q", "2024-10-25", "0001000697-24-000003"),
+                // 365 天全年均值 99M，前 273 天均值 100M → Q4(92 天) ≈ (99*365 - 100*273)/92 = 96.03M
+                d("2024-01-01", "2024-12-31", 99_000_000, "10-K", "2025-02-20", "0001000697-25-000001"),
+              ],
+            },
+          },
+          // TJX 净利息标签 InterestRevenueExpenseNet
+          InterestRevenueExpenseNet: {
+            units: {
+              USD: [
+                d("2024-01-01", "2024-03-31", -25_000_000, "10-Q", "2024-04-25", "0001000697-24-000001"),
+              ],
+            },
+          },
+          // IR 场景：CostOfGoodsAndServicesSoldDepreciation + AmortizationOfIntangibleAssets
+          CostOfGoodsAndServicesSoldDepreciation: {
+            units: {
+              USD: [
+                d("2024-01-01", "2024-03-31", 30_000_000, "10-Q", "2024-04-25", "0001000697-24-000001"),
+              ],
+            },
+          },
+          AmortizationOfIntangibleAssets: {
+            units: {
+              USD: [
+                d("2024-01-01", "2024-03-31", 70_000_000, "10-Q", "2024-04-25", "0001000697-24-000001"),
+              ],
+            },
+          },
+          // WAT 单角色 verified capex
+          PaymentsForProceedsFromProductiveAssets: {
+            units: {
+              USD: [
+                d("2024-01-01", "2024-03-31", 40_000_000, "10-Q", "2024-04-25", "0001000697-24-000001"),
+              ],
+            },
+          },
+          // 债务兜底：Q1 报 SeniorNotes + 等值 UnsecuredDebt + SecuredDebt（FRT 去重）；Q2 报 NotesPayable === Secured+Unsecured（MAA 去重）
+          Liabilities: {
+            units: {
+              USD: [
+                inst("2024-03-31", 6_000_000_000, "10-Q", "2024-04-25", "0001000697-24-000001"),
+                inst("2024-06-30", 6_500_000_000, "10-Q", "2024-07-25", "0001000697-24-000002"),
+              ],
+            },
+          },
+          SeniorNotes: {
+            units: { USD: [inst("2024-03-31", 3_000_000_000, "10-Q", "2024-04-25", "0001000697-24-000001")] },
+          },
+          UnsecuredDebt: {
+            units: {
+              USD: [
+                inst("2024-03-31", 3_000_000_000, "10-Q", "2024-04-25", "0001000697-24-000001"),
+                inst("2024-06-30", 5_000_000_000, "10-Q", "2024-07-25", "0001000697-24-000002"),
+              ],
+            },
+          },
+          SecuredDebt: {
+            units: {
+              USD: [
+                inst("2024-03-31", 500_000_000, "10-Q", "2024-04-25", "0001000697-24-000001"),
+                inst("2024-06-30", 400_000_000, "10-Q", "2024-07-25", "0001000697-24-000002"),
+              ],
+            },
+          },
+          NotesPayable: {
+            units: { USD: [inst("2024-06-30", 5_400_000_000, "10-Q", "2024-07-25", "0001000697-24-000002")] },
+          },
+        },
+      },
+    };
+    const rows = extractQuarterlyFundamentals(facts, { maxQuarters: 12 });
+    const byP = new Map(rows.map((r) => [r.period, r]));
+    // EPS：Q1=1.0, Q2=1.1, Q3=1.2, Q4=1.3
+    assert.equal(byP.get("2024Q1")!.eps, 1.0);
+    assert.equal(byP.get("2024Q2")!.eps, 1.1);
+    assert.equal(byP.get("2024Q2")!.lines?.epsBasic, 1.12);
+    assert.equal(byP.get("2024Q3")!.eps, 1.2);
+    assert.ok(Math.abs(byP.get("2024Q4")!.eps! - 1.3) < 1e-6);
+    // Q4 加权平均股数严禁由 YTD 推导写入明细表，保持 undefined
+    assert.equal(byP.get("2024Q4")!.lines?.sharesDiluted, undefined);
+    // TJX netInterestIncome & IR COGS dep+amort & WAT capex
+    assert.equal(byP.get("2024Q1")!.lines?.netInterestIncome, -25_000_000);
+    assert.equal(byP.get("2024Q1")!.lines?.depreciationAmortization, 100_000_000);
+    assert.equal(byP.get("2024Q1")!.capex, 40_000_000);
+    // 债务去重：Q1 = 3.0B + 0.5B = 3.5B（不重复算等值 UnsecuredDebt）；Q2 = 5.4B（NotesPayable === Unsec+Sec）
+    assert.equal(byP.get("2024Q1")!.longTermDebt, 3_500_000_000);
+    assert.equal(byP.get("2024Q2")!.longTermDebt, 5_400_000_000);
+  });
 });
