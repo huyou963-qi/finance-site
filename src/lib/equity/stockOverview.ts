@@ -9,7 +9,6 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getLatestClosesDbOnly } from "@/lib/equity/equityPriceStore";
 import { fetchFmpProfile, type FmpProfile } from "@/lib/equity/fmpEquity";
-import { normalizeGicsSector } from "@/lib/equity/gicsCatalog";
 import { getIndustryStyle, type IndustryStyleTag } from "@/lib/equity/gicsIndustryCatalog";
 import {
   fetchSecCompanySubmissionsMeta,
@@ -532,10 +531,8 @@ export async function refreshAndPersistCompanyProfile(
     const asOf = new Date();
     asOf.setUTCHours(0, 0, 0, 0);
     const paddedCik = (fmp?.cik ?? sec?.cik)?.replace(/\D/g, "").padStart(10, "0") ?? undefined;
-    // 只在原本没有 GICS sector 时才回写 FMP/Yahoo 归一 sector，绝不覆盖标普 500 官方 GICS
-    const fallbackSector = !options.existingSector
-      ? normalizeGicsSector(fmp?.sector ?? yahoo?.sector)
-      : null;
+    // 注意：gicsSector 仅由官方标普 500 GICS 种子维护，不能用 FMP/Yahoo 写入非标普 500 标的，
+    // 否则会把全美股混入 /equity/sectors 行业浏览树；参考行业已保存在 metadata.companyProfile 中。
     const freshMarketCap = fmp?.marketCap ?? yahoo?.marketCap;
 
     await prisma.equitySecurity.update({
@@ -549,7 +546,6 @@ export async function refreshAndPersistCompanyProfile(
         ...(freshMarketCap != null
           ? { marketCap: freshMarketCap, marketCapAsOf: asOf }
           : {}),
-        ...(fallbackSector ? { gicsSector: fallbackSector } : {}),
       },
     });
 
