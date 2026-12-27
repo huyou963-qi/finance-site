@@ -108,6 +108,9 @@ function buildPlan(flags: Flags): Step[] {
   // release-package/layout seed 幂等链接；首次接入或补历史走显式维护命令。
   const deploymentExternalDiscoverySeeds = new Set([
     "mofcom-trade",
+    "nbs-fai",
+    "nbs-industrial",
+    "nbs-ppi",
     "nbs-realestate",
     "safe-external",
   ]);

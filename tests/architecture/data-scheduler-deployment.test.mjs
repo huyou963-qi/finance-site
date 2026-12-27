@@ -123,3 +123,21 @@ test("macro selected lists show the actual latest observation on desktop and mob
   assert.match(desktop, /\[tr\("最新观测"\), row\.updatedAt\]/);
   assert.match(mobile, /tr\("观测 \{updatedAt\}", \{ updatedAt: row\.updatedAt \}\)/);
 });
+
+test("fast deploy data:apply skips external-discovery seeds that hit live China official proxy", () => {
+  const applyAll = read("scripts/data-worker/apply-all.ts");
+  for (const name of [
+    "mofcom-trade",
+    "nbs-fai",
+    "nbs-industrial",
+    "nbs-ppi",
+    "nbs-realestate",
+    "safe-external",
+  ]) {
+    assert.match(
+      applyAll,
+      new RegExp(`["']${name}["']`),
+      `apply-all.ts deploymentExternalDiscoverySeeds must include ${name}`,
+    );
+  }
+});
