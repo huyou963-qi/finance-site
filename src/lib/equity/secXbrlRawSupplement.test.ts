@@ -34,6 +34,9 @@ describe("secXbrlRawSupplement (Wave 4 raw XBRL)", () => {
       // AES style 2-bucket Recourse + Nonrecourse long-term debt
       rawFact({ stmt: "BS", tag: "LongTermDebt", taxonomy: "us-gaap/2026", label: "Long-Term Debt", segments: "RecourseStatus=Recourse;", unit: "USD", end: "2026-03-31", val: 5_000_000_000 }),
       rawFact({ stmt: "BS", tag: "LongTermDebt", taxonomy: "us-gaap/2026", label: "Long-Term Debt", segments: "RecourseStatus=Nonrecourse;", unit: "USD", end: "2026-03-31", val: 22_000_000_000 }),
+      // AIG style 2-bucket ConsolidatedEntityExcludingVariableInterestEntitiesVIE + VIE
+      rawFact({ accn: "0001000010-26-000002", filed: "2026-08-01", stmt: "BS", tag: "LongTermDebt", taxonomy: "us-gaap/2026", label: "Long-term debt", segments: "ConsolidatedEntities=ConsolidatedEntityExcludingVariableInterestEntitiesVIE;", unit: "USD", end: "2026-06-30", val: 9_000_000_000 }),
+      rawFact({ accn: "0001000010-26-000002", filed: "2026-08-01", stmt: "BS", tag: "LongTermDebt", taxonomy: "us-gaap/2026", label: "Long-term debt", segments: "ConsolidatedEntities=VariableInterestEntityPrimaryBeneficiary;", unit: "USD", end: "2026-06-30", val: 155_000_000 }),
       // Custom IS revenue
       rawFact({ stmt: "IS", tag: "TotalOperatingRevenuesCustom", label: "Total operating revenues", unit: "USD", start: "2026-01-01", end: "2026-03-31", val: 4_000_000_000 }),
     ];
@@ -42,7 +45,8 @@ describe("secXbrlRawSupplement (Wave 4 raw XBRL)", () => {
     assert.equal(sup.amortizationCustom[0]?.val, 300_000_000);
     assert.equal(sup.capex.length, 1);
     assert.equal(sup.capex[0]?.val, 200_000_000);
-    assert.equal(sup.longTermDebt[0]?.val, 27_000_000_000);
+    assert.equal(sup.longTermDebt.find((p) => p.end === "2026-03-31")?.val, 27_000_000_000);
+    assert.equal(sup.longTermDebt.find((p) => p.end === "2026-06-30")?.val, 9_155_000_000);
     assert.equal(sup.revenue[0]?.val, 4_000_000_000);
   });
 

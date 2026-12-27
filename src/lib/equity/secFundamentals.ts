@@ -2119,6 +2119,33 @@ function normalizeQuarters(
   }[] = [];
   const lineSeries = statementLineSeries(gaap, equivalenceGaap, prefixGaap, rawSupplements);
   const lineSeriesByCode = new Map(lineSeries.map((s) => [s.code, s]));
+  // Up-C / 单经济股类公司判定（如 CVNA/BKR/ARES）：若各季报中单交易股类 rawSharesClassAt 与加权股数吻合，
+  // 而多类合计 rawSharesSumAt 持续高出 >1.35x（因含无经济权益的投票权 Class B），则全周期（含缺季加权股数的 Q4）
+  // 统一把 rawSharesClassAt 排在 rawSharesSumAt 之前，避免 Q4 误切到 ClassA+B 破坏拆股游走。
+  const preferRawClassOverSum = (() => {
+    if (!rawSharesClassAt.size || !rawSharesSumAt.size) return false;
+    const dilLine = lineSeriesByCode.get("sharesDiluted")?.at;
+    const basLine = lineSeriesByCode.get("sharesBasic")?.at;
+    let classMatches = 0;
+    let sumMatches = 0;
+    for (const [end, clsPt] of rawSharesClassAt) {
+      const sumPt = rawSharesSumAt.get(end);
+      if (!sumPt || clsPt.val <= 0 || sumPt.val <= 0 || Math.abs(sumPt.val - clsPt.val) <= 1) continue;
+      const ref =
+        dilLine?.get(end) ??
+        basLine?.get(end) ??
+        flowAt(rawSharesDilQ, end)?.val ??
+        flowAt(rawSharesBasicQ, end)?.val ??
+        annualDilutedAt.get(end) ??
+        annualBasicAt.get(end);
+      if (ref == null || ref <= 0) continue;
+      const clsRatio = clsPt.val / ref;
+      const sumRatio = sumPt.val / ref;
+      if (clsRatio >= 0.65 && clsRatio <= 1.35 && sumRatio > 1.35) classMatches += 1;
+      else if (sumRatio >= 0.65 && sumRatio <= 1.35 && clsRatio < 0.65) sumMatches += 1;
+    }
+    return classMatches >= 2 && classMatches > sumMatches;
+  })();
   for (const q of tail) {
     const idx = revenueQ.findIndex((r) => r.end === q.end);
     const revHit = idx >= 0 ? revenueQ[idx]! : null;
@@ -2175,17 +2202,14 @@ function normalizeQuarters(
       });
     }
     const rawSumSh = rawSharesSumAt.get(q.end) ?? null;
-    if (rawSumSh && Number.isFinite(rawSumSh.val) && rawSumSh.val > 0) {
-      shareCandidates.push({ pt: rawSumSh, source: "gaap_outstanding" });
-    }
     const rawClassSh = rawSharesClassAt.get(q.end) ?? null;
-    if (
-      rawClassSh &&
-      Number.isFinite(rawClassSh.val) &&
-      rawClassSh.val > 0 &&
-      (!rawSumSh || Math.abs(rawClassSh.val - rawSumSh.val) > 1)
-    ) {
-      shareCandidates.push({ pt: rawClassSh, source: "gaap_outstanding" });
+    const rawSharePair = preferRawClassOverSum ? [rawClassSh, rawSumSh] : [rawSumSh, rawClassSh];
+    const pushedRawVals: number[] = [];
+    for (const pt of rawSharePair) {
+      if (!pt || !Number.isFinite(pt.val) || pt.val <= 0) continue;
+      if (pushedRawVals.some((v) => Math.abs(v - pt.val) <= 1)) continue;
+      shareCandidates.push({ pt, source: "gaap_outstanding" });
+      pushedRawVals.push(pt.val);
     }
     let sharesPt: InstantPoint | null = shareCandidates[0]?.pt ?? null;
     let sharesSource: SharesSource | null = shareCandidates[0]?.source ?? null;

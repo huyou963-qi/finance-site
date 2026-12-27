@@ -318,14 +318,19 @@ export function extractRawXbrlSupplements(facts: unknown, symbol?: string): RawX
         const g = recourseDebt.get(spanKey) ?? { sample: f, parts: new Map() };
         if (!g.parts.has(dim.member)) g.parts.set(dim.member, f.val);
         recourseDebt.set(spanKey, g);
-      } else if (
-        dim.axis === "ConsolidatedEntities" &&
-        (dim.member === "ConsolidatedEntityExcludingVariableInterestEntities" ||
-          dim.member === "VariableInterestEntityPrimaryBeneficiary")
-      ) {
-        const g = vieDebt.get(spanKey) ?? { sample: f, parts: new Map() };
-        if (!g.parts.has(dim.member)) g.parts.set(dim.member, f.val);
-        vieDebt.set(spanKey, g);
+      } else if (dim.axis === "ConsolidatedEntities") {
+        const vieKey =
+          dim.member === "ConsolidatedEntityExcludingVariableInterestEntities" ||
+          dim.member === "ConsolidatedEntityExcludingVariableInterestEntitiesVIE"
+            ? "ExclVIE"
+            : dim.member === "VariableInterestEntityPrimaryBeneficiary"
+              ? "VIE"
+              : null;
+        if (vieKey) {
+          const g = vieDebt.get(spanKey) ?? { sample: f, parts: new Map() };
+          if (!g.parts.has(vieKey)) g.parts.set(vieKey, f.val);
+          vieDebt.set(spanKey, g);
+        }
       }
       continue;
     }
