@@ -209,4 +209,133 @@ describe("secXbrlRawSupplement (Wave 4 raw XBRL)", () => {
     assert.equal(rows[0]!.lines?.depreciationAmortization, 80_000_000);
     assert.equal(rows[0]!.longTermDebt, 1_000_000_000);
   });
+
+  it("Wave 5: supports benign D&A financing exclusions, BAX/TXT debt, CP cover-page multi-class shares, GOOGL immaterial-amort D&A, CTVA disc-ops EPS, epsBasic fallback, and BDC operating revenue", () => {
+    const raw: RawXbrlStatementFact[] = [
+      rawFact({ stmt: "CF", tag: "DepreciationDepletionAndAmortizationExcludingAmortizationOfFinancingCosts", label: "Depreciation, depletion and amortization, excluding amortization of financing costs", unit: "USD", start: "2026-01-01", end: "2026-03-31", val: 410_000_000 }),
+      rawFact({ stmt: "BS", tag: "LongTermDebtAndLeaseObligationExcludingCurrentMaturities", label: "Long-term debt and lease obligations, excluding current maturities", unit: "USD", end: "2026-03-31", val: 8_500_000_000 }),
+      rawFact({ accn: "0001000010-26-000002", filed: "2026-08-01", stmt: "BS", tag: "LongTermDebt", taxonomy: "us-gaap/2026", label: "Long-term debt", segments: "ConsolidatedEntities=ManufacturingGroup;", unit: "USD", end: "2026-06-30", val: 3_100_000_000 }),
+      rawFact({ accn: "0001000010-26-000002", filed: "2026-08-01", stmt: "BS", tag: "LongTermDebt", taxonomy: "us-gaap/2026", label: "Long-term debt", segments: "ConsolidatedEntities=FinanceGroup;", unit: "USD", end: "2026-06-30", val: 400_000_000 }),
+    ];
+    const sup = extractRawXbrlSupplements({ cik: 1000010, rawXbrlSupplement: raw });
+    assert.equal(sup.depreciationAmortization[0]?.val, 410_000_000);
+    assert.equal(sup.longTermDebt.find((p) => p.end === "2026-03-31")?.val, 8_500_000_000);
+    assert.equal(sup.longTermDebt.find((p) => p.end === "2026-06-30")?.val, 3_500_000_000);
+
+    // Cover-page CP multi-class shares (end = 2026-04-24, 24 days after Q1 2026-03-31, same accession)
+    // + GOOGL-style immaterial AmortizationOfIntangibleAssets (3% of Depreciation) + CTVA discontinued ops EPS spelling
+    const d = (start: string, end: string, val: number, accn = "0001000010-26-000001", filed = "2026-05-01") => ({
+      start, end, val, form: "10-Q", filed, accn,
+    });
+    const inst = (end: string, val: number, accn = "0001000010-26-000001", filed = "2026-05-01") => ({
+      end, val, form: "10-Q", filed, accn,
+    });
+    const combinedFacts = {
+      cik: 1000010,
+      facts: {
+        "us-gaap": {
+          GrossInvestmentIncomeOperating: {
+            units: {
+              USD: [
+                d("2025-10-01", "2025-12-31", 1_000_000_000, "0001000010-26-000000", "2026-02-20"),
+                d("2026-01-01", "2026-03-31", 1_200_000_000),
+              ],
+            },
+          },
+          NetIncomeLoss: {
+            units: {
+              USD: [
+                d("2025-10-01", "2025-12-31", 200_000_000, "0001000010-26-000000", "2026-02-20"),
+                d("2026-01-01", "2026-03-31", 240_000_000),
+              ],
+            },
+          },
+          IncomeLossFromContinuingOperationsPerDilutedShare: {
+            units: { "USD/shares": [d("2026-01-01", "2026-03-31", 2.5)] },
+          },
+          DiscontinuedOperationIncomeLossFromDiscontinuedOperationNetOfTaxPerDilutedShare: {
+            units: { "USD/shares": [d("2026-01-01", "2026-03-31", -0.1)] },
+          },
+          EarningsPerShareBasic: {
+            units: {
+              "USD/shares": [d("2025-10-01", "2025-12-31", 2.0, "0001000010-26-000000", "2026-02-20")],
+            },
+          },
+          Depreciation: {
+            units: {
+              USD: [
+                d("2025-10-01", "2025-12-31", 900_000_000, "0001000010-26-000000", "2026-02-20"),
+                d("2026-01-01", "2026-03-31", 1_000_000_000),
+              ],
+            },
+          },
+          AmortizationOfIntangibleAssets: {
+            units: {
+              USD: [d("2026-01-01", "2026-03-31", 30_000_000)],
+            },
+          },
+          Assets: {
+            units: {
+              USD: [
+                inst("2025-12-31", 10_000_000_000, "0001000010-26-000000", "2026-02-20"),
+                inst("2026-03-31", 11_000_000_000),
+              ],
+            },
+          },
+          Liabilities: {
+            units: {
+              USD: [
+                inst("2025-12-31", 4_000_000_000, "0001000010-26-000000", "2026-02-20"),
+                inst("2026-03-31", 4_500_000_000),
+              ],
+            },
+          },
+          StockholdersEquity: {
+            units: {
+              USD: [
+                inst("2025-12-31", 6_000_000_000, "0001000010-26-000000", "2026-02-20"),
+                inst("2026-03-31", 6_500_000_000),
+              ],
+            },
+          },
+          LineOfCredit: {
+            units: { USD: [inst("2026-03-31", 750_000_000)] },
+          },
+        },
+      },
+      rawXbrlSupplement: [
+        rawFact({
+          stmt: "CP",
+          tag: "CommonStockSharesOutstanding",
+          taxonomy: "us-gaap/2026",
+          label: "Class A shares",
+          segments: "ClassOfStock=CommonClassA;",
+          unit: "shares",
+          end: "2026-04-24",
+          val: 70_000_000,
+        }),
+        rawFact({
+          stmt: "CP",
+          tag: "CommonStockSharesOutstanding",
+          taxonomy: "us-gaap/2026",
+          label: "Class B shares",
+          segments: "ClassOfStock=CommonClassB;",
+          unit: "shares",
+          end: "2026-04-24",
+          val: 30_000_000,
+        }),
+      ],
+    };
+    const qRows = extractQuarterlyFundamentals(combinedFacts, { maxQuarters: 4, symbol: "TEST" });
+    assert.equal(qRows.length, 2);
+    // 2025Q4: BDC revenue + epsBasic fallback + immaterial-amort Depreciation fallback
+    assert.equal(qRows[0]!.revenue, 1_000_000_000);
+    assert.equal(qRows[0]!.eps, 2.0);
+    assert.equal(qRows[0]!.lines?.depreciationAmortization, 900_000_000);
+    // 2026Q1: CTVA cont+disc EPS (2.5 - 0.1 = 2.4), Dep+Amort (1.03B), LineOfCredit debt (750M), CP cover-page ClassA+B shares (100M)
+    assert.ok(Math.abs((qRows[1]!.eps ?? 0) - 2.4) < 1e-6);
+    assert.equal(qRows[1]!.lines?.depreciationAmortization, 1_030_000_000);
+    assert.equal(qRows[1]!.longTermDebt, 750_000_000);
+    assert.equal(qRows[1]!.sharesOutstanding, 100_000_000);
+  });
 });

@@ -67,17 +67,28 @@ const EMPTY_SUPPLEMENTS = (): RawXbrlSupplements => ({
   sharesOutstandingClass: [],
 });
 
-/** 现金流表自定义 D&A 行严格白名单：只收完整折旧与摊销（含油气折耗/核电退役/常规 other），排除累计/递延/减值/单边租赁/融资费用 */
+/** 现金流表自定义 D&A 行严格白名单：只收完整折旧与摊销（含油气折耗/核电退役/常规 other，允许明确排除融资/发债成本摊销），排除累计/递延/减值/单边租赁/融资费用 */
 const CF_DA_ALLOW =
-  /^(?:depreciation|amortization)(?:,\s*|\s+and\s+|\s*&\s*)(?:depletion,?\s*)?(?:amortization|depreciation)(?:(?:,\s*|\s+and\s+|\s*&\s*)(?:depletion|accretion|decommissioning|other))*?(?:\s+expense)?$/i;
+  /^(?:depreciation|amortization)(?:,\s*|\s+and\s+|\s*&\s*)(?:depletion,?\s*)?(?:amortization|depreciation)(?:(?:,\s*|\s+and\s+|\s*&\s*)(?:depletion|accretion|decommissioning|other))*?(?:\s+expense)?(?:,?\s*excluding\s+(?:amortization\s+of\s+)?(?:(?:deferred\s+)?financing|debt\s+(?:discount|issuance))[\w\s,-]*)?$/i;
 const CF_DA_ALLOW_EXACT_TAGS = new Set([
   "DepreciationAmortizationAndOther",
   "DepreciationAmortizationDecommissioning",
   "DepreciationDepletionAndAmortization",
   "DepreciationAndAmortization",
+  "DepreciationDepletionAmortizationAndOtherCashFlowImpact",
+  "DepreciationDepletionAndAmortizationExcludingAmortizationOfFinancingCosts",
+  "DepreciationDepletionandAmortizationExcludingAmortizationofFinancingCosts",
+  "DepreciationDepletionandAmortizationExcludingDebtDiscountAndIssuanceCosts",
 ]);
 const CF_DA_DENY =
   /accumulated|deferred|discount|financing|impairment|stock|share|excluding|non-?vehicle|right-of-use|operating\s+lease|gain|loss|disposal|contract\s+cost|debt\s+issuance|premium/i;
+/** 剔除"excluding (amortization of) financing/debt issuance/discount costs"尾注后再做黑名单检验：剔除融资费用摊销反而更纯净 */
+function stripBenignDaExclusions(label: string): string {
+  return label.replace(
+    /,?\s*excluding\s+(?:amortization\s+of\s+)?(?:(?:deferred\s+)?financing|debt\s+(?:discount|issuance))[\w\s,-]*$/i,
+    "",
+  );
+}
 
 /** 现金流表自定义无形资产摊销行（供与 Depreciation 同申报同期间相加，如 AVGO） */
 const CF_AMORT_ALLOW =
@@ -91,11 +102,14 @@ const CF_CAPEX_ALLOW =
 const CF_CAPEX_DENY =
   /accrued|unpaid|payable|non-?cash|transfer|inventory|proceeds|\bnet\b|sale|dispos|stock-?based|share-?based|change\s+in|invest|business|acquisit|interest|financ|dividend|lease|related\s+part/i;
 
-/** 资产负债表自定义长期债务严格白名单：排除一年内到期/短期/关联方/租赁/递延/应收/公允价值 */
+/** 资产负债表自定义长期债务严格白名单：支持含融资/资本租赁合并行（如 BAX，对齐 LongTermDebtAndCapitalLeaseObligations），排除纯租赁/一年内到期/短期/关联方/递延/应收/公允价值 */
 const BS_LTDEBT_ALLOW =
-  /^(?:total\s+)?(?:long[- ]term\s+debt(?:,\s*(?:net|less\s+current\s+(?:portion|maturities)|excluding\s+current\s+(?:portion|maturities)))?|senior\s+notes(?:\s+and\s+other\s+debt)?(?:,\s*net)?|long[- ]term\s+borrowings(?:,\s*net)?)$/i;
+  /^(?:total\s+)?(?:long[- ]term\s+debt(?:\s+and\s+(?:capital\s+|finance\s+)?lease\s+obligations?)?(?:,?\s*(?:net|less\s+current\s+(?:portion|maturities)|excluding\s+current\s+(?:portion|maturities)))?|senior\s+notes(?:\s+and\s+other\s+debt)?(?:,\s*net)?|long[- ]term\s+borrowings(?:,\s*net)?)$/i;
+const BS_LTDEBT_ALLOW_EXACT_TAGS = new Set([
+  "LongTermDebtAndLeaseObligationExcludingCurrentMaturities",
+]);
 const BS_LTDEBT_DENY =
-  /current\s+(?:portion|maturities)|within\s+one\s+year|short[- ]term|related\s+part|lease|deferred|interest|fair\s+value|receivable|asset|allowance|restricted|derivative|convertible\s+preferred|floor\s+plan/i;
+  /current\s+(?:portion|maturities)|within\s+one\s+year|short[- ]term|related\s+part|deferred|interest|fair\s+value|receivable|asset|allowance|restricted|derivative|convertible\s+preferred|floor\s+plan/i;
 
 /** 利润表自定义总营收严格白名单 */
 const IS_REV_ALLOW =
@@ -255,10 +269,11 @@ export function extractRawXbrlSupplements(facts: unknown, symbol?: string): RawX
   const amortByKey = new Map<string, SecFactPoint>();
   const debtByKey = new Map<string, SecFactPoint>();
 
-  // 2 桶维度长期债务（AES Recourse+Nonrecourse / AIG ConsolidatedExclVIE+VIE）
+  // 2 桶维度长期债务（AES Recourse+Nonrecourse / AIG ConsolidatedExclVIE+VIE / TXT Manufacturing+Finance）
   type DebtBucket = { sample: RawXbrlStatementFact; parts: Map<string, number> };
   const recourseDebt = new Map<string, DebtBucket>();
   const vieDebt = new Map<string, DebtBucket>();
+  const mfgFinDebt = new Map<string, DebtBucket>();
 
   // 多类股 EPS 与加权股数（按 (accn, start, end) 分组，在单组内择取目标交易股类）
   type ClassCandidate = { fact: RawXbrlStatementFact; member: string; prio: number };
@@ -279,9 +294,10 @@ export function extractRawXbrlSupplements(facts: unknown, symbol?: string): RawX
     // 1) 无维度扩展标签主表科目
     if (!f.segments) {
       if (f.unit === "USD" && f.start && f.stmt === "CF" && f.val >= 0) {
+        const cleanedDaLabel = stripBenignDaExclusions(label);
         if (
           isCustom &&
-          !CF_DA_DENY.test(label) &&
+          !CF_DA_DENY.test(cleanedDaLabel) &&
           (CF_DA_ALLOW.test(label) || CF_DA_ALLOW_EXACT_TAGS.has(f.tag))
         ) {
           if (!daByKey.has(spanKey)) daByKey.set(spanKey, toPoint(f));
@@ -291,7 +307,12 @@ export function extractRawXbrlSupplements(facts: unknown, symbol?: string): RawX
           if (!capexByKey.has(spanKey)) capexByKey.set(spanKey, toPoint(f));
         }
       } else if (f.unit === "USD" && !f.start && f.stmt === "BS" && f.val >= 0) {
-        if (isCustom && !BS_LTDEBT_DENY.test(label) && BS_LTDEBT_ALLOW.test(label)) {
+        const cleanedDebtLabel = label.replace(/,?\s*(?:less|excluding)\s+current\s+(?:portion|maturities)/i, "");
+        if (
+          isCustom &&
+          !BS_LTDEBT_DENY.test(cleanedDebtLabel) &&
+          (BS_LTDEBT_ALLOW.test(label) || BS_LTDEBT_ALLOW_EXACT_TAGS.has(f.tag))
+        ) {
           if (!debtByKey.has(spanKey)) debtByKey.set(spanKey, toPoint(f));
         }
       } else if (f.unit === "USD" && f.start && f.stmt === "IS") {
@@ -306,7 +327,7 @@ export function extractRawXbrlSupplements(facts: unknown, symbol?: string): RawX
     const dim = parseSingleAxis(f.segments);
     if (!dim) continue;
 
-    // 2a) 2 桶维度长期债务（AES Recourse/Nonrecourse、AIG VIE/ExclVIE）
+    // 2a) 2 桶维度长期债务（AES Recourse/Nonrecourse、AIG VIE/ExclVIE、TXT ManufacturingGroup/FinanceGroup）
     if (
       f.unit === "USD" &&
       !f.start &&
@@ -330,6 +351,10 @@ export function extractRawXbrlSupplements(facts: unknown, symbol?: string): RawX
           const g = vieDebt.get(spanKey) ?? { sample: f, parts: new Map() };
           if (!g.parts.has(vieKey)) g.parts.set(vieKey, f.val);
           vieDebt.set(spanKey, g);
+        } else if (dim.member === "ManufacturingGroup" || dim.member === "FinanceGroup") {
+          const g = mfgFinDebt.get(spanKey) ?? { sample: f, parts: new Map() };
+          if (!g.parts.has(dim.member)) g.parts.set(dim.member, f.val);
+          mfgFinDebt.set(spanKey, g);
         }
       }
       continue;
@@ -393,6 +418,12 @@ export function extractRawXbrlSupplements(facts: unknown, symbol?: string): RawX
     }
   }
   for (const [key, g] of vieDebt) {
+    if (g.parts.size === 2 && !debtByKey.has(key)) {
+      const sum = [...g.parts.values()].reduce((a, b) => a + b, 0);
+      debtByKey.set(key, toPoint(g.sample, sum));
+    }
+  }
+  for (const [key, g] of mfgFinDebt) {
     if (g.parts.size === 2 && !debtByKey.has(key)) {
       const sum = [...g.parts.values()].reduce((a, b) => a + b, 0);
       debtByKey.set(key, toPoint(g.sample, sum));

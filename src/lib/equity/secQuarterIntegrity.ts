@@ -192,6 +192,18 @@ export function isolateQuarterFacts(raw: unknown, warn = true) {
     const s = p.end && sources.get(p.end);
     return !!s && s.accession === p.accn && s.filed === p.filed && s.form === p.form && (p.sourceCik ?? issuer) === s.cik;
   };
+  // 封面（CP）多类股流通股数日期滞后于季末（0..120天），按唯一非争议 accession + filed + form + cik 严格归属
+  const sourceByAccn = new Map<string, QuarterSource | null>();
+  for (const s of sources.values()) {
+    sourceByAccn.set(s.accession, sourceByAccn.has(s.accession) ? null : s);
+  }
+  const belongsCoverShare = (p: Point & { stmt?: string; cik?: number }) => {
+    if (p.stmt !== "CP" || !p.accn || !p.end || !day(p.end)) return false;
+    const s = sourceByAccn.get(p.accn);
+    if (!s || s.filed !== p.filed || s.form !== p.form || (p.cik ?? issuer) !== s.cik) return false;
+    const gap = (Date.parse(`${p.end}T00:00:00Z`) - Date.parse(`${s.end}T00:00:00Z`)) / 86_400_000;
+    return gap >= 0 && gap <= 120;
+  };
   // Same-issuer non-disputed valid filings (including comparative columns): used ONLY as a read-only
   // tag-equivalence oracle when a company switches US-GAAP tags across periods; never used as output values.
   const validForEquivalence = (p: Point) => {
@@ -206,7 +218,9 @@ export function isolateQuarterFacts(raw: unknown, warn = true) {
     [tag, { ...concept, units: Object.fromEntries(Object.entries(concept.units ?? {}).map(([unit, points]) =>
       [unit, points.filter(validForEquivalence)])) }]));
   const statementSupplement = data.statementSupplement?.filter(p => belongs({ ...p, sourceCik: p.cik }));
-  const rawXbrlSupplement = data.rawXbrlSupplement?.filter(p => belongs({ ...p, sourceCik: p.cik }));
+  const rawXbrlSupplement = data.rawXbrlSupplement?.filter(
+    p => belongs({ ...p, sourceCik: p.cik }) || belongsCoverShare(p as Point & { stmt?: string; cik?: number }),
+  );
   return {
     data: { ...data, facts: { ...data.facts, "us-gaap": gaap }, statementSupplement, rawXbrlSupplement },
     sources,
