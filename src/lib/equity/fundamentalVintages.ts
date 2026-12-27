@@ -82,7 +82,7 @@ function sameSnapshot(
  */
 export function buildSecFundamentalVintages(
   facts: unknown,
-  opts: { maxQuarters?: number; emitLastFilings?: number } = {},
+  opts: { maxQuarters?: number; emitLastFilings?: number; symbol?: string } = {},
 ): SecFundamentalVintage[] {
   const shape = companyFactsShape(facts);
   if (!shape) return [];
@@ -101,10 +101,21 @@ export function buildSecFundamentalVintages(
     points.push({ filed: point.filed, fact });
     supplementByAccession.set(point.accn, points);
   }
+  const rawXbrl = Array.isArray(shape.rawXbrlSupplement) ? shape.rawXbrlSupplement : null;
+  const visibleRawXbrl: unknown[] = [];
+  const rawXbrlByAccession = new Map<string, Array<{ filed: string; fact: unknown }>>();
+  for (const fact of rawXbrl ?? []) {
+    const point = fact as { accn?: unknown; filed?: unknown } | null;
+    if (typeof point?.accn !== "string" || typeof point.filed !== "string") continue;
+    const points = rawXbrlByAccession.get(point.accn) ?? [];
+    points.push({ filed: point.filed, fact });
+    rawXbrlByAccession.set(point.accn, points);
+  }
   const progressive: CompanyFactsShape = {
     ...shape,
     facts: {},
     statementSupplement: supplement ? visibleSupplement : shape.statementSupplement,
+    rawXbrlSupplement: rawXbrl ? visibleRawXbrl : shape.rawXbrlSupplement,
   };
   const pointsByAccession = new Map<string, Array<{ target: SecFactPoint[]; point: SecFactPoint }>>();
   for (const [namespaceName, namespace] of Object.entries(shape.facts ?? {})) {
@@ -138,10 +149,14 @@ export function buildSecFundamentalVintages(
     for (const point of supplementByAccession.get(filing.accession) ?? []) {
       if (point.filed === filing.filedAt) visibleSupplement.push(point.fact);
     }
+    for (const point of rawXbrlByAccession.get(filing.accession) ?? []) {
+      if (point.filed === filing.filedAt) visibleRawXbrl.push(point.fact);
+    }
     if (filingIndex < emitFrom) return;
     const rows = extractQuarterlyFundamentals(progressive, {
       replay: true,
       maxQuarters: opts.maxQuarters ?? 80,
+      ...(opts.symbol ? { symbol: opts.symbol } : {}),
     }).filter((row) => row.quarterSource && row.firstReportedAt && row.firstReportedAt <= filing.filedAt && !quarterProblem(row));
     const current = new Map(rows.map((row) => [row.period, row]));
     const checkpoint = filingIndex === emitFrom;

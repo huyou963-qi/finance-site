@@ -16,8 +16,8 @@
  * 注意：`--limit` 只在「无显式名单」模式下默认生效（100）；给了 --symbols/--symbols-file
  * 时默认不截断（历史上 --limit 静默截断名单是踩过的坑），要截断请显式传 --limit。
  */
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { prisma } from "../../src/lib/prisma";
 import {
   extractAnnualFundamentals,
@@ -26,6 +26,7 @@ import {
   fetchSecTickerCikMap,
   fetchYahooLastClose,
 } from "../../src/lib/equity/secFundamentals";
+import { SEC_PREDECESSORS } from "../../src/lib/equity/secPredecessors";
 import { upsertQuarterlyFundamentals } from "../../src/lib/equity/equityFundamentalsStore";
 import { planQuarterlyWrite, quarterlyWriteWindow } from "../../src/lib/equity/quarterlyWritePlan";
 import { supplementSecCashCapex } from "../../src/lib/equity/secCashFlowSupplement";
@@ -86,8 +87,10 @@ async function main() {
   const auditFile = argValue("--audit-file");
   const cashSupplement = process.argv.includes("--supplement-cash-flow");
   const factsZip = argValue("--facts-zip");
+  const rawXbrlDir = argValue("--raw-xbrl-dir");
   const archive: SecBulkArchive | null = factsZip ? await openSecBulkArchive(factsZip) : null;
   if (archive) console.log(`离线读取 SEC 全量归档：${factsZip}（${archive.ciks().length} 家公司）`);
+  if (rawXbrlDir) console.log(`挂载原始 XBRL/DERA 补充目录：${rawXbrlDir}`);
   // 归档模式不访问 data.sec.gov，不需要请求间隔
   const pause = (ms: number) => archive ? Promise.resolve() : sleep(ms);
   if (cashSupplement && (periodType !== "Q" || !(symbolsArg || symbolsFile) || !auditFile)) throw new Error("申报补充须指定季度、名单和审计文件");
@@ -177,6 +180,21 @@ async function main() {
     }
     try {
       let facts = await fetchSecCompanyFacts(cik, archive ? { load: archive.read } : {});
+      if (rawXbrlDir) {
+        const loadRawForCik = (c: string): unknown[] => {
+          const file = join(rawXbrlDir, `CIK${c.replace(/\D/g, "").padStart(10, "0")}.json`);
+          if (!existsSync(file)) return [];
+          const parsed = JSON.parse(readFileSync(file, "utf8"));
+          return Array.isArray(parsed) ? parsed : [];
+        };
+        const rawList: unknown[] = [...loadRawForCik(cik)];
+        for (const rule of SEC_PREDECESSORS.filter((r) => r.current === Number(cik))) {
+          rawList.push(...loadRawForCik(String(rule.predecessor)));
+        }
+        if (rawList.length) {
+          facts = { ...(facts as Record<string, unknown>), rawXbrlSupplement: rawList.slice(-25000) };
+        }
+      }
       if (cashSupplement && CASH_CAPEX_COMPONENTS[Number(cik)]) {
         const missing = extractQuarterlyFundamentals(facts, { maxQuarters: quarters })
           .filter(r => r.capex == null && (!fromPeriod || r.period >= fromPeriod) && (!throughPeriod || r.period <= throughPeriod));
@@ -203,7 +221,7 @@ async function main() {
           splitRows.length > 0 || priceCov?.lastDate != null
             ? splitRows.map((s) => ({ exDate: s.exDate.toISOString().slice(0, 10), ratio: s.ratio }))
             : undefined;
-        const incoming = extractQuarterlyFundamentals(facts, { maxQuarters: quarters, splits })
+        const incoming = extractQuarterlyFundamentals(facts, { maxQuarters: quarters, splits, symbol })
           .filter(r => (!fromPeriod || r.period >= fromPeriod) && (!throughPeriod || r.period <= throughPeriod));
         for (const r of incoming) {
           if (r.sharesAnomaly) {

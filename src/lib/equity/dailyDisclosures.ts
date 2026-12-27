@@ -255,11 +255,13 @@ export async function syncDailyDisclosures(options: DailyDisclosureOptions = {},
         let versions = listSecPeriodicFilings(facts);
         if (dependencies.supplementSecPeriodicFilingPair && filingFallbackLimit > 0) {
           const available = new Set(versions.map(row => row.accession));
-          const cachedQuarters = extractQuarterlyFundamentals(facts, { maxQuarters: 20 });
+          const cachedQuarters = extractQuarterlyFundamentals(facts, { maxQuarters: 20, symbol: financialSeed.symbol ?? undefined });
           const missing = group.filter(row => {
             if (!SEC_FINANCIAL_FORMS.has(row.form)) return false;
             const quarter = cachedQuarters.find(p => p.fiscalDate === row.reportPeriodEnd?.toISOString().slice(0, 10));
-            return !available.has(row.accession) || !quarter || [quarter.revenue, quarter.netIncome, quarter.ocf, quarter.capex].some(p => p == null);
+            const noShares = quarter != null && quarter.sharesOutstanding == null && quarter.lines?.sharesDiluted == null && quarter.lines?.sharesBasic == null;
+            const noDa = quarter != null && quarter.lines?.depreciationAmortization == null && quarter.lines?.depreciationAmortizationIs == null;
+            return !available.has(row.accession) || !quarter || [quarter.revenue, quarter.netIncome, quarter.ocf, quarter.capex, quarter.eps].some(p => p == null) || noShares || noDa;
           }).sort((a, b) => Number(a.form.endsWith("/A")) - Number(b.form.endsWith("/A"))
             || b.dailyAttempts - a.dailyAttempts || a.filedAt.getTime() - b.filedAt.getTime());
           let companyUsed = 0;
@@ -290,7 +292,7 @@ export async function syncDailyDisclosures(options: DailyDisclosureOptions = {},
         const oldestNeeded = versions.findIndex(version => group.some(row => row.accession === version.accession));
         // Keep the existing four-filing checkpoint window, extending only for actual pending jobs.
         const emitLastFilings = oldestNeeded < 0 ? 4 : Math.max(4, versions.length - oldestNeeded);
-        vintages = buildSecFundamentalVintages(facts, { maxQuarters: 80, emitLastFilings });
+        vintages = buildSecFundamentalVintages(facts, { maxQuarters: 80, emitLastFilings, symbol: financialSeed.symbol ?? undefined });
       }
       catch (error) { factsError = error; }
     }

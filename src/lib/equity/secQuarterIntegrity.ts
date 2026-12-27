@@ -13,6 +13,7 @@ type Facts = {
   cik?: number | string;
   facts: Record<string, Record<string, { units?: Record<string, Point[]> }>>;
   statementSupplement?: (Point & { cik?: number })[];
+  rawXbrlSupplement?: (Point & { cik?: number })[];
 };
 type Filing = {
   cik: number;
@@ -205,7 +206,13 @@ export function isolateQuarterFacts(raw: unknown, warn = true) {
     [tag, { ...concept, units: Object.fromEntries(Object.entries(concept.units ?? {}).map(([unit, points]) =>
       [unit, points.filter(validForEquivalence)])) }]));
   const statementSupplement = data.statementSupplement?.filter(p => belongs({ ...p, sourceCik: p.cik }));
-  return { data: { ...data, facts: { ...data.facts, "us-gaap": gaap }, statementSupplement }, sources, disputed, equivalenceGaap };
+  const rawXbrlSupplement = data.rawXbrlSupplement?.filter(p => belongs({ ...p, sourceCik: p.cik }));
+  return {
+    data: { ...data, facts: { ...data.facts, "us-gaap": gaap }, statementSupplement, rawXbrlSupplement },
+    sources,
+    disputed,
+    equivalenceGaap,
+  };
 }
 
 export function quarterProblem(row: Quarter) {
