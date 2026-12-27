@@ -271,12 +271,6 @@ const FLOW_CONCEPTS = {
     "PaymentsToAcquirePropertyPlantAndEquipment",
     "PaymentsToAcquireProductiveAssets",
     "PaymentsForCapitalImprovements",
-    "PaymentsToAcquireOilAndGasPropertyAndEquipment",
-    "PaymentsToAcquireOilAndGasProperty",
-    "PaymentsToExploreAndDevelopOilAndGasProperties",
-    "PaymentsToDevelopRealEstateAssets",
-    "PaymentsToAcquireMachineryAndEquipment",
-    "PaymentsForConstructionInProcess",
   ],
   dividendsPaid: ["PaymentsOfDividendsCommonStock", "PaymentsOfDividends"],
   buybackPaid: [
@@ -1783,16 +1777,13 @@ function normalizeQuarters(
   }
   // 专营行业纯经营收入兜底（仅当公司完全未申报任何主营收标签时生效，绝不影响一般公司及无营收 SPAC/生物医药）：
   // 覆盖 BDC/RIC（GrossInvestmentIncomeOperating）、专业金融/mREIT（InterestAndDividendIncomeOperating）、
-  // 纯租赁 REIT（OperatingLeaseLeaseIncome / RealEstateRevenueNet）及油气矿业（OilAndGasRevenue / RevenueMineralSales）。
+  // 及油气矿业（OilAndGasRevenue / RevenueMineralSales）；租赁收入严格按已核实发行人处理，不全局推广。
   if (!revenueQ.length) {
     revenueQ = pickFlowQuarterSeries(
       gaap,
       [
         "GrossInvestmentIncomeOperating",
         "InterestAndDividendIncomeOperating",
-        "OperatingLeaseLeaseIncome",
-        "OperatingLeasesIncomeStatementLeaseRevenue",
-        "RealEstateRevenueNet",
         "OilAndGasRevenue",
         "RevenueMineralSales",
       ],
