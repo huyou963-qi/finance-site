@@ -108,6 +108,18 @@ export function PricingClient() {
     finally { setBusy(null); }
   }
 
+  async function checkOrderStatus(orderId: string) {
+    setBusy(orderId); setHint(null);
+    try {
+      const res = await fetch(`/api/billing/orders/${encodeURIComponent(orderId)}`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? t("checkFailed"));
+      setOnlineCheckout({ order: data.order });
+      onPaid();
+    } catch (e) { setHint(e instanceof Error ? e.message : t("checkFailed")); }
+    finally { setBusy(null); }
+  }
+
   const createOrder = async (productType: MembershipProduct) => {
     setHint(null);
     if (!loggedIn) {
@@ -250,7 +262,7 @@ export function PricingClient() {
                   {o.productType === "credits" ? t("offers.credits.name") : o.productType} · {money(o.amountCny)}
                 </span>
                 <span>{statusLabel(o.status)}</span>
-                {o.channel === "zpay" ? <div className="flex flex-wrap gap-2">{o.status === "pending" && o.productType !== "credits" ? <button type="button" disabled={busy !== null || !o.paymentMethod || !onlineMethods.includes(o.paymentMethod) || catalogFailed || new Date(o.expiresAt).getTime() <= Date.now()} onClick={() => void resumeOrder(o.id)} className="rounded border border-fs-border px-2 py-2 disabled:opacity-50">{t("continuePayment")}</button> : null}<button type="button" onClick={() => { void fetch(`/api/billing/orders/${encodeURIComponent(o.id)}`, { method: "POST" }).then(async res => { const data = await res.json(); if (!res.ok) throw new Error(data.error); setOnlineCheckout({ order: data.order }); onPaid(); }).catch(() => setHint(t("checkFailed"))); }} className="rounded border border-fs-border px-2 py-2">{t("checkStatus")}</button></div> : null}
+                {o.channel === "zpay" ? <div className="flex flex-wrap gap-2">{o.status === "pending" && o.productType !== "credits" ? <button type="button" disabled={busy !== null || !o.paymentMethod || !onlineMethods.includes(o.paymentMethod) || catalogFailed || new Date(o.expiresAt).getTime() <= Date.now()} onClick={() => void resumeOrder(o.id)} className="rounded border border-fs-border px-2 py-2 disabled:opacity-50">{t("continuePayment")}</button> : null}<button type="button" disabled={busy !== null} onClick={() => void checkOrderStatus(o.id)} className="rounded border border-fs-border px-2 py-2 disabled:opacity-50">{t("checkStatus")}</button></div> : null}
               </li>
             ))}
           </ul>

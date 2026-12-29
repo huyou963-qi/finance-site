@@ -253,6 +253,161 @@ async function assertions() {
     console.log("PASS: config authorization, CSRF, credential checks, draft/publish/stop, optimistic conflict and audit");
     console.log("PASS: fractional campaign checkout, first-purchase reservation, immutable snapshots, quarterly entitlement, hidden plans");
     console.log("PASS: suspended-account funds tracking/recovery, mismatched evidence quarantine, timeout retry, worker recovery, permanent Pro");
+
+    // Customer end-to-end journeys: real ZPAY unpaid payload (status=0, trade_no=null),
+    // delayed payment recovery, abandoned order expiration & first-purchase release,
+    // historical false-review self-healing, concurrent notify/check races, and entitlement renewal math.
+    const { accessSummary } = await import("../../src/lib/billing/access");
+    const realLive = structuredClone(defaultBillingConfig);
+    realLive.plans[1].enabled = true;
+    realLive.campaign = { enabled: true, name: "新会员专享", type: "percent", value: 30, plan: "all", target: "new", start: "2020-01-01", end: "2099-12-31" };
+    await prisma.billingConfiguration.update({ where: { id: "default" }, data: { revision: 10, live: realLive } });
+
+    const buyerId = randomUUID();
+    const buyerToken = randomUUID();
+    await prisma.user.create({ data: { id: buyerId, username: `buyer-${buyerId}`, role: "user", passHash: "disabled", passSalt: "test", createdAt: new Date() } });
+    await prisma.session.create({ data: { token: buyerToken, userId: buyerId, createdAt: new Date(), expiresAt: new Date(Date.now() + 3600000) } });
+
+    // Scenario A: real ZPAY unpaid payload (status=0, trade_no=null) must stay pending, keep worker schedule, allow resuming, and settle when paid later.
+    const buyerCheckoutRes = await checkout(req("/api/billing/zpay/checkout", { productType: "pro_month", method: "alipay", idempotencyKey: randomUUID() }, buyerToken));
+    assert.equal(buyerCheckoutRes.status, 200);
+    const buyerCheckoutBody = await buyerCheckoutRes.json();
+    assert.equal(buyerCheckoutBody.order.amountCny, 27.3);
+    assert.equal(buyerCheckoutBody.checkout.fields.money, "27.30");
+    const unpaidOrder = await prisma.paymentOrder.findUniqueOrThrow({ where: { id: buyerCheckoutBody.order.id } });
+    const realUnpaidGateway = {
+      status: 0, name: "GekkoTech Pro 月费会员（30天）", money: "27.30",
+      out_trade_no: unpaidOrder.orderNo, trade_no: null, type: "alipay",
+      param: "", addtime: "2026-12-28 17:14:14", endtime: "2026-12-28 17:14:14", pid: "123456", buyer: null,
+    };
+    gatewayResult = realUnpaidGateway;
+    const userCheckRes = await checkOrder(req(`/api/billing/orders/${unpaidOrder.id}`, {}, buyerToken), { params: Promise.resolve({ id: unpaidOrder.id }) });
+    assert.equal(userCheckRes.status, 200);
+    const afterUserUnpaid = await prisma.paymentOrder.findUniqueOrThrow({ where: { id: unpaidOrder.id } });
+    assert.equal(afterUserUnpaid.status, "pending", "unpaid ZPAY order with null trade_no must not become review");
+    assert.equal(afterUserUnpaid.lastErrorCode, null, "unpaid ZPAY order must not record INVALID_TRADE");
+    assert.notEqual(afterUserUnpaid.nextCheckAt, null, "worker auto-reconcile must remain scheduled");
+    // 30s throttle prevents duplicate gateway calls from rapid repeated user clicks.
+    const qBeforeThrottle = queries;
+    const throttledRes = await checkOrder(req(`/api/billing/orders/${unpaidOrder.id}`, {}, buyerToken), { params: Promise.resolve({ id: unpaidOrder.id }) });
+    assert.equal(throttledRes.status, 200);
+    assert.equal(queries, qBeforeThrottle, "user poll within 30s cooldown must not hit gateway again");
+    // User can still resume checkout for this pending order.
+    const resumeRes = await checkout(req("/api/billing/zpay/checkout", { orderId: unpaidOrder.id }, buyerToken));
+    assert.equal(resumeRes.status, 200);
+    // Worker checks again while still unpaid -> still pending & scheduled.
+    await prisma.paymentOrder.update({ where: { id: unpaidOrder.id }, data: { lastCheckedAt: null, nextCheckAt: new Date(0) } });
+    const workerUnpaid = await reconcileDueOrders(25);
+    assert.equal(workerUnpaid.find(r => r.id === unpaidOrder.id)?.code, "OK");
+    const afterWorkerUnpaid = await prisma.paymentOrder.findUniqueOrThrow({ where: { id: unpaidOrder.id } });
+    assert.equal(afterWorkerUnpaid.status, "pending");
+    assert.equal(afterWorkerUnpaid.lastErrorCode, null);
+    assert.notEqual(afterWorkerUnpaid.nextCheckAt, null);
+    // Customer finishes payment later; even if notify callback is lost, worker settles and activates Pro.
+    await prisma.paymentOrder.update({ where: { id: unpaidOrder.id }, data: { lastCheckedAt: null, nextCheckAt: new Date(0) } });
+    const paidProofA = evidence(unpaidOrder);
+    gatewayResult = paidProofA;
+    await reconcileDueOrders(25);
+    const settledA = await prisma.paymentOrder.findUniqueOrThrow({ where: { id: unpaidOrder.id } });
+    assert.equal(settledA.status, "paid");
+    assert.notEqual(settledA.fulfilledAt, null);
+    assert.equal(settledA.providerTradeNo, paidProofA.trade_no);
+    const buyerAfterA = await prisma.user.findUniqueOrThrow({ where: { id: buyerId } });
+    assert.deepEqual(accessSummary(buyerAfterA as Parameters<typeof accessSummary>[0]), { hasProAccess: true, isTrial: false, isPaidPro: true });
+    assert.ok(Math.abs(buyerAfterA.planExpiresAt!.getTime() - Date.now() - 30 * 86400000) < 5000);
+    // Duplicate callback arriving within 5s after worker already settled must return 200 success without re-granting.
+    const qBeforeLateNotify = queries;
+    assert.equal((await notify(notification(paidProofA))).status, 200);
+    assert.equal(queries, qBeforeLateNotify);
+    assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: buyerId } })).planExpiresAt!.getTime(), buyerAfterA.planExpiresAt!.getTime());
+    console.log("PASS: real ZPAY unpaid payload (trade_no=null), throttle, resume, delayed worker activation, idempotent notify");
+
+    // Scenario B: abandoned first-purchase order expires cleanly, releases first-purchase promo, yet late payment still settles.
+    const abandonUserId = randomUUID();
+    await prisma.user.create({ data: { id: abandonUserId, username: `abandon-${abandonUserId}`, role: "user", passHash: "disabled", passSalt: "test", createdAt: new Date() } });
+    const abandonOrder = (await checkoutForUser(abandonUserId, { productType: "pro_month", method: "alipay", idempotencyKey: randomUUID() })).order;
+    assert.equal(abandonOrder.amountCny, 27.3);
+    assert.equal((await serializable(tx => quoteForOrder(tx, abandonUserId, "pro_year"))).discountCents, 0, "unexpired pending order reserves first-purchase discount");
+    await prisma.paymentOrder.update({ where: { id: abandonOrder.id }, data: { expiresAt: new Date(Date.now() - 60000), lastCheckedAt: null, nextCheckAt: new Date(0) } });
+    gatewayResult = { out_trade_no: abandonOrder.orderNo, pid: "123456", type: "alipay", money: "27.30", status: 0, trade_no: null };
+    await reconcileOrder(abandonOrder.id, "worker");
+    const expiredAbandon = await prisma.paymentOrder.findUniqueOrThrow({ where: { id: abandonOrder.id } });
+    assert.equal(expiredAbandon.status, "expired");
+    assert.equal(expiredAbandon.lastErrorCode, null);
+    assert.notEqual(expiredAbandon.nextCheckAt, null, "expired unpaid order remains in 7-day late-payment check window");
+    // Once expired, first-purchase promo is available again on a fresh checkout.
+    const freshQuoteAfterExpire = await serializable(tx => quoteForOrder(tx, abandonUserId, "pro_month"));
+    assert.equal(freshQuoteAfterExpire.amountCents, 2730);
+    // If customer actually paid late in an old ZPAY tab, gateway check still settles and marks late=true.
+    await prisma.paymentOrder.update({ where: { id: abandonOrder.id }, data: { lastCheckedAt: null } });
+    const lateProof = evidence(abandonOrder);
+    gatewayResult = lateProof;
+    await reconcileOrder(abandonOrder.id, "user");
+    const lateSettled = await prisma.paymentOrder.findUniqueOrThrow({ where: { id: abandonOrder.id } });
+    assert.equal(lateSettled.status, "paid");
+    const lateEvent = await prisma.paymentEvent.findFirstOrThrow({ where: { orderId: abandonOrder.id, kind: "entitlement_granted" } });
+    assert.equal((lateEvent.details as { late?: boolean }).late, true);
+    console.log("PASS: abandoned order expiration, first-purchase promo release, late-payment settlement");
+
+    // Scenario C: historical false INVALID_TRADE review self-heals on admin recheck; genuine anomalies stay quarantined in review.
+    await prisma.user.update({ where: { id: otherId }, data: { role: "admin_orders" } });
+    const legacyFalseReview = await prisma.paymentOrder.create({ data: {
+      orderNo: `${Date.now()}${String(randomInt(1e9)).padStart(9, "0")}${String(randomInt(1e9)).padStart(9, "0")}`,
+      userId: abandonUserId, productType: "pro_month", period: "month", amountCny: 27.3,
+      channel: "zpay", paymentMethod: "alipay", merchantId: "123456",
+      status: "review", lastErrorCode: "INVALID_TRADE", checkAttempts: 3,
+      expiresAt: new Date(Date.now() - 3600000), nextCheckAt: null,
+    } });
+    gatewayResult = { out_trade_no: legacyFalseReview.orderNo, pid: "123456", type: "alipay", money: "27.30", status: 0, trade_no: null };
+    const adminRecheckRes = await adminRecheck(req(`/api/admin/orders/${legacyFalseReview.id}/events`, {}, otherToken), { params: Promise.resolve({ id: legacyFalseReview.id }) });
+    assert.equal(adminRecheckRes.status, 200);
+    const healed = await prisma.paymentOrder.findUniqueOrThrow({ where: { id: legacyFalseReview.id } });
+    assert.equal(healed.status, "expired");
+    assert.equal(healed.lastErrorCode, null);
+    assert.notEqual(healed.nextCheckAt, null);
+    const eventsRes = await adminEvents(req(`/api/admin/orders/${legacyFalseReview.id}/events`, undefined, otherToken), { params: Promise.resolve({ id: legacyFalseReview.id }) });
+    assert.equal(eventsRes.status, 200);
+    assert.equal((await eventsRes.json()).events[0].code, "NOT_PAID");
+
+    // Genuine paid-without-trade_no anomaly MUST still quarantine into review with INVALID_TRADE.
+    const genuineInvalidTrade = (await checkoutForUser(buyerId, { productType: "pro_month", method: "alipay", idempotencyKey: randomUUID() })).order;
+    gatewayResult = { out_trade_no: genuineInvalidTrade.orderNo, pid: "123456", type: "alipay", money: genuineInvalidTrade.amountCny.toFixed(2), status: 1, trade_no: null };
+    await reconcileOrder(genuineInvalidTrade.id, "user");
+    const quarantined = await prisma.paymentOrder.findUniqueOrThrow({ where: { id: genuineInvalidTrade.id } });
+    assert.equal(quarantined.status, "review");
+    assert.equal(quarantined.lastErrorCode, "INVALID_TRADE");
+    assert.equal(quarantined.nextCheckAt, null);
+
+    // Genuine ORDER_MISMATCH review must NEVER be cleared by a later NOT_PAID response.
+    await prisma.paymentOrder.update({ where: { id: mismatch.id }, data: { lastCheckedAt: null } });
+    gatewayResult = { out_trade_no: mismatch.orderNo, pid: "123456", type: mismatch.paymentMethod!, money: mismatch.amountCny.toFixed(2), status: 0, trade_no: null };
+    await reconcileOrder(mismatch.id, "admin");
+    assert.equal((await prisma.paymentOrder.findUniqueOrThrow({ where: { id: mismatch.id } })).status, "review");
+    console.log("PASS: historical INVALID_TRADE self-healing, paid-without-trade_no quarantine, mismatch review preservation");
+
+    // Scenario D: early notify arriving before gateway reflects status=1 returns 503 and keeps order pending; retry succeeds; expired member renewal starts from now.
+    const renewOrder = (await checkoutForUser(buyerId, { productType: "pro_quarter", method: "wxpay", idempotencyKey: randomUUID() })).order;
+    assert.equal(renewOrder.amountCny, realLive.plans[1].price, "existing paid member does not get new-member-only discount");
+    const renewProof = evidence(renewOrder);
+    gatewayResult = { out_trade_no: renewOrder.orderNo, pid: "123456", type: "wxpay", money: renewOrder.amountCny.toFixed(2), status: 0, trade_no: null };
+    assert.equal((await notify(notification(renewProof))).status, 503, "premature notify retries when gateway still reports unpaid");
+    const afterPrematureNotify = await prisma.paymentOrder.findUniqueOrThrow({ where: { id: renewOrder.id } });
+    assert.equal(afterPrematureNotify.status, "pending", "premature notify must not mark unpaid order as review");
+    assert.equal(afterPrematureNotify.lastErrorCode, null);
+    await prisma.paymentOrder.update({ where: { id: renewOrder.id }, data: { lastCheckedAt: null } });
+    gatewayResult = renewProof;
+    const beforeRenewExp = (await prisma.user.findUniqueOrThrow({ where: { id: buyerId } })).planExpiresAt!.getTime();
+    assert.equal((await notify(notification(renewProof))).status, 200);
+    assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: buyerId } })).planExpiresAt!.getTime(), beforeRenewExp + 90 * 86400000);
+
+    // Expired Pro member renewing starts from current time, not the past expiration date.
+    const lapsedUserId = randomUUID();
+    await prisma.user.create({ data: { id: lapsedUserId, username: `lapsed-${lapsedUserId}`, role: "user", plan: "pro", planExpiresAt: new Date(Date.now() - 10 * 86400000), passHash: "disabled", passSalt: "test", createdAt: new Date() } });
+    const lapsedOrder = (await checkoutForUser(lapsedUserId, { productType: "pro_year", method: "alipay", idempotencyKey: randomUUID() })).order;
+    await fulfillVerifiedOrder(lapsedOrder.id, evidence(lapsedOrder), "test");
+    const lapsedAfter = await prisma.user.findUniqueOrThrow({ where: { id: lapsedUserId } });
+    assert.ok(Math.abs(lapsedAfter.planExpiresAt!.getTime() - Date.now() - 365 * 86400000) < 5000, "lapsed member renewal starts from now");
+    console.log("PASS: premature notify retry without false review, renewal stacking, lapsed member renewal from now");
   } finally { global.fetch = fetchBefore; await prisma.$disconnect(); }
 }
 

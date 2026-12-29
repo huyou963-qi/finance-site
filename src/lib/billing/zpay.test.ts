@@ -40,10 +40,39 @@ test("notification parser rejects duplicate keys, oversized payloads and malform
   assert.throws(() => parseNotification(new URLSearchParams("out_trade_no=bad&trade_no=abc")));
 });
 test("gateway evidence must match every identity, amount and success status", () => {
-  validateGatewayOrder(paid, order, "provider123");
-  for (const delta of [{ pid: "other" }, { out_trade_no: "other" }, { money: "0.01" }, { type: "wxpay" }, { status: 0 }, { status: 2 }, { trade_no: "" }]) assert.throws(() => validateGatewayOrder({ ...paid, ...delta }, order));
-  assert.throws(() => validateGatewayOrder(paid, order, "different"));
-  assert.throws(() => validateGatewayOrder(paid, { ...order, providerTradeNo: "different" }));
+  assert.equal(validateGatewayOrder(paid, order, "provider123"), "provider123");
+  assert.equal(validateGatewayOrder({ ...paid, status: "1" }, order, "provider123"), "provider123");
+  for (const delta of [{ pid: "other" }, { out_trade_no: "other" }, { money: "0.01" }, { type: "wxpay" }]) {
+    assert.throws(() => validateGatewayOrder({ ...paid, ...delta }, order), /ORDER_MISMATCH/);
+    assert.throws(() => validateGatewayOrder({ ...paid, status: 0, trade_no: null, ...delta }, order), /ORDER_MISMATCH/);
+  }
+  assert.throws(() => validateGatewayOrder({ ...paid, status: 0, trade_no: null, money: "bad" }, order), /INVALID_AMOUNT/);
+  for (const unpaid of [
+    { status: 0, trade_no: null },
+    { status: 0, trade_no: "" },
+    { status: 0, trade_no: undefined },
+    { status: 0, trade_no: "prelim123" },
+    { status: "0", trade_no: null },
+    { status: 2, trade_no: null },
+  ]) {
+    assert.throws(() => validateGatewayOrder({ ...paid, ...unpaid }, order), /NOT_PAID/);
+  }
+  const realUnpaidRaw = JSON.stringify({
+    code: 1, msg: "查询订单号成功！", status: 0, name: "GekkoTech Pro 月费会员（30天）",
+    money: "27.30", out_trade_no: order.orderNo, trade_no: null, type: "alipay",
+    param: "", addtime: "2026-12-28 17:14:14", endtime: "2026-12-28 17:14:14", pid: "123456", buyer: null,
+  });
+  assert.throws(
+    () => validateGatewayOrder(parseGatewayJson(realUnpaidRaw), { ...order, amountCny: 27.3 }),
+    /NOT_PAID/,
+  );
+  for (const badTrade of [null, "", undefined, "bad!@#", "a".repeat(129), 123456 as unknown as string]) {
+    assert.throws(() => validateGatewayOrder({ ...paid, trade_no: badTrade }, order), /INVALID_TRADE/);
+  }
+  const bigNumericTrade = parseGatewayJson(`{"out_trade_no":"${order.orderNo}","pid":123456,"type":"alipay","money":"39.00","status":1,"trade_no":20261228171414998877}`);
+  assert.equal(validateGatewayOrder(bigNumericTrade, order), "20261228171414998877");
+  assert.throws(() => validateGatewayOrder(paid, order, "different"), /TRADE_MISMATCH/);
+  assert.throws(() => validateGatewayOrder(paid, { ...order, providerTradeNo: "different" }), /TRADE_MISMATCH/);
 });
 test("gateway queries use only fixed origin and redact transport errors", async () => {
   const original = global.fetch;
@@ -54,8 +83,12 @@ test("gateway queries use only fixed origin and redact transport errors", async 
       return Response.json({ code: 1, ...paid });
     };
     assert.equal((await queryZpay(order.orderNo, config)).trade_no, "provider123");
+    global.fetch = async () => Response.json({ code: "1", ...paid });
+    assert.equal((await queryZpay(order.orderNo, config)).trade_no, "provider123");
     global.fetch = async () => { throw new Error(`transport leaked ${key}`); };
     await assert.rejects(queryZpay(order.orderNo, config), e => e instanceof Error && !e.message.includes(key));
+    global.fetch = async () => Response.json({ code: 0, msg: "订单编号不存在" });
+    await assert.rejects(queryZpay(order.orderNo, config), /GATEWAY_NOT_FOUND/);
     global.fetch = async () => Response.json({ code: -1, msg: key });
     await assert.rejects(queryZpay(order.orderNo, config), /GATEWAY_NOT_FOUND/);
     global.fetch = async () => new Response("x".repeat(17000));

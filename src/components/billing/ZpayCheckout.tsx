@@ -9,6 +9,12 @@ export type OnlineCheckout = { order: OnlineOrder; checkout?: { action: string; 
 const STORAGE_KEY = "gekkotech.pending-payment";
 const PAYMENT_STATUSES = ["pending", "paid", "expired", "review", "cancelled"] as const;
 
+/** Avoid burning the 30s gateway check cooldown 1s after order creation before the user leaves for ZPAY. */
+export function pollMethodForCheckout(iteration: number, hasCheckoutForm: boolean): "GET" | "POST" {
+  if (hasCheckoutForm) return iteration > 0 && iteration % 6 === 0 ? "POST" : "GET";
+  return iteration % 6 === 0 ? "POST" : "GET";
+}
+
 /** 订单状态 → 当前语言的文案（未知状态原样显示） */
 export function usePaymentStatusLabel(): (status: string) => string {
   const t = useTranslations("payment.status");
@@ -56,6 +62,7 @@ export function ZpayCheckout({ initial, onPaid }: { initial: OnlineCheckout | nu
   }, [onPaid]);
 
   const orderId = active?.order.id;
+  const hasCheckoutForm = Boolean(active?.checkout);
   const settled = active?.order.status === "paid" && Boolean(active.order.fulfilledAt);
   useEffect(() => {
     if (!orderId || settled) return;
@@ -67,7 +74,7 @@ export function ZpayCheckout({ initial, onPaid }: { initial: OnlineCheckout | nu
       try {
         if (document.visibilityState !== "hidden") {
           const res = await fetch(`/api/billing/orders/${encodeURIComponent(orderId)}`, {
-            method: iterations % 6 === 0 ? "POST" : "GET", cache: "no-store", signal: controller.signal,
+            method: pollMethodForCheckout(iterations, hasCheckoutForm), cache: "no-store", signal: controller.signal,
           });
           if (res.status === 401 || res.status === 404) { setActive(null); return; }
           if (res.ok) {
@@ -86,7 +93,7 @@ export function ZpayCheckout({ initial, onPaid }: { initial: OnlineCheckout | nu
     };
     timer = setTimeout(poll, 1000);
     return () => { stopped = true; clearTimeout(timer); controller.abort(); };
-  }, [orderId, settled, onPaid]);
+  }, [orderId, hasCheckoutForm, settled, onPaid]);
 
   async function check() {
     if (!active) return;
@@ -96,7 +103,12 @@ export function ZpayCheckout({ initial, onPaid }: { initial: OnlineCheckout | nu
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? t("checkFailed"));
       setActive(previous => previous ? { ...previous, order: data.order } : null);
-      if (data.order.status === "paid" && data.order.fulfilledAt) onPaid();
+      if (data.order.status === "paid" && data.order.fulfilledAt) {
+        try {
+          if (sessionStorage.getItem(STORAGE_KEY) === active.order.id) sessionStorage.removeItem(STORAGE_KEY);
+        } catch { /* ignore */ }
+        onPaid();
+      }
       else setHint(t("notYet"));
     } catch (e) { setHint(e instanceof Error ? e.message : t("checkFailedShort")); }
     finally { setChecking(false); }

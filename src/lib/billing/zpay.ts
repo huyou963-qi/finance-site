@@ -53,18 +53,20 @@ export function parseNotification(params: URLSearchParams): Record<string, strin
   if (!/^\d{1,32}$/.test(data.out_trade_no ?? "") || !/^[a-zA-Z0-9_-]{1,128}$/.test(data.trade_no ?? "")) throw new PaymentError("INVALID_NOTIFICATION");
   return data;
 }
-export type GatewayOrder = { trade_no: string; out_trade_no: string; pid: string | number; money: string; type: string; status: number | string };
+export type GatewayOrder = { trade_no?: string | null; out_trade_no: string; pid: string | number; money: string; type: string; status: number | string };
 
 /** Some gateways emit a numeric merchant ID beyond JS safe integer precision. */
 export function parseGatewayJson(raw: string) {
   return JSON.parse(raw.replace(/"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, token => /^\d{16,}$/.test(token) ? `"${token}"` : token));
 }
 
-export function validateGatewayOrder(data: GatewayOrder, order: { orderNo: string; merchantId: string | null; amountCny: number; paymentMethod: string | null; providerTradeNo?: string | null }, expectedTradeNo?: string) {
+export function validateGatewayOrder(data: GatewayOrder, order: { orderNo: string; merchantId: string | null; amountCny: number; paymentMethod: string | null; providerTradeNo?: string | null }, expectedTradeNo?: string): string {
   if (String(data.pid) !== order.merchantId || data.out_trade_no !== order.orderNo || data.type !== order.paymentMethod || moneyInCents(data.money) !== moneyInCents(order.amountCny.toFixed(2))) throw new PaymentError("ORDER_MISMATCH", 409);
-  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(data.trade_no ?? "")) throw new PaymentError("INVALID_TRADE", 502);
-  if ((expectedTradeNo && data.trade_no !== expectedTradeNo) || (order.providerTradeNo && order.providerTradeNo !== data.trade_no)) throw new PaymentError("TRADE_MISMATCH", 409);
   if (data.status !== 1 && data.status !== "1") throw new PaymentError("NOT_PAID", 409);
+  const tradeNo = typeof data.trade_no === "string" ? data.trade_no : "";
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(tradeNo)) throw new PaymentError("INVALID_TRADE", 502);
+  if ((expectedTradeNo && tradeNo !== expectedTradeNo) || (order.providerTradeNo && order.providerTradeNo !== tradeNo)) throw new PaymentError("TRADE_MISMATCH", 409);
+  return tradeNo;
 }
 
 /** Fixed HTTPS origin; never log this URL because the protocol puts the key in its query. */
@@ -86,7 +88,7 @@ export async function queryZpay(orderNo: string, config = zpayConfig()): Promise
       chunks.push(part.value);
     }
     const data = parseGatewayJson(Buffer.concat(chunks).toString("utf8"));
-    if (data?.code !== 1) throw new PaymentError("GATEWAY_NOT_FOUND", 502);
+    if (data?.code !== 1 && data?.code !== "1") throw new PaymentError("GATEWAY_NOT_FOUND", 502);
     return data as GatewayOrder;
   } catch (e) {
     if (isPaymentError(e)) throw e;

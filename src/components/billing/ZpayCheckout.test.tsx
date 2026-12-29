@@ -6,7 +6,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { mergeMessages, type AppLocale, type Messages } from "@/i18n/locales";
 import en from "@/i18n/messages/en.json";
 import zh from "@/i18n/messages/zh.json";
-import { ZpayCheckout, type OnlineCheckout } from "./ZpayCheckout";
+import { ZpayCheckout, pollMethodForCheckout, type OnlineCheckout } from "./ZpayCheckout";
 
 // tsx uses classic JSX for this repository's preserve setting; Next uses its own JSX transform.
 (globalThis as unknown as { React: typeof React }).React = React;
@@ -41,4 +41,30 @@ test("payment success requires recorded entitlement; anomalous payments show rec
 test("English checkout shows English labels and CNY amounts", () => {
   const html = render(base, "en");
   assert.match(html, /Pay with ZPAY/); assert.match(html, /CN¥421\.00/); assert.match(html, /Awaiting payment/);
+});
+test("discount snapshot renders locked order price and campaign name", () => {
+  const discounted: OnlineCheckout = {
+    order: {
+      ...base.order,
+      amountCny: 27.3,
+      pricingSnapshot: { baseCents: 3900, discountCents: 1170, campaign: { name: "新会员专享" } },
+    },
+    checkout: { action: "https://zpayz.cn/submit.php", fields: { money: "27.30", sign: "signed-value" } },
+  };
+  const zhHtml = render(discounted, "zh");
+  assert.match(zhHtml, /27\.30/); assert.match(zhHtml, /39\.00/); assert.match(zhHtml, /11\.70/); assert.match(zhHtml, /新会员专享/);
+  const enHtml = render(discounted, "en");
+  assert.match(enHtml, /CN¥27\.30/); assert.doesNotMatch(enHtml, /新会员专享/);
+});
+test("polling defers first gateway POST while user is still on checkout form, but checks immediately on return", () => {
+  assert.equal(pollMethodForCheckout(0, true), "GET");
+  assert.equal(pollMethodForCheckout(1, true), "GET");
+  assert.equal(pollMethodForCheckout(5, true), "GET");
+  assert.equal(pollMethodForCheckout(6, true), "POST");
+  assert.equal(pollMethodForCheckout(12, true), "POST");
+
+  assert.equal(pollMethodForCheckout(0, false), "POST");
+  assert.equal(pollMethodForCheckout(1, false), "GET");
+  assert.equal(pollMethodForCheckout(5, false), "GET");
+  assert.equal(pollMethodForCheckout(6, false), "POST");
 });

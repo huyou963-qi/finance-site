@@ -60,19 +60,19 @@ export async function fulfillVerifiedOrder(orderId: string, data: GatewayOrder, 
   return serializable(async tx => {
     const order = await tx.paymentOrder.findUniqueOrThrow({ where: { id: orderId } });
     if (order.channel !== "zpay") throw new PaymentError("ORDER_MISMATCH", 409);
-    validateGatewayOrder(data, order, expectedTradeNo);
+    const tradeNo = validateGatewayOrder(data, order, expectedTradeNo);
     if (order.status === "paid" && order.fulfilledAt) return order;
     if (!["pending", "expired", "review"].includes(order.status)) throw new PaymentError("ORDER_REVIEW", 409);
     const now = new Date();
     const user = await tx.user.findUniqueOrThrow({ where: { id: order.userId } });
     if (user.status !== "active") {
-      const reviewed = await tx.paymentOrder.update({ where: { id: orderId }, data: { status: "review", paidAt: order.paidAt ?? now, providerTradeNo: data.trade_no, externalId: data.trade_no, lastErrorCode: "ACCOUNT_REVIEW", nextCheckAt: order.createdAt.getTime() + 7 * 86400000 > now.getTime() ? new Date(now.getTime() + 3600000) : null } });
+      const reviewed = await tx.paymentOrder.update({ where: { id: orderId }, data: { status: "review", paidAt: order.paidAt ?? now, providerTradeNo: tradeNo, externalId: tradeNo, lastErrorCode: "ACCOUNT_REVIEW", nextCheckAt: order.createdAt.getTime() + 7 * 86400000 > now.getTime() ? new Date(now.getTime() + 3600000) : null } });
       await tx.paymentEvent.create({ data: { orderId, kind: "payment_review", source, code: "ACCOUNT_REVIEW" } });
       return reviewed;
     }
     const evidence = await grantOrderEntitlement(tx, order, now);
-    const paid = await tx.paymentOrder.update({ where: { id: orderId }, data: { status: "paid", paidAt: order.paidAt ?? now, fulfilledAt: now, providerTradeNo: data.trade_no, externalId: data.trade_no, confirmedBy: "zpay-verified", lastErrorCode: null, nextCheckAt: null } });
-    await tx.paymentEvent.create({ data: { orderId, kind: "entitlement_granted", source, code: "OK", details: { tradeNo: data.trade_no, amountCny: order.amountCny, late: Boolean(order.expiresAt && order.expiresAt < now), ...evidence } } });
+    const paid = await tx.paymentOrder.update({ where: { id: orderId }, data: { status: "paid", paidAt: order.paidAt ?? now, fulfilledAt: now, providerTradeNo: tradeNo, externalId: tradeNo, confirmedBy: "zpay-verified", lastErrorCode: null, nextCheckAt: null } });
+    await tx.paymentEvent.create({ data: { orderId, kind: "entitlement_granted", source, code: "OK", details: { tradeNo, amountCny: order.amountCny, late: Boolean(order.expiresAt && order.expiresAt < now), ...evidence } } });
     return paid;
   });
 }
@@ -92,8 +92,13 @@ export async function reconcileOrder(orderId: string, source: "user" | "notify" 
     ...(source === "worker" ? { nextCheckAt: { lte: now } } : {}),
   }, data: { lastCheckedAt: now, checkAttempts: { increment: 1 }, nextCheckAt: new Date(now.getTime() + 60000) } });
   if (!claim.count) {
+    const latest = await prisma.paymentOrder.findUniqueOrThrow({ where: { id: orderId } });
+    if (latest.status === "paid" && latest.fulfilledAt) {
+      if (expectedTradeNo && latest.providerTradeNo !== expectedTradeNo) throw new PaymentError("TRADE_MISMATCH", 409);
+      return latest;
+    }
     if (source === "notify") throw new PaymentError("RETRY_REQUEST", 503);
-    return prisma.paymentOrder.findUniqueOrThrow({ where: { id: orderId } });
+    return latest;
   }
   let code = "OK";
   try {
@@ -106,10 +111,12 @@ export async function reconcileOrder(orderId: string, source: "user" | "notify" 
     // Never overwrite a concurrently successful settlement.
     const retryWindow = order.createdAt.getTime() + 7 * 86400000 > now.getTime();
     const retryAt = retryWindow ? new Date(now.getTime() + Math.min(3600000, 60000 * 2 ** Math.min(order.checkAttempts, 6))) : null;
+    const recoverFalseInvalidTrade = code === "NOT_PAID" && order.status === "review" && order.lastErrorCode === "INVALID_TRADE" && !order.providerTradeNo && !order.paidAt;
+    const nextStatus = terminal ? "review" : recoverFalseInvalidTrade || order.status === "pending" ? (order.expiresAt && order.expiresAt < now ? "expired" : "pending") : undefined;
     await prisma.$transaction(async tx => {
       const result = await tx.paymentOrder.updateMany({ where: { id: orderId, fulfilledAt: null, lastCheckedAt: now }, data: {
         lastErrorCode: code === "NOT_PAID" ? null : code, nextCheckAt: terminal ? null : retryAt,
-        ...(terminal ? { status: "review" } : order.status === "pending" && order.expiresAt && order.expiresAt < now ? { status: "expired" } : {}),
+        ...(nextStatus ? { status: nextStatus } : {}),
       } });
       if (result.count) await tx.paymentEvent.create({ data: { orderId, kind: "gateway_checked", source, code } });
     });
