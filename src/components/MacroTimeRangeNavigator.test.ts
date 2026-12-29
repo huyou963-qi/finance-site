@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildLabelTicks } from "./MacroTimeRangeNavigator";
+import { buildLabelTicks, clampRangePct } from "./MacroTimeRangeNavigator";
 
 const MONTHS = Array.from({ length: 48 }, (_, index) => {
   const date = new Date(Date.UTC(2023, index, 1));
@@ -21,4 +21,11 @@ test("time navigator keeps the first and last labels at every width", () => {
     assert.equal(ticks[0]?.label, MONTHS[0]);
     assert.equal(ticks.at(-1)?.label, MONTHS.at(-1));
   }
+});
+
+test("clampRangePct keeps at least 1% span even at the right edge", () => {
+  assert.deepEqual(clampRangePct(99.5, 100), { start: 99, end: 100 });
+  assert.deepEqual(clampRangePct(100, 100), { start: 99, end: 100 });
+  assert.deepEqual(clampRangePct(0, 0), { start: 0, end: 1 });
+  assert.deepEqual(clampRangePct(60, 40), { start: 40, end: 60 });
 });

@@ -79,8 +79,8 @@ type Props = {
   remoteCrosshairVersion: number;
   onLocalCrosshairTimeLabel: (timeLabel: string | null) => void;
   remoteVisibleRange: {
-    startPct: number;
-    endPct: number;
+    startPct: number | null;
+    endPct: number | null;
     fromLabel: string | null;
     toLabel: string | null;
   } | null;
@@ -903,7 +903,11 @@ export default function StockChartsWorkspace({
       ? (categoryToIsoDate(remoteVisibleRange.toLabel) ?? remoteVisibleRange.toLabel)
       : null;
     const byDate = dateRangeToPct(timelineDates, fromIso, toIso);
-    setRangePct(byDate ?? { start: remoteVisibleRange.startPct, end: remoteVisibleRange.endPct });
+    if (byDate) {
+      setRangePct(byDate);
+    } else if (remoteVisibleRange.startPct != null && remoteVisibleRange.endPct != null) {
+      setRangePct({ start: remoteVisibleRange.startPct, end: remoteVisibleRange.endPct });
+    }
   }, [pageSyncEnabled, remoteVisibleRange, remoteVisibleRangeVersion, timelineDates]);
 
   const palette = useMemo(() => stocks.map((item) => item.symbol), [stocks]);

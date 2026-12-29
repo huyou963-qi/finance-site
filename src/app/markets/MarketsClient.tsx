@@ -260,7 +260,7 @@ export function MarketsClient({ formulaIndicatorsPreview }: { formulaIndicatorsP
       if (msg.type === "visible-range") {
         const from = isoDateToUnixSec(msg.fromIso);
         const to = isoDateToUnixSec(msg.toIso);
-        if (from == null || to == null) return;
+        if (from == null || to == null || from === to) return;
         setRemoteVisible({ from: Math.min(from, to), to: Math.max(from, to) });
         setRemoteVisibleVer((v) => v + 1);
       }

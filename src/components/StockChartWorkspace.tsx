@@ -130,7 +130,10 @@ import {
   type VisibleExtremaOverlay,
 } from "@/components/chart/ChartDrawingOverlay";
 import type { RangeStatWireSegment } from "@/lib/klinePageSyncChannel";
-import { floorBarIndexForTime } from "@/lib/pageSyncChannel";
+import {
+  floorBarIndexForTime,
+  resolveKlineRemoteVisibleRange,
+} from "@/lib/pageSyncChannel";
 import type { PriceAdjustmentMode } from "@/lib/equity/priceAdjustment";
 import {
   barMsForInterval,
@@ -726,8 +729,66 @@ export function StockChartWorkspace({
 
   const pageSyncEnabledRef = useRef(false);
   const suppressVisibleRangeBroadcastRef = useRef(false);
+  const suppressUnlockRaf1Ref = useRef<number | null>(null);
+  const suppressUnlockRaf2Ref = useRef<number | null>(null);
+  /** 远端目标早于已加载 K 线时暂存，待 loadMoreHistory 补足后再对齐，防止被压扁到最左端几天 */
+  const pendingRemoteVisibleRangeRef = useRef<{
+    from: number;
+    to: number;
+    attempts: number;
+    lastLen: number;
+  } | null>(null);
+  const remotePrefetchTimerRef = useRef<number | null>(null);
   const suppressCrosshairBroadcastRef = useRef(false);
   const suppressRangeSpecsBroadcastRef = useRef(false);
+
+  const beginSuppressVisibleRangeBroadcast = useCallback(() => {
+    suppressVisibleRangeBroadcastRef.current = true;
+    if (suppressUnlockRaf1Ref.current != null) {
+      cancelAnimationFrame(suppressUnlockRaf1Ref.current);
+      suppressUnlockRaf1Ref.current = null;
+    }
+    if (suppressUnlockRaf2Ref.current != null) {
+      cancelAnimationFrame(suppressUnlockRaf2Ref.current);
+      suppressUnlockRaf2Ref.current = null;
+    }
+  }, []);
+
+  /** 等两帧 rAF 后再解锁：覆盖 lightweight-charts 异步 _drawImpl 及内部二次 lightUpdate */
+  const scheduleUnsuppressVisibleRangeBroadcast = useCallback(() => {
+    if (suppressUnlockRaf1Ref.current != null) {
+      cancelAnimationFrame(suppressUnlockRaf1Ref.current);
+      suppressUnlockRaf1Ref.current = null;
+    }
+    if (suppressUnlockRaf2Ref.current != null) {
+      cancelAnimationFrame(suppressUnlockRaf2Ref.current);
+      suppressUnlockRaf2Ref.current = null;
+    }
+    suppressUnlockRaf1Ref.current = requestAnimationFrame(() => {
+      suppressUnlockRaf1Ref.current = null;
+      suppressUnlockRaf2Ref.current = requestAnimationFrame(() => {
+        suppressUnlockRaf2Ref.current = null;
+        suppressVisibleRangeBroadcastRef.current = false;
+      });
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (suppressUnlockRaf1Ref.current != null) {
+        cancelAnimationFrame(suppressUnlockRaf1Ref.current);
+        suppressUnlockRaf1Ref.current = null;
+      }
+      if (suppressUnlockRaf2Ref.current != null) {
+        cancelAnimationFrame(suppressUnlockRaf2Ref.current);
+        suppressUnlockRaf2Ref.current = null;
+      }
+      if (remotePrefetchTimerRef.current != null) {
+        window.clearTimeout(remotePrefetchTimerRef.current);
+        remotePrefetchTimerRef.current = null;
+      }
+    };
+  }, []);
   const rangeBroadcastTimerRef = useRef<ReturnType<
     typeof setTimeout
   > | null>(null);
@@ -741,7 +802,22 @@ export function StockChartWorkspace({
   onLocalCrosshairTimeRef.current = onLocalCrosshairTime;
   useEffect(() => {
     pageSyncEnabledRef.current = Boolean(pageSyncEnabled);
+    if (!pageSyncEnabled) {
+      pendingRemoteVisibleRangeRef.current = null;
+      if (remotePrefetchTimerRef.current != null) {
+        window.clearTimeout(remotePrefetchTimerRef.current);
+        remotePrefetchTimerRef.current = null;
+      }
+    }
   }, [pageSyncEnabled]);
+
+  useEffect(() => {
+    pendingRemoteVisibleRangeRef.current = null;
+    if (remotePrefetchTimerRef.current != null) {
+      window.clearTimeout(remotePrefetchTimerRef.current);
+      remotePrefetchTimerRef.current = null;
+    }
+  }, [symbol, source, interval, priceAdjustment]);
 
   useEffect(() => {
     toolRef.current = tool;
@@ -937,6 +1013,7 @@ export function StockChartWorkspace({
       logicalTo: lr?.to,
     });
 
+    beginSuppressVisibleRangeBroadcast();
     candle.setData(candles);
     observationLineRef.current?.setData(candles.map(bar => ({ time: bar.time, value: bar.close })));
     if (payload?.pricePrecision != null) candle.applyOptions({ priceFormat: {
@@ -989,12 +1066,74 @@ export function StockChartWorkspace({
       }
     }
 
-    if (vr) {
-      chart.timeScale().setVisibleRange({
-        from: vr.from,
-        to: vr.to,
+    const pending = pendingRemoteVisibleRangeRef.current;
+    let appliedRange = false;
+    if (pending && pageSyncEnabledRef.current) {
+      const sortedTimes = candles.map((c) => c.time as number);
+      const decision = resolveKlineRemoteVisibleRange({
+        sortedTimes,
+        from: pending.from,
+        to: pending.to,
+        historyExhausted: historyExhaustedRef.current,
       });
+      if (decision.action === "apply") {
+        pendingRemoteVisibleRangeRef.current = null;
+        try {
+          chart.timeScale().setVisibleRange({
+            from: decision.range.from as Time,
+            to: decision.range.to as Time,
+          });
+          appliedRange = true;
+        } catch {
+          /* ignore */
+        }
+      } else if (decision.action === "need-history") {
+        if (decision.range) {
+          try {
+            chart.timeScale().setVisibleRange({
+              from: decision.range.from as Time,
+              to: decision.range.to as Time,
+            });
+            appliedRange = true;
+          } catch {
+            /* ignore */
+          }
+        }
+        const grew = sortedTimes.length > pending.lastLen;
+        if (grew && pending.attempts < 8 && !historyExhaustedRef.current) {
+          pendingRemoteVisibleRangeRef.current = {
+            ...pending,
+            attempts: pending.attempts + 1,
+            lastLen: sortedTimes.length,
+          };
+          if (remotePrefetchTimerRef.current != null) {
+            window.clearTimeout(remotePrefetchTimerRef.current);
+          }
+          remotePrefetchTimerRef.current = window.setTimeout(() => {
+            remotePrefetchTimerRef.current = null;
+            if (pendingRemoteVisibleRangeRef.current && pageSyncEnabledRef.current) {
+              loadMoreHistoryRef.current();
+            }
+          }, 60);
+        } else {
+          pendingRemoteVisibleRangeRef.current = null;
+        }
+      } else {
+        pendingRemoteVisibleRangeRef.current = null;
+      }
     }
+
+    if (!appliedRange && vr) {
+      try {
+        chart.timeScale().setVisibleRange({
+          from: vr.from,
+          to: vr.to,
+        });
+      } catch {
+        /* ignore */
+      }
+    }
+    scheduleUnsuppressVisibleRangeBroadcast();
   }, [
     candles,
     volumes,
@@ -1016,6 +1155,10 @@ export function StockChartWorkspace({
     program2,
     actualVolumes,
     payload?.pricePrecision,
+    beginSuppressVisibleRangeBroadcast,
+    scheduleUnsuppressVisibleRangeBroadcast,
+    historyExhaustedRef,
+    loadMoreHistoryRef,
   ]);
 
   /** Layer 仅数据变化时 setData，不触发 createChart 重建 */
@@ -1774,11 +1917,13 @@ export function StockChartWorkspace({
 
     const viewKey = `${source}:${symbol}:${interval}:${priceAdjustment}`;
     const previousView = chartViewRef.current;
+    beginSuppressVisibleRangeBroadcast();
     if (previousView?.key === viewKey && previousView.range) {
       chart.timeScale().setVisibleRange(previousView.range);
     } else {
       chart.timeScale().fitContent();
     }
+    scheduleUnsuppressVisibleRangeBroadcast();
 
     const ro = new ResizeObserver(() => {
       const area = chartAreaRef.current;
@@ -2052,7 +2197,11 @@ export function StockChartWorkspace({
       ) {
         return;
       }
-      onLocalVisibleTimeRangeRef.current?.(fromSec, toSec);
+      // 用户本地拖动/缩放优先，取消尚未完成的远端追补对齐
+      pendingRemoteVisibleRangeRef.current = null;
+      if (fromSec < toSec) {
+        onLocalVisibleTimeRangeRef.current?.(fromSec, toSec);
+      }
     };
     let overlayTickRafId: number | null = null;
     const logicalRangeHandler = () => {
@@ -2108,7 +2257,7 @@ export function StockChartWorkspace({
         layerSeries: [],
       };
       };
-  }, [loading, symbol, source, locale, overlayStructKey, layersStructKey, subParams, program1, program2, preset1, preset2, unsupported1, unsupported2, subPane1.visible, subPane1.content, subPane2.visible, subPane2.content, interval, priceAdjustment, schedulePaneLayoutMetrics, payload?.pricePrecision, payload?.observationOnly, historyExhaustedRef, loadMoreHistoryRef, payloadRef]);
+  }, [loading, symbol, source, locale, overlayStructKey, layersStructKey, subParams, program1, program2, preset1, preset2, unsupported1, unsupported2, subPane1.visible, subPane1.content, subPane2.visible, subPane2.content, interval, priceAdjustment, schedulePaneLayoutMetrics, payload?.pricePrecision, payload?.observationOnly, historyExhaustedRef, loadMoreHistoryRef, payloadRef, beginSuppressVisibleRangeBroadcast, scheduleUnsuppressVisibleRangeBroadcast]);
 
   useEffect(() => {
     const area = chartAreaRef.current;
@@ -2329,24 +2478,61 @@ export function StockChartWorkspace({
     if (!remoteVisibleTimeRange) return;
     const chart = chartRef.current;
     if (!chart || loading) return;
-    suppressVisibleRangeBroadcastRef.current = true;
+    const sortedTimes = candlesRef.current.map((c) => c.time as number);
+    const decision = resolveKlineRemoteVisibleRange({
+      sortedTimes,
+      from: remoteVisibleTimeRange.from,
+      to: remoteVisibleTimeRange.to,
+      historyExhausted: historyExhaustedRef.current,
+    });
+    if (decision.action === "ignore") {
+      pendingRemoteVisibleRangeRef.current = null;
+      return;
+    }
+    if (decision.action === "need-history") {
+      pendingRemoteVisibleRangeRef.current = {
+        from: remoteVisibleTimeRange.from,
+        to: remoteVisibleTimeRange.to,
+        attempts: 1,
+        lastLen: sortedTimes.length,
+      };
+      if (decision.range) {
+        beginSuppressVisibleRangeBroadcast();
+        try {
+          chart.timeScale().setVisibleRange({
+            from: decision.range.from as Time,
+            to: decision.range.to as Time,
+          });
+        } catch {
+          /* 库会按已有数据钳制 */
+        }
+        scheduleUnsuppressVisibleRangeBroadcast();
+      }
+      loadMoreHistoryRef.current();
+      return;
+    }
+
+    pendingRemoteVisibleRangeRef.current = null;
+    beginSuppressVisibleRangeBroadcast();
     try {
       chart.timeScale().setVisibleRange({
-        from: remoteVisibleTimeRange.from as Time,
-        to: remoteVisibleTimeRange.to as Time,
+        from: decision.range.from as Time,
+        to: decision.range.to as Time,
       });
     } catch {
       /* 库会按已有数据钳制 */
     }
-    requestAnimationFrame(() => {
-      suppressVisibleRangeBroadcastRef.current = false;
-    });
+    scheduleUnsuppressVisibleRangeBroadcast();
   }, [
     remoteVisibleTimeRange,
     remoteVisibleTimeRangeVersion,
     loading,
     symbol,
     pageSyncEnabled,
+    beginSuppressVisibleRangeBroadcast,
+    scheduleUnsuppressVisibleRangeBroadcast,
+    historyExhaustedRef,
+    loadMoreHistoryRef,
   ]);
 
   /** 应用其它标签页传来的十字线时间（OHLC 框共用现有 Crosshair 逻辑） */

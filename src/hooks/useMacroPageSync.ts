@@ -9,6 +9,7 @@ import {
 } from "@/lib/macroPageSyncChannel";
 import {
   PAGE_SYNC_CHANNEL,
+  periodEndIsoFromTimeLabel,
   type PageSyncMessage,
 } from "@/lib/pageSyncChannel";
 
@@ -17,8 +18,8 @@ export function useMacroPageSync() {
   const [remoteCrosshairTimeLabel, setRemoteCrosshairTimeLabel] = useState<string | null>(null);
   const [remoteCrosshairVersion, setRemoteCrosshairVersion] = useState(0);
   const [remoteVisibleRange, setRemoteVisibleRange] = useState<{
-    startPct: number;
-    endPct: number;
+    startPct: number | null;
+    endPct: number | null;
     fromLabel: string | null;
     toLabel: string | null;
   } | null>(null);
@@ -66,8 +67,8 @@ export function useMacroPageSync() {
       }
       if (msg.type === "visible-range") {
         setRemoteVisibleRange({
-          startPct: 0,
-          endPct: 100,
+          startPct: null,
+          endPct: null,
           fromLabel: msg.fromIso,
           toLabel: msg.toIso,
         });
@@ -154,7 +155,7 @@ export function useMacroPageSync() {
         };
         ch.postMessage(msg);
       }
-      // 跨页：把首尾类目标签折算成归一化日期区间广播给行情页
+      // 跨页：把首尾类目标签折算成归一化日期区间广播给行情页（终点取周期末日，避免同月/同季时起止同日）
       const page = pageChannelRef.current;
       if (page) {
         const pageMsg: PageSyncMessage = {
@@ -163,7 +164,9 @@ export function useMacroPageSync() {
           tabId,
           kind: "macro",
           fromIso: contextDateFromTimeLabel(payload.fromLabel),
-          toIso: contextDateFromTimeLabel(payload.toLabel),
+          toIso:
+            periodEndIsoFromTimeLabel(payload.toLabel) ??
+            contextDateFromTimeLabel(payload.toLabel),
         };
         page.postMessage(pageMsg);
       }

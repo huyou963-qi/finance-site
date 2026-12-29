@@ -8,7 +8,7 @@ export function indicesFromDataZoomPct(
   const clampPct = (p: number) => Math.max(0, Math.min(100, p));
   const lo = clampPct(Math.min(startPct, endPct));
   const hi = clampPct(Math.max(startPct, endPct));
-  const i0 = Math.floor((lo / 100) * len);
+  const i0 = Math.min(len - 1, Math.floor((lo / 100) * len));
   const i1Exclusive = Math.ceil((hi / 100) * len);
   const i1 = Math.min(len - 1, Math.max(i0, i1Exclusive - 1));
   return { i0, i1 };

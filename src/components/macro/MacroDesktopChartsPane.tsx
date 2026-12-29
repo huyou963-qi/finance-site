@@ -84,8 +84,8 @@ export type MacroDesktopChartsPaneProps = {
   remoteCrosshairVersion: number;
   onLocalCrosshairTimeLabel: (timeLabel: string | null) => void;
   remoteVisibleRange: {
-    startPct: number;
-    endPct: number;
+    startPct: number | null;
+    endPct: number | null;
     fromLabel: string | null;
     toLabel: string | null;
   } | null;

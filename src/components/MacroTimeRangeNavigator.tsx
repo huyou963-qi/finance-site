@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTr } from "@/i18n/TextProvider";
+import { clampSyncRangePct } from "@/lib/pageSyncChannel";
 
 export type MacroTimeRangeNavigatorProps = {
   categories: string[];
@@ -66,12 +67,8 @@ export function buildLabelTicks(
   return out.map(({ pct, label }) => ({ pct, label }));
 }
 
-function clampRangePct(start: number, end: number): { start: number; end: number } {
-  let s = Math.max(0, Math.min(100, start));
-  let e = Math.max(0, Math.min(100, end));
-  if (e <= s) e = Math.min(100, s + MIN_SPAN_PCT);
-  if (e - s < MIN_SPAN_PCT) e = Math.min(100, s + MIN_SPAN_PCT);
-  return { start: s, end: e };
+export function clampRangePct(start: number, end: number): { start: number; end: number } {
+  return clampSyncRangePct(start, end, MIN_SPAN_PCT);
 }
 
 /**
@@ -138,9 +135,9 @@ export function MacroTimeRangeNavigator({
       const onMove = (ev: PointerEvent) => {
         const pct = xToPct(ev.clientX);
         if (mode === "left") {
-          applyRange(pct, startEnd);
+          applyRange(Math.min(pct, startEnd - MIN_SPAN_PCT), startEnd);
         } else if (mode === "right") {
-          applyRange(startStart, pct);
+          applyRange(startStart, Math.max(pct, startStart + MIN_SPAN_PCT));
         } else {
           const el = trackRef.current;
           if (!el) return;
@@ -193,7 +190,17 @@ export function MacroTimeRangeNavigator({
             if (e.target !== e.currentTarget) return;
             const pct = xToPct(e.clientX);
             const span = rangePct.end - rangePct.start;
-            applyRange(pct - span / 2, pct + span / 2);
+            let ns = pct - span / 2;
+            let ne = pct + span / 2;
+            if (ns < 0) {
+              ns = 0;
+              ne = Math.min(100, span);
+            }
+            if (ne > 100) {
+              ne = 100;
+              ns = Math.max(0, 100 - span);
+            }
+            applyRange(ns, ne);
           }}
           role="presentation"
         >

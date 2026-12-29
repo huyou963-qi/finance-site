@@ -33,6 +33,10 @@ import type { NberRecessionBand } from "@/lib/data/nberRecessionBands";
 import type { MacroRegimeBand } from "@/lib/data/macroRegimeBands";
 import { indicesFromDataZoomPct } from "@/lib/timeRangeSlice";
 import { dataIndexFromConvert } from "@/lib/timeCursor";
+import {
+  indexForTimeLabel,
+  resolveMacroRemoteRangePct,
+} from "@/lib/pageSyncChannel";
 import { useTr } from "@/i18n/TextProvider";
 import type { UsFiscalView } from "@/lib/data/usFiscalViewTypes";
 import { fiscalChartSlice } from "@/lib/data/usFiscalChartAdapter";
@@ -51,7 +55,12 @@ export type MacroMultiChartGridProps = {
   remoteCrosshairVersion?: number;
   onLocalCrosshairTimeLabel?: (timeLabel: string | null) => void;
   remoteVisibleRange?:
-    | { startPct: number; endPct: number; fromLabel: string | null; toLabel: string | null }
+    | {
+        startPct: number | null;
+        endPct: number | null;
+        fromLabel: string | null;
+        toLabel: string | null;
+      }
     | null;
   remoteVisibleRangeVersion?: number;
   onLocalVisibleRange?: (payload: {
@@ -153,60 +162,6 @@ function dispatchCrosshairTip(chart: EChartsType, dataIndex: number) {
   }
 }
 
-/**
- * 把不同频率的时间标签解析为可比较的 UTC 毫秒：
- * 支持 年(YYYY / FY2025)、季度(YYYY-Q1 / FY2025 Q1)、月(YYYY-MM)、日(YYYY-MM-DD)，及可被 Date.parse 识别的其它写法。
- */
-function timeLabelToMs(label: string): number {
-  const s = label.trim();
-  const y = /^(?:FY)?(\d{4})$/i.exec(s);
-  if (y) return Date.UTC(Number(y[1]), 0, 1);
-  const q = /^(?:FY)?(\d{4})[-/\s]?Q([1-4])$/i.exec(s);
-  if (q) return Date.UTC(Number(q[1]), (Number(q[2]) - 1) * 3, 1);
-  if (/^\d{4}-\d{2}$/.test(s)) {
-    return Date.UTC(Number(s.slice(0, 4)), Number(s.slice(5, 7)) - 1, 1);
-  }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-    return Date.UTC(Number(s.slice(0, 4)), Number(s.slice(5, 7)) - 1, Number(s.slice(8, 10)));
-  }
-  const t = Date.parse(s);
-  return Number.isFinite(t) ? t : Number.NaN;
-}
-
-/**
- * 在目标图的类目里，为给定时间标签找到对应下标，跨频率对齐：
- * 优先精确匹配；否则优先选「包含该时间的周期」（即 ≤ target 的最近类目，例如日频 3-15 → 月频 3 月、年频 2024）；
- * 若 target 早于全部类目，则回退到时间上最接近的类目。
- */
-function indexForTimeLabel(cats: string[], label: string | null): number {
-  if (!label || cats.length === 0) return -1;
-  const exact = cats.findIndex((x) => x === label);
-  if (exact >= 0) return exact;
-  const target = timeLabelToMs(label);
-  if (!Number.isFinite(target)) return -1;
-  let floorIdx = -1;
-  let floorDelta = Number.POSITIVE_INFINITY;
-  let nearestIdx = -1;
-  let nearestDelta = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < cats.length; i++) {
-    const t = timeLabelToMs(cats[i] ?? "");
-    if (!Number.isFinite(t)) continue;
-    const abs = Math.abs(t - target);
-    if (abs < nearestDelta) {
-      nearestDelta = abs;
-      nearestIdx = i;
-    }
-    if (t <= target) {
-      const d = target - t;
-      if (d < floorDelta) {
-        floorDelta = d;
-        floorIdx = i;
-      }
-    }
-  }
-  return floorIdx >= 0 ? floorIdx : nearestIdx;
-}
-
 const EMPTY_DRAWINGS: MacroDrawing[] = [];
 
 /**
@@ -269,6 +224,8 @@ export function MacroMultiChartGrid({
   const [rangePct, setRangePct] = useState(
     () => initialRangePct ?? { start: 0, end: 100 },
   );
+  const rangePctRef = useRef(rangePct);
+  rangePctRef.current = rangePct;
 
   const categoriesFingerprint = useMemo(
     () =>
@@ -284,6 +241,7 @@ export function MacroMultiChartGrid({
 
   /** 挂载时的 version 视为已应用：重新挂载（切换布局 / 标签）不重放旧的日期区间 */
   const appliedOverrideVersionRef = useRef(rangeOverrideVersion);
+  const broadcastVisibleRangeRef = useRef<(next: { start: number; end: number }) => void>(() => {});
   useEffect(() => {
     if (!rangeOverride || rangeOverrideVersion === appliedOverrideVersionRef.current) return;
     appliedOverrideVersionRef.current = rangeOverrideVersion;
@@ -293,7 +251,8 @@ export function MacroMultiChartGrid({
         ? prev
         : rangeOverride,
     );
-    // 仅在父级提交新区间（version 变化）时应用
+    broadcastVisibleRangeRef.current(rangeOverride);
+    // 仅在父级提交新区间（version 变化）时应用并广播
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rangeOverrideVersion]);
 
@@ -312,8 +271,7 @@ export function MacroMultiChartGrid({
   const onVisibleRangeLabelsRef = useRef(onVisibleRangeLabels);
   const onLocalVisibleRangeRef = useRef(onLocalVisibleRange);
   const pageSyncEnabledRef = useRef(pageSyncEnabled);
-  /** 最近一次「应用远端时间轴」后写入的 rangePct，用于识别并丢弃由此引发的回环广播 */
-  const lastAppliedRemoteRangeRef = useRef<{ start: number; end: number } | null>(null);
+  const lastAppliedRemoteVersionRef = useRef(0);
   useEffect(() => {
     onLocalCrosshairRef.current = onLocalCrosshairTimeLabel;
   }, [onLocalCrosshairTimeLabel]);
@@ -368,38 +326,25 @@ export function MacroMultiChartGrid({
     },
     [payload.categories],
   );
+  broadcastVisibleRangeRef.current = broadcastVisibleRange;
 
-  /** 本地拖拽底部时间轴：仅更新区间状态；广播交由下方 effect 统一处理（带数值防回环） */
-  const onRangePctChange = useCallback((next: { start: number; end: number }) => {
-    setRangePct((prev) => {
+  /** 本地拖拽底部时间轴：更新本地状态并显式广播（应用远端区间时不走此路径，天然无回环） */
+  const onRangePctChange = useCallback(
+    (next: { start: number; end: number }) => {
+      const prev = rangePctRef.current;
       if (
         Math.abs(prev.start - next.start) < 0.02 &&
         Math.abs(prev.end - next.end) < 0.02
       ) {
-        return prev;
+        return;
       }
-      return next;
-    });
-    onCachedRangePctChange?.(next);
-  }, [onCachedRangePctChange]);
-
-  /**
-   * 区间变化后广播给其它页面。用「数值比对」防回环：
-   * 当本地 rangePct 等于刚刚应用的远端区间时跳过广播（被动方应用后不再反向广播回来），
-   * 用户真正拖出的新区间则正常广播——双向同步可靠，且不会 A→B→A 来回循环。
-   */
-  useEffect(() => {
-    if (!pageSyncEnabled) return;
-    const applied = lastAppliedRemoteRangeRef.current;
-    if (
-      applied &&
-      Math.abs(applied.start - rangePct.start) < 0.2 &&
-      Math.abs(applied.end - rangePct.end) < 0.2
-    ) {
-      return;
-    }
-    broadcastVisibleRange(rangePct);
-  }, [pageSyncEnabled, rangePct, broadcastVisibleRange]);
+      rangePctRef.current = next;
+      setRangePct(next);
+      onCachedRangePctChange?.(next);
+      broadcastVisibleRange(next);
+    },
+    [onCachedRangePctChange, broadcastVisibleRange],
+  );
 
   const chartSlots = useRef<(EChartsType | null)[]>([null, null, null, null, null, null]);
   const [registerRev, setRegisterRev] = useState(0);
@@ -770,35 +715,26 @@ export function MacroMultiChartGrid({
   ]);
 
   useEffect(() => {
-    if (!pageSyncEnabled || !remoteVisibleRange || !remoteVisibleRangeVersion) return;
-    const { startPct, endPct, fromLabel, toLabel } = remoteVisibleRange;
-    const len = payload.categories.length;
-    if (len < 2) return;
-
-    let nextStart = Math.max(0, Math.min(100, startPct));
-    let nextEnd = Math.max(0, Math.min(100, endPct));
-    if (nextEnd - nextStart < 1) nextEnd = Math.min(100, nextStart + 1);
-
-    // indexForTimeLabel 兼容跨频率：同类页面传来的类目标签精确命中，
-    // 跨页传来的 YYYY-MM-DD 则向下取整到所在类目（周初/月初/季初/年初）
-    const fromIdx = indexForTimeLabel(payload.categories, fromLabel);
-    const toIdx = indexForTimeLabel(payload.categories, toLabel);
-    if (fromIdx >= 0 && toIdx >= 0 && toIdx > fromIdx) {
-      nextStart = Math.max(0, Math.min(100, (fromIdx / Math.max(1, len - 1)) * 100));
-      nextEnd = Math.max(0, Math.min(100, (toIdx / Math.max(1, len - 1)) * 100));
-      if (nextEnd - nextStart < 1) nextEnd = Math.min(100, nextStart + 1);
+    if (
+      !pageSyncEnabled ||
+      !remoteVisibleRange ||
+      !remoteVisibleRangeVersion ||
+      remoteVisibleRangeVersion === lastAppliedRemoteVersionRef.current
+    ) {
+      return;
     }
+    const resolved = resolveMacroRemoteRangePct(payload.categories, remoteVisibleRange);
+    lastAppliedRemoteVersionRef.current = remoteVisibleRangeVersion;
+    if (!resolved) return;
 
-    // 记录本次应用的区间：导航条若因程序化更新而回调 onRangePctChange，可据此识别并丢弃回声，不再反向广播
-    lastAppliedRemoteRangeRef.current = { start: nextStart, end: nextEnd };
     setRangePct((prev) => {
       if (
-        Math.abs(prev.start - nextStart) < 0.1 &&
-        Math.abs(prev.end - nextEnd) < 0.1
+        Math.abs(prev.start - resolved.start) < 0.05 &&
+        Math.abs(prev.end - resolved.end) < 0.05
       ) {
         return prev;
       }
-      return { start: nextStart, end: nextEnd };
+      return resolved;
     });
   }, [
     pageSyncEnabled,
