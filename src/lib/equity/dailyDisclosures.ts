@@ -1,7 +1,9 @@
 import { prisma } from "@/lib/prisma";
 import {
   companyFactsCikCandidates, DAILY_DISCLOSURE_FORMS, disclosureDays, financialVersionReady,
+  isNonFinancialAmendment, isSecMissingIndexError,
 } from "./dailyDisclosurePolicy";
+import { quarterProblem } from "./secQuarterIntegrity";
 import { discoverSecFilings, fetchSecDailyIndex, fetchSecReleaseEvidence, fetchSecAcceptanceEvidence, fetchSecFilingHeader } from "./secEdgar";
 import { SEC_FINANCIAL_FORMS, writeSecFilingIndex } from "./secFilingSync";
 import { fetchSecCompanyFacts, extractQuarterlyFundamentals } from "./secFundamentals";
@@ -85,6 +87,8 @@ export async function syncDailyDisclosures(options: DailyDisclosureOptions = {},
     missingIndexes: [] as string[], failedCiks: [] as string[], remaining: 0, timingUpdated: 0, budgetExhausted: false };
   if (options.dryRun) return { ...result, dryRun: true };
   const targets = new Map<string, Map<string, string>>();
+  let successfulIndexDays = 0;
+  const indexErrors: Array<{ day: string; error: unknown }> = [];
   for (const day of days) {
     // EDGAR has no regular weekend dissemination; holiday/missing files remain visible in the log.
     if ([0, 6].includes(new Date(`${day}T12:00:00Z`).getUTCDay())) continue;
@@ -95,13 +99,16 @@ export async function syncDailyDisclosures(options: DailyDisclosureOptions = {},
         accessions.set(entry.accession, entry.form);
         targets.set(entry.cik, accessions);
       }
+      successfulIndexDays++;
     } catch (error) {
       result.missingIndexes.push(day);
-      // 404 may be an official holiday; other errors are failures, never an empty successful day.
-      if (!(error instanceof Error && error.message === "SEC HTTP 404")) result.failed++;
+      indexErrors.push({ day, error });
       console.warn(`[SEC daily index ${day}]`, error instanceof Error ? error.message : error);
     }
     await pause(delayMs);
+  }
+  for (const { day, error } of indexErrors) {
+    if (!isSecMissingIndexError(error, day, successfulIndexDays > 0)) result.failed++;
   }
   for (const [cik, accessions] of targets) {
     if (overBudget()) {
@@ -261,7 +268,8 @@ export async function syncDailyDisclosures(options: DailyDisclosureOptions = {},
             const quarter = cachedQuarters.find(p => p.fiscalDate === row.reportPeriodEnd?.toISOString().slice(0, 10));
             const noShares = quarter != null && quarter.sharesOutstanding == null && quarter.lines?.sharesDiluted == null && quarter.lines?.sharesBasic == null;
             const noDa = quarter != null && quarter.lines?.depreciationAmortization == null && quarter.lines?.depreciationAmortizationIs == null;
-            return !available.has(row.accession) || !quarter || [quarter.revenue, quarter.netIncome, quarter.ocf, quarter.capex, quarter.eps].some(p => p == null) || noShares || noDa;
+            const balanceResidual = quarter != null && quarterProblem(quarter) === "balance-residual";
+            return !available.has(row.accession) || !quarter || [quarter.revenue, quarter.netIncome, quarter.ocf, quarter.capex, quarter.eps].some(p => p == null) || noShares || noDa || balanceResidual;
           }).sort((a, b) => Number(a.form.endsWith("/A")) - Number(b.form.endsWith("/A"))
             || b.dailyAttempts - a.dailyAttempts || a.filedAt.getTime() - b.filedAt.getTime());
           let companyUsed = 0;
@@ -358,7 +366,11 @@ export async function syncDailyDisclosures(options: DailyDisclosureOptions = {},
           );
           if (!ready && primaryErrors.has(filing.accession)) throw primaryErrors.get(filing.accession);
           if (!ready) {
-            status = "pending";
+            if (!budgetSkipped.has(filing.accession) && isNonFinancialAmendment(facts, filing.accession, filing.form)) {
+              status = "notes_only";
+            } else {
+              status = "pending";
+            }
           } else if (!financialWritten) {
             const quarters = extractQuarterlyFundamentals(facts, { maxQuarters: 20 });
             if (!quarters.length) throw new Error("对应公告尚无可用季度财务数据");

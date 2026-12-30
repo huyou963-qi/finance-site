@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   accessionFilingCik, companyFactsCikCandidates, disclosureDays, parseSecDailyIndex, financialVersionReady,
+  isNonFinancialAmendment, isSecMissingIndexError,
 } from "./dailyDisclosurePolicy";
 import { fetchSecDailyIndex, parseSecReleaseAttachments } from "./secEdgar";
 
@@ -73,4 +74,38 @@ test("earnings attachment retains outlook beyond the legacy 20k boundary", () =>
   const [attachment] = parseSecReleaseAttachments(source, "0000320193", "0000320193-26-000001");
   assert.ok(attachment.text.length > 20_000);
   assert.match(attachment.text, /Q3 FY2027 Outlook/);
+});
+
+test("isSecMissingIndexError exempts 404 and holiday/isolated 403 but keeps site-wide 403 and 500 as failures", () => {
+  assert.equal(isSecMissingIndexError(new Error("SEC HTTP 404"), "2026-12-28", false), true);
+  assert.equal(isSecMissingIndexError(new Error("SEC HTTP 403"), "2026-12-25", false), true);
+  assert.equal(isSecMissingIndexError(new Error("SEC HTTP 403"), "2026-12-24", false), true);
+  assert.equal(isSecMissingIndexError(new Error("SEC HTTP 403"), "2026-12-28", true), true);
+  assert.equal(isSecMissingIndexError(new Error("SEC HTTP 403"), "2026-12-28", false), false);
+  assert.equal(isSecMissingIndexError(new Error("SEC HTTP 500"), "2026-12-25", true), false);
+});
+
+test("isNonFinancialAmendment detects confirmed 10-K/A or 10-Q/A with zero us-gaap monetary facts", () => {
+  const accn = "0001437749-26-040572";
+  const deiOnly = {
+    facts: {
+      dei: { EntityCommonStockSharesOutstanding: { units: { shares: [{ accn }] } } },
+      "us-gaap": { Revenues: { units: { USD: [{ accn: "0001437749-26-000001" }] } } },
+    },
+  };
+  assert.equal(isNonFinancialAmendment(deiOnly, accn, "10-K/A"), true);
+  assert.equal(isNonFinancialAmendment(deiOnly, accn, "10-Q/A"), true);
+  assert.equal(isNonFinancialAmendment(deiOnly, accn, "10-K"), false);
+  assert.equal(isNonFinancialAmendment({ facts: { dei: {}, "us-gaap": {} } }, accn, "10-K/A"), false);
+  assert.equal(
+    isNonFinancialAmendment({ facts: { "us-gaap": {} }, secFilingInstanceSources: { [accn]: {} } }, accn, "10-K/A"),
+    true,
+  );
+  const withGaap = {
+    facts: {
+      dei: { EntityCommonStockSharesOutstanding: { units: { shares: [{ accn }] } } },
+      "us-gaap": { NetIncomeLoss: { units: { USD: [{ accn }] } } },
+    },
+  };
+  assert.equal(isNonFinancialAmendment(withGaap, accn, "10-K/A"), false);
 });

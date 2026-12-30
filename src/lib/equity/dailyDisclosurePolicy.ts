@@ -1,3 +1,5 @@
+import { equitySession } from "./disclosureTiming";
+
 /** Pure date/index parsing shared by the daily SEC adapter and offline verification. */
 export const DAILY_DISCLOSURE_FORMS = new Set(["8-K", "8-K/A", "10-Q", "10-Q/A", "10-K", "10-K/A"]);
 
@@ -60,4 +62,52 @@ export function financialVersionReady(accession: string, vintages: readonly {
   // (no Revenues / EarningsPerShare* tags); NI alone is enough to acknowledge the filing version.
   return vintages.some(row => row.accession === accession && (!reportDate || row.fiscalDate === reportDate) &&
     (row.revenue != null || row.eps != null || row.netIncome != null));
+}
+
+/**
+ * SEC EDGAR returns HTTP 403 (AccessDenied on missing S3/CloudFront key) or 404 when a daily index
+ * does not exist (e.g. federal holidays or Christmas Eve EDGAR closures). Treat 403 as a missing
+ * holiday index only when the day is a non-full NYSE session or another weekday index succeeded in
+ * the same batch; a site-wide 403 block still counts as a failure.
+ */
+export function isSecMissingIndexError(error: unknown, day: string, hasAnySuccessfulIndex: boolean): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.message === "SEC HTTP 404") return true;
+  if (error.message !== "SEC HTTP 403") return false;
+  const session = equitySession(day);
+  if (session && (!session.open || session.closeMinute < 16 * 60)) return true;
+  return hasAnySuccessfulIndex;
+}
+
+/**
+ * Pure non-financial 10-K/A or 10-Q/A (e.g. Part III governance, cover, or exhibit-only amendment):
+ * confirmed present in SEC companyfacts (dei) or parsed instance XML, yet contains zero us-gaap
+ * monetary/EPS facts for this accession. Safe to mark `notes_only` instead of retrying forever.
+ */
+export function isNonFinancialAmendment(facts: unknown, accession: string, form: string): boolean {
+  if (form !== "10-K/A" && form !== "10-Q/A") return false;
+  if (!facts || typeof facts !== "object") return false;
+  const root = facts as {
+    facts?: Record<string, Record<string, { units?: Record<string, Array<{ accn?: string }>> }>>;
+    secFilingInstanceSources?: Record<string, unknown>;
+  };
+  let hasDeiOrInstance = Boolean(root.secFilingInstanceSources && accession in root.secFilingInstanceSources);
+  if (!hasDeiOrInstance) {
+    outerDei: for (const concept of Object.values(root.facts?.dei ?? {})) {
+      for (const points of Object.values(concept?.units ?? {})) {
+        if (points.some((p) => p.accn === accession)) {
+          hasDeiOrInstance = true;
+          break outerDei;
+        }
+      }
+    }
+  }
+  if (!hasDeiOrInstance) return false;
+  for (const concept of Object.values(root.facts?.["us-gaap"] ?? {})) {
+    for (const [unit, points] of Object.entries(concept?.units ?? {})) {
+      if (unit !== "USD" && unit !== "USD/shares") continue;
+      if (points.some((p) => p.accn === accession)) return false;
+    }
+  }
+  return true;
 }

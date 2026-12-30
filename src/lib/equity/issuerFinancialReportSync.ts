@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { disclosureDays } from "./dailyDisclosurePolicy";
+import { disclosureDays, isSecMissingIndexError } from "./dailyDisclosurePolicy";
 import { fetchSecDailyIndex } from "./secEdgar";
 import { fetchSecCompanyFacts } from "./secFundamentals";
 import { extractIssuerReports, ISSUER_DISCLOSURE_FORMS, isReportForm, type IssuerReport } from "./issuerFinancialReports";
@@ -20,6 +20,8 @@ export async function syncIssuerFinancialReports(through?: string, days = 7) {
   if (!registered.length) return summary;
   const policy = new Map(registered.map(row => [row.cik.toString(),row]));
   const deadline = Date.now() + 6 * 60_000;
+  let successfulIndexDays = 0;
+  const indexErrors: Array<{ date: string; error: unknown }> = [];
   for (const date of disclosureDays(new Date(),days,through)) {
     if (Date.now() > deadline) break;
     if ([0,6].includes(asDate(date).getUTCDay())) continue;
@@ -31,11 +33,15 @@ export async function syncIssuerFinancialReports(through?: string, days = 7) {
       if (filings.length) await prisma.issuerFinancialRefresh.createMany({skipDuplicates:true,data:filings.map(row => ({
         cik:BigInt(row.cik), accession:row.accession, form:row.form, filedAt:asDate(row.filedAt), nextAttemptAt:new Date(),
       }))});
+      successfulIndexDays++;
     } catch (error) {
-      if (!(error instanceof Error && error.message === "SEC HTTP 404")) {
-        summary.failed++;
-        console.warn("[issuer report index]",date,error instanceof Error ? error.message : String(error));
-      }
+      indexErrors.push({ date, error });
+    }
+  }
+  for (const { date, error } of indexErrors) {
+    if (!isSecMissingIndexError(error, date, successfulIndexDays > 0)) {
+      summary.failed++;
+      console.warn("[issuer report index]",date,error instanceof Error ? error.message : String(error));
     }
   }
   const jobs = await prisma.issuerFinancialRefresh.findMany({where:{nextAttemptAt:{lte:new Date()}},

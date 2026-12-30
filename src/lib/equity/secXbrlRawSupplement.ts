@@ -44,6 +44,8 @@ export type RawXbrlSupplements = {
   sharesOutstandingSum: SecFactPoint[];
   /** 多类股主交易股类流通股本候选（供 Up-C 架构与稀释股本交叉校验择优） */
   sharesOutstandingClass: SecFactPoint[];
+  /** 资产负债表临时权益 / 可赎回夹层权益（无维度自定义总计行或 ClassOfStock 单轴汇总，如 SPAC/可赎回优先股） */
+  temporaryEquity: SecFactPoint[];
 };
 
 const DAY_MS = 86_400_000;
@@ -65,6 +67,7 @@ const EMPTY_SUPPLEMENTS = (): RawXbrlSupplements => ({
   sharesBasic: [],
   sharesOutstandingSum: [],
   sharesOutstandingClass: [],
+  temporaryEquity: [],
 });
 
 /** 现金流表自定义 D&A 行严格白名单：只收完整折旧与摊销（含油气折耗/核电退役/常规 other，允许明确排除融资/发债成本摊销），排除累计/递延/减值/单边租赁/融资费用 */
@@ -110,6 +113,25 @@ const BS_LTDEBT_ALLOW_EXACT_TAGS = new Set([
 ]);
 const BS_LTDEBT_DENY =
   /current\s+(?:portion|maturities)|within\s+one\s+year|short[- ]term|related\s+part|deferred|interest|fair\s+value|receivable|asset|allowance|restricted|derivative|convertible\s+preferred|floor\s+plan/i;
+
+/** 资产负债表临时权益 / 可赎回夹层权益白名单（自定义无维度总计行，如 PMCB:TotalTemporaryEquity） */
+const BS_TEMP_EQUITY_ALLOW =
+  /^(?:total\s+)?(?:temporary|mezzanine)\s+equity$/i;
+const BS_TEMP_EQUITY_ALLOW_EXACT_TAGS = new Set([
+  "TotalTemporaryEquity",
+  "TotalMezzanineEquity",
+  "TemporaryEquityTotal",
+  "MezzanineEquityTotal",
+]);
+const BS_TEMP_EQUITY_DENY =
+  /shares|par\s+value|per\s+share|authorized|issued|outstanding|liquidation|redemption\s+(?:price|requirement)|accretion|dividend|conversion|warrant|discount/i;
+
+/** 单轴 ClassOfStock 维度的标准临时权益账面价值标签（如 SPAC 可赎回 Class A 普通股、可赎回优先股） */
+const TEMP_EQUITY_CARRYING_TAGS = new Set([
+  "TemporaryEquityCarryingAmountAttributableToParent",
+  "TemporaryEquityCarryingAmountIncludingPortionAttributableToNoncontrollingInterest",
+  "RedeemableNoncontrollingInterestEquityCarryingAmount",
+]);
 
 /** 利润表自定义总营收严格白名单 */
 const IS_REV_ALLOW =
@@ -268,6 +290,8 @@ export function extractRawXbrlSupplements(facts: unknown, symbol?: string): RawX
   const daByKey = new Map<string, SecFactPoint>();
   const amortByKey = new Map<string, SecFactPoint>();
   const debtByKey = new Map<string, SecFactPoint>();
+  const tempEqByKey = new Map<string, SecFactPoint>();
+  const classTempEqGroups = new Map<string, Map<string, RawXbrlStatementFact>>();
 
   // 2 桶维度长期债务（AES Recourse+Nonrecourse / AIG ConsolidatedExclVIE+VIE / TXT Manufacturing+Finance）
   type DebtBucket = { sample: RawXbrlStatementFact; parts: Map<string, number> };
@@ -314,6 +338,13 @@ export function extractRawXbrlSupplements(facts: unknown, symbol?: string): RawX
           (BS_LTDEBT_ALLOW.test(label) || BS_LTDEBT_ALLOW_EXACT_TAGS.has(f.tag))
         ) {
           if (!debtByKey.has(spanKey)) debtByKey.set(spanKey, toPoint(f));
+        } else if (
+          isCustom &&
+          f.val > 0 &&
+          !BS_TEMP_EQUITY_DENY.test(label) &&
+          (BS_TEMP_EQUITY_ALLOW.test(label) || BS_TEMP_EQUITY_ALLOW_EXACT_TAGS.has(f.tag))
+        ) {
+          if (!tempEqByKey.has(spanKey)) tempEqByKey.set(spanKey, toPoint(f));
         }
       } else if (f.unit === "USD" && f.start && f.stmt === "IS") {
         if (isCustom && IS_REV_ALLOW.test(label)) {
@@ -373,8 +404,20 @@ export function extractRawXbrlSupplements(facts: unknown, symbol?: string): RawX
       continue;
     }
 
-    // 2c) ClassOfStock 维度：EPS、加权股数、期末流通股本
+    // 2c) ClassOfStock 维度：临时权益（SPAC 可赎回普通股 / 可赎回优先股）、EPS、加权股数、期末流通股本
     if (dim.axis !== "ClassOfStock" && dim.axis !== "StatementClassOfStockAxis") continue;
+    if (
+      f.stmt === "BS" &&
+      !f.start &&
+      f.unit === "USD" &&
+      f.val > 0 &&
+      TEMP_EQUITY_CARRYING_TAGS.has(f.tag)
+    ) {
+      const members = classTempEqGroups.get(spanKey) ?? new Map<string, RawXbrlStatementFact>();
+      if (!members.has(dim.member)) members.set(dim.member, f);
+      classTempEqGroups.set(spanKey, members);
+      continue;
+    }
     if (!isCommonClassMember(dim.member)) continue;
 
     if (f.stmt === "IS" && f.start && (f.unit === "USD/shares" || f.unit === "USD")) {
@@ -472,8 +515,19 @@ export function extractRawXbrlSupplements(facts: unknown, symbol?: string): RawX
       }
     }
   }
+  for (const [key, members] of classTempEqGroups) {
+    if (tempEqByKey.has(key)) continue;
+    const entries = [...members.values()];
+    if (!entries.length) continue;
+    const total = entries.reduce((s, e) => s + e.val, 0);
+    if (Number.isFinite(total) && total > 0) {
+      tempEqByKey.set(key, toPoint(entries[0]!, total));
+    }
+  }
+
   out.sharesOutstandingSum = [...sumSharesByKey.values()];
   out.sharesOutstandingClass = [...classSharesByKey.values()];
+  out.temporaryEquity = [...tempEqByKey.values()];
 
   return out;
 }

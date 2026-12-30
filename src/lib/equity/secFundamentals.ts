@@ -1301,6 +1301,14 @@ function statementLineSeries(
         at.set(end, p.val);
         if (p.firstFiled) firstFiledAt.set(end, p.firstFiled);
       }
+      if (code === "temporaryEquity" && rawSupplements?.temporaryEquity.length) {
+        for (const [end, p] of instantSeries(rawSupplements.temporaryEquity)) {
+          if (!at.has(end)) {
+            at.set(end, p.val);
+            if (p.firstFiled) firstFiledAt.set(end, p.firstFiled);
+          }
+        }
+      }
     } else {
       const unit = kind === "flow" ? ["USD"] : kind === "perShare" ? ["USD/shares"] : ["shares"];
       let extraSeries: FlowQuarter[][] | undefined;
@@ -2041,6 +2049,11 @@ function normalizeQuarters(
     { allowDisjointTagSwitch: true },
   );
   const tempEqAt = pickInstantSeries(gaap, STATEMENT_LINE_TAGS.temporaryEquity ?? [], ["USD"], equivalenceGaap);
+  if (rawSupplements.temporaryEquity.length) {
+    for (const [end, p] of instantSeries(rawSupplements.temporaryEquity)) {
+      if (!tempEqAt.has(end)) tempEqAt.set(end, p);
+    }
+  }
   const ltDebtTags: string[] = [
     ...INSTANT_CONCEPTS.longTermDebt,
     ...(!(equivalenceGaap ?? gaap).SecuredDebt ? ["UnsecuredDebt"] : []),
@@ -2508,6 +2521,23 @@ function normalizeQuarters(
     ) {
       totalLiabilities = null;
       liabWasCorrupted = true;
+    }
+    // 剔除权益变动表分项串维污染的异常 totalEquity（如 A 2026Q2-Q4 中 StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest
+    // 报出 -176M，而 Assets = Liabilities + StockholdersEquity 精确配平）
+    if (
+      totalAssets != null &&
+      totalLiabilities != null &&
+      equity != null &&
+      lines.totalEquity != null
+    ) {
+      const tempEq = lines.temporaryEquity ?? 0;
+      const errTotalEq = Math.abs(totalAssets - totalLiabilities - lines.totalEquity - tempEq);
+      const errParentEq = Math.abs(
+        totalAssets - totalLiabilities - (equity + (lines.noncontrollingInterest ?? 0)) - tempEq,
+      );
+      if (errTotalEq > totalAssets * 0.05 && errParentEq <= totalAssets * 0.01) {
+        delete lines.totalEquity;
+      }
     }
     const equityBasis = lines.totalEquity ?? equity;
     if (totalLiabilities == null && totalAssets != null && equityBasis != null) {

@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { extractQuarterlyFundamentals } from "./secFundamentals";
+import { quarterProblem } from "./secQuarterIntegrity";
 import { extractRawXbrlSupplements, type RawXbrlStatementFact } from "./secXbrlRawSupplement";
 import { parseSecPeriodicInstance, supplementSecPeriodicFiling } from "./secFilingFacts";
 
@@ -337,5 +338,113 @@ describe("secXbrlRawSupplement (Wave 4 raw XBRL)", () => {
     assert.equal(qRows[1]!.lines?.depreciationAmortization, 1_030_000_000);
     assert.equal(qRows[1]!.longTermDebt, 750_000_000);
     assert.equal(qRows[1]!.sharesOutstanding, 100_000_000);
+  });
+
+  it("drops corrupted totalEquity when parent equity balances (Agilent A) and extracts raw temporaryEquity (RAC SPAC / PMCB)", () => {
+    const d = (start: string, end: string, val: number, accn: string, form: string, filed: string) => ({
+      start, end, val, form, filed, accn,
+    });
+    const inst = (end: string, val: number, accn: string, form: string, filed: string) => ({
+      end, val, form, filed, accn,
+    });
+
+    // 1) Agilent (A): Assets = Liabilities + StockholdersEquity exactly, while totalEquity tag is corrupted (-176M)
+    const agilentFacts = {
+      cik: 1090872,
+      facts: {
+        "us-gaap": {
+          RevenueFromContractWithCustomerExcludingAssessedTax: { units: { USD: [d("2026-08-01", "2026-10-31", 2_040_000_000, "0001090872-26-000108", "10-K", "2026-12-21")] } },
+          NetIncomeLoss: { units: { USD: [d("2026-08-01", "2026-10-31", 451_000_000, "0001090872-26-000108", "10-K", "2026-12-21")] } },
+          Assets: { units: { USD: [inst("2026-10-31", 14_353_000_000, "0001090872-26-000108", "10-K", "2026-12-21")] } },
+          Liabilities: { units: { USD: [inst("2026-10-31", 6_547_000_000, "0001090872-26-000108", "10-K", "2026-12-21")] } },
+          StockholdersEquity: { units: { USD: [inst("2026-10-31", 7_806_000_000, "0001090872-26-000108", "10-K", "2026-12-21")] } },
+          StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest: {
+            units: { USD: [inst("2026-10-31", -176_000_000, "0001090872-26-000108", "10-K", "2026-12-21")] },
+          },
+        },
+      },
+    };
+    const [aRow] = extractQuarterlyFundamentals(agilentFacts, { maxQuarters: 4, symbol: "A" });
+    assert.equal(aRow!.lines?.totalEquity, undefined);
+    assert.equal(quarterProblem(aRow!), null);
+
+    // 2) RAC (SPAC): redeemable Class A ordinary shares carried on single-axis ClassOfStock TemporaryEquity tag
+    const racFacts = {
+      cik: 2047497,
+      facts: {
+        "us-gaap": {
+          NetIncomeLoss: { units: { USD: [d("2026-07-01", "2026-09-30", 1_766_639, "0001104659-26-137006", "10-K", "2026-12-14")] } },
+          Assets: { units: { USD: [inst("2026-09-30", 245_320_556, "0001104659-26-137006", "10-K", "2026-12-14")] } },
+          Liabilities: { units: { USD: [inst("2026-09-30", 8_549_881, "0001104659-26-137006", "10-K", "2026-12-14")] } },
+          StockholdersEquity: { units: { USD: [inst("2026-09-30", -8_437_601, "0001104659-26-137006", "10-K", "2026-12-14")] } },
+        },
+      },
+      rawXbrlSupplement: [
+        rawFact({
+          cik: 2047497,
+          accn: "0001104659-26-137006",
+          filed: "2026-12-14",
+          form: "10-K",
+          stmt: "BS",
+          tag: "TemporaryEquityCarryingAmountAttributableToParent",
+          taxonomy: "us-gaap/2026",
+          label: "Class A ordinary shares subject to possible redemption",
+          segments: "ClassOfStock=ClassaOrdinarySharesSubjectToRedemption;",
+          unit: "USD",
+          end: "2026-09-30",
+          val: 245_208_276,
+        }),
+      ],
+    };
+    const [racRow] = extractQuarterlyFundamentals(racFacts, { maxQuarters: 4, symbol: "RAC" });
+    assert.equal(racRow!.lines?.temporaryEquity, 245_208_276);
+    assert.equal(quarterProblem(racRow!), null);
+
+    // 3) PMCB: custom plain BS TotalTemporaryEquity takes precedence over partial ClassOfStock temporary equity
+    const pmcbFacts = {
+      cik: 1157075,
+      facts: {
+        "us-gaap": {
+          Revenues: { units: { USD: [d("2026-08-01", "2026-10-31", 0, "0001683168-26-009537", "10-Q", "2026-12-15")] } },
+          NetIncomeLoss: { units: { USD: [d("2026-08-01", "2026-10-31", -1_932_857, "0001683168-26-009537", "10-Q", "2026-12-15")] } },
+          Assets: { units: { USD: [inst("2026-10-31", 29_774_955, "0001683168-26-009537", "10-Q", "2026-12-15")] } },
+          Liabilities: { units: { USD: [inst("2026-10-31", 1_976_204, "0001683168-26-009537", "10-Q", "2026-12-15")] } },
+          StockholdersEquity: { units: { USD: [inst("2026-10-31", 24_518_521, "0001683168-26-009537", "10-Q", "2026-12-15")] } },
+        },
+      },
+      rawXbrlSupplement: [
+        rawFact({
+          cik: 1157075,
+          accn: "0001683168-26-009537",
+          filed: "2026-12-15",
+          form: "10-Q",
+          stmt: "BS",
+          tag: "TotalTemporaryEquity",
+          taxonomy: "0001683168-26-009537",
+          label: "Total temporary equity",
+          segments: "",
+          unit: "USD",
+          end: "2026-10-31",
+          val: 3_280_230,
+        }),
+        rawFact({
+          cik: 1157075,
+          accn: "0001683168-26-009537",
+          filed: "2026-12-15",
+          form: "10-Q",
+          stmt: "BS",
+          tag: "TemporaryEquityCarryingAmountAttributableToParent",
+          taxonomy: "us-gaap/2026",
+          label: "Series C preferred stock",
+          segments: "ClassOfStock=SeriesCPreferredStock;",
+          unit: "USD",
+          end: "2026-10-31",
+          val: 2_863_230,
+        }),
+      ],
+    };
+    const [pmcbRow] = extractQuarterlyFundamentals(pmcbFacts, { maxQuarters: 4, symbol: "PMCB" });
+    assert.equal(pmcbRow!.lines?.temporaryEquity, 3_280_230);
+    assert.equal(quarterProblem(pmcbRow!), null);
   });
 });
